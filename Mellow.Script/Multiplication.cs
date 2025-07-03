@@ -1,0 +1,19 @@
+﻿using Mellow.Compilers;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace Mellow.Script
+{
+    public class Multiplication : BinaryOperation
+    {
+        [Nonterminal]
+        public Multiplication(Product left, [Terminal("*")] Token op, IResolvable right) : base(left, op, right)
+        {
+        }
+
+        public override IValue Apply(IValue left, IValue right) => Operations.Multiply(left, right);
+    }
+}

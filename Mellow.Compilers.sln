@@ -1,0 +1,34 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.12.35527.113 d17.12
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mellow.Compilers.Cli", "Mellow.Compilers.Cli\Mellow.Compilers.Cli.csproj", "{C4DAA336-E7F2-4195-9935-E2C04CABC87C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mellow.Compilers", "Mellow.Compilers\Mellow.Compilers.csproj", "{BA378F8A-A26F-43F4-9AB7-9FE05FE11827}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mellow.Script", "Mellow.Script\Mellow.Script.csproj", "{999F6117-150D-43CC-9694-8B883D8AC0A3}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{C4DAA336-E7F2-4195-9935-E2C04CABC87C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C4DAA336-E7F2-4195-9935-E2C04CABC87C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C4DAA336-E7F2-4195-9935-E2C04CABC87C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C4DAA336-E7F2-4195-9935-E2C04CABC87C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BA378F8A-A26F-43F4-9AB7-9FE05FE11827}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BA378F8A-A26F-43F4-9AB7-9FE05FE11827}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BA378F8A-A26F-43F4-9AB7-9FE05FE11827}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BA378F8A-A26F-43F4-9AB7-9FE05FE11827}.Release|Any CPU.Build.0 = Release|Any CPU
+		{999F6117-150D-43CC-9694-8B883D8AC0A3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{999F6117-150D-43CC-9694-8B883D8AC0A3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{999F6117-150D-43CC-9694-8B883D8AC0A3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{999F6117-150D-43CC-9694-8B883D8AC0A3}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal
