@@ -1,0 +1,17 @@
+﻿using Mellow.Compilers;
+using Mellow.Script.Values;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace Mellow.Script.Operators.Assignment
+{
+    public class ModuloAssign : OperationAssign
+    {
+        public ModuloAssign(IAssignableResolvable left, Token op, IResolvable right) : base(left, op, right) { }
+
+        public override IValue Apply(IValue left, IValue right) => Operations.Modulo(left, right);
+    }
+}

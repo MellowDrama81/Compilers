@@ -2,14 +2,14 @@
 {
     public class Token
     {
-        public Token(string type, int start, string value)
+        public Token(TokenIdentifier identifier, int start, string value)
         {
-            Type = type;
+            Identifier = identifier;
             Position = start;
             Value = value;
         }
 
-        public string Type { get; }
+        public TokenIdentifier Identifier { get; }
         public int Position { get; }
         public string Value { get; }
     }

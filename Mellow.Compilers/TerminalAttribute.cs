@@ -6,23 +6,8 @@ using System.Threading.Tasks;
 
 namespace Mellow.Compilers
 {
-    [AttributeUsage(AttributeTargets.Parameter, AllowMultiple = true)]
-    public class TerminalAttribute : Attribute
-    {
-        string[] terminals;
-
-        public TerminalAttribute(params string[] terminals)
-        {
-            this.terminals = terminals;
-        }
-
-        public IEnumerable<string> Terminals
-        {
-            get
-            {
-                foreach(string terminal in terminals)
-                    yield return terminal;
-            }
-        }
+    public abstract class TerminalAttribute : Attribute
+    { 
+        public abstract IEnumerable<TokenIdentifier> Identifiers { get; }
     }
 }

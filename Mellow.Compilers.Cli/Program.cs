@@ -1,4 +1,5 @@
-﻿using Mellow.Script;
+﻿using Mellow.Script.Operators.Arithmetic;
+using Mellow.Script.Values;
 
 namespace Mellow.Compilers.Cli
 {
@@ -8,9 +9,9 @@ namespace Mellow.Compilers.Cli
         {
             Parser<Sum> parser = new Parser<Sum>();
 
-            parser.Write(new Token("NUMBER", 0, "1"));
-            parser.Write(new Token("+", 0, "+"));
-            parser.Write(new Token("NUMBER", 0, "2"));
+            //parser.Write(new Token("NUMBER", 0, "1"));
+            //parser.Write(new Token("+", 0, "+"));
+            //parser.Write(new Token("NUMBER", 0, "2"));
 
             Sum sum = parser.Read();
 

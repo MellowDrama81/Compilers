@@ -1,0 +1,17 @@
+﻿using Mellow.Compilers.Readers;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace Mellow.Compilers.Patterns
+{
+    public class LetterPattern : Pattern
+    {
+        private LetterPattern() { }
+        public override IReader CreateReader() => new LetterReader();
+
+        public static LetterPattern Instance { get; } = new LetterPattern();
+    }
+}
