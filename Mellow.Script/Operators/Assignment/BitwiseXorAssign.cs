@@ -10,6 +10,7 @@ namespace Mellow.Script.Operators.Assignment
 {
     public class BitwiseXorAssign : OperationAssign
     {
+        [Nonterminal]
         public BitwiseXorAssign(IAssignableResolvable left, [Literal("^=")]Token op, IResolvable right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.BitwiseXor(left, right);

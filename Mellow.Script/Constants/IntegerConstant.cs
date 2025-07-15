@@ -1,4 +1,5 @@
 ﻿using Mellow.Compilers;
+using Mellow.Compilers.Patterns;
 using Mellow.Script.Values;
 using System;
 using System.Collections.Generic;
@@ -11,7 +12,7 @@ namespace Mellow.Script.Constants
     public class IntegerConstant : IResolvable
     {
         [Nonterminal]
-        public IntegerConstant([Pattern(typeof(Patterns.Integer))] Token source)
+        public IntegerConstant([Pattern(typeof(DigitsPattern))] Token source)
         {
             Source = source;
             Value = new IntegerValue(long.Parse(source.Value));

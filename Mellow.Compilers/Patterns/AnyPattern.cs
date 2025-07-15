@@ -16,6 +16,8 @@ namespace Mellow.Compilers.Patterns
             this.patterns = patterns.ToArray();
         }
 
+        public AnyPattern(params Pattern[] patterns) : this(patterns.AsEnumerable()) { }
+
         public override IReader CreateReader() => new AnyReader(patterns.Select(x => x.CreateReader()));
     }
 }

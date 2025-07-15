@@ -9,9 +9,7 @@ namespace Mellow.Compilers.Patterns
 {
     public class LetterPattern : Pattern
     {
-        private LetterPattern() { }
+        public LetterPattern() { }
         public override IReader CreateReader() => new LetterReader();
-
-        public static LetterPattern Instance { get; } = new LetterPattern();
     }
 }

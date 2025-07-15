@@ -10,6 +10,7 @@ namespace Mellow.Script.Operators.Bitwise
 {
     public class ShiftRight : BinaryOperation
     {
+        [Nonterminal]
         public ShiftRight(IResolvable left, Token op, IResolvable right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.ShiftRight(left, right);

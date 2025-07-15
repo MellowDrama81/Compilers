@@ -9,9 +9,7 @@ namespace Mellow.Compilers.Patterns
 {
     public class DigitPattern : Pattern
     {
-        private DigitPattern() { }
+        public DigitPattern() { }
         public override IReader CreateReader() => new DigitReader();
-
-        public static DigitPattern Instance { get; } = new DigitPattern();
     }
 }

@@ -15,9 +15,15 @@ namespace Mellow.Compilers.Patterns
         public RepeatPattern Repeat() => new RepeatPattern(this);
         public OptionalPattern Optional() => new OptionalPattern(this);
 
-        public static WildcardPattern Wildcard { get; } = WildcardPattern.Instance;
-        public static DigitPattern Digit { get; } = DigitPattern.Instance;
-        public static LetterPattern Letter { get; } = LetterPattern.Instance;
+        public static WildcardPattern Wildcard { get; } = new WildcardPattern();
+        public static WhitespaceCharacterPattern WhitespaceCharacter { get; } = new WhitespaceCharacterPattern();
+        public static DigitPattern Digit { get; } = new DigitPattern();
+        public static LetterPattern Letter { get; } = new LetterPattern();
+        public static LetterOrDigitPattern LetterOrDigit { get; } = new LetterOrDigitPattern();
+        public static WhitespacePattern Whitespace { get; } = new WhitespacePattern();
+        public static LettersPattern Letters { get; } = new LettersPattern();
+        public static DigitsPattern Digits { get; } = new DigitsPattern();
+        public static AlphanumericPattern Alphanumeric { get; } = new AlphanumericPattern();
         public static CharacterPattern Character(char value) => new CharacterPattern(value);
         public static SequencePattern Literal(string value) => new SequencePattern(value.Select(Character));
         public static SequencePattern Sequence(IEnumerable<Pattern> patterns) => new SequencePattern(patterns);

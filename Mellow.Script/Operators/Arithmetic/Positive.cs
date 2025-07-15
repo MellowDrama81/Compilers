@@ -10,6 +10,7 @@ namespace Mellow.Script.Operators.Arithmetic
 {
     public class Positive : UnaryOperation
     {
+        [Nonterminal]
         public Positive([Literal("+")] Token op, IResolvable child) : base(op, child)
         {
         }

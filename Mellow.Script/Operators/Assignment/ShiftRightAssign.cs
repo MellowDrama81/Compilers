@@ -10,6 +10,7 @@ namespace Mellow.Script.Operators.Assignment
 {
     public class ShiftRightAssign : OperationAssign
     {
+        [Nonterminal]
         public ShiftRightAssign(IAssignableResolvable left, Token op, IResolvable right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.ShiftRight(left, right);

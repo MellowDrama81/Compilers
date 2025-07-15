@@ -10,6 +10,7 @@ namespace Mellow.Script.Operators.Assignment
 {
     public class ModuloAssign : OperationAssign
     {
+        [Nonterminal]
         public ModuloAssign(IAssignableResolvable left, Token op, IResolvable right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.Modulo(left, right);

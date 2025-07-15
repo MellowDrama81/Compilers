@@ -10,6 +10,7 @@ namespace Mellow.Script.Operators.Bitwise
 {
     public class BitwiseNot : UnaryOperation
     {
+        [Nonterminal]
         public BitwiseNot([Literal("~")] Token op, Factor child) : base(op, child) { }
 
         public override IValue Apply(IValue child) => Operations.BitwiseNot(child);

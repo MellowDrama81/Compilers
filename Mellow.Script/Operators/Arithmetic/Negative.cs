@@ -10,6 +10,7 @@ namespace Mellow.Script.Operators.Arithmetic
 {
     public class Negative : UnaryOperation
     {
+        [Nonterminal]
         public Negative([Literal("-")] Token op, Factor child) : base(op, child)
         {
         }
