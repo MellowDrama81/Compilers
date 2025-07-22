@@ -10,13 +10,13 @@ namespace Mellow.Script.Operators
 {
     public abstract class UnaryOperation : IResolvable
     {
-        public UnaryOperation(Token op, IResolvable child)
+        public UnaryOperation(string op, IResolvable child)
         {
             Op = op;
             Child = child;
         }
 
-        public Token Op { get; }
+        public string Op { get; }
         public IResolvable Child { get; }
 
         public abstract IValue Apply(IValue child);

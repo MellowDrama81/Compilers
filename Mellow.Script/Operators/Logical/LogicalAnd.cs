@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Logical
     public class LogicalAnd : BinaryOperation
     {
         [Nonterminal]
-        public LogicalAnd(LogicalIntersection left, [Literal("&&")] Token op, LogicalUnion right) : base(left, op, right) { }
+        public LogicalAnd(LogicalIntersection left, [Literal("&&")] string op, LogicalUnion right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.LogicalAnd(left, right);
     }

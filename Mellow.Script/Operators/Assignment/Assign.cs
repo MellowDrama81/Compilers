@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Assignment
     public class Assign : ExecutableResolvable
     {
         [Nonterminal]
-        public Assign(IAssignable left, [Literal("=")]Token op, IResolvable right)
+        public Assign(IAssignable left, [Literal("=")]string op, IResolvable right)
         {
             Left = left;
             Op = op;

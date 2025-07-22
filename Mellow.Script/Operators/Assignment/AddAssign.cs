@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Assignment
     public class AddAssign : OperationAssign
     {
         [Nonterminal]
-        public AddAssign(IAssignableResolvable left, Token op, IResolvable right) : base(left, op, right) { }
+        public AddAssign(IAssignableResolvable left, [Literal("+=")]string op, IResolvable right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.Add(left, right);
     }

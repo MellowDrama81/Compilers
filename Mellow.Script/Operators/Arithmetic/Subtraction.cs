@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Arithmetic
     public class Subtraction : BinaryOperation
     {
         [Nonterminal]
-        public Subtraction(Sum left, [Literal("-")] Token op, Product right) : base(left, op, right) { }
+        public Subtraction(Sum left, [Literal("-")] string op, Product right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.Subtract(left, right);
     }

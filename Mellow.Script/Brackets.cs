@@ -11,14 +11,14 @@ namespace Mellow.Script
     public class Brackets : TransparentResolvable
     {
         [Nonterminal]
-        public Brackets([Literal("(")] Token leftBracket, Expression child, [Literal(")")] Token rightBracket) : base(child)
+        public Brackets([Literal("(")] string leftBracket, Expression child, [Literal(")")] string rightBracket) : base(child)
         {
             LeftBracket = leftBracket;
             RightBracket = rightBracket;
         }
 
-        public Token LeftBracket { get; }
-        public Token RightBracket { get; }
+        public string LeftBracket { get; }
+        public string RightBracket { get; }
 
         public override string ToString() => $"({Child})";
     }

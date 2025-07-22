@@ -10,7 +10,7 @@ namespace Mellow.Script.Operators.Assignment
 {
     public abstract class OperationAssign : ExecutableResolvable
     {
-        public OperationAssign(IAssignableResolvable left, Token op, IResolvable right)
+        public OperationAssign(IAssignableResolvable left, string op, IResolvable right)
         {
             Left = left;
             Op = op;
@@ -18,7 +18,7 @@ namespace Mellow.Script.Operators.Assignment
         }
 
         public IAssignableResolvable Left { get; }
-        public Token Op { get; }
+        public string Op { get; }
         public IResolvable Right { get; }
 
         public abstract IValue Apply(IValue left, IValue right);

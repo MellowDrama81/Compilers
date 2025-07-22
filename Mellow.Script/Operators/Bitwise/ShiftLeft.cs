@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Bitwise
     public class ShiftLeft : BinaryOperation
     {
         [Nonterminal]
-        public ShiftLeft(IResolvable left, Token op, IResolvable right) : base(left, op, right) { }
+        public ShiftLeft(IResolvable left, [Literal("<<")] string op, IResolvable right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.ShiftLeft(left, right);
     }

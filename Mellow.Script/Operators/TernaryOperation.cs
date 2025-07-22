@@ -12,7 +12,7 @@ namespace Mellow.Script.Operators
     public class TernaryOperation : IResolvable
     {
         [Nonterminal]
-        public TernaryOperation(LogicalIntersection condition, Token op1, Expression ifTrue, Token op2, Expression ifFalse)
+        public TernaryOperation(LogicalIntersection condition, string op1, Expression ifTrue, string op2, Expression ifFalse)
         {
             Condition = condition;
             Op1 = op1;
@@ -22,9 +22,9 @@ namespace Mellow.Script.Operators
         }
 
         public LogicalIntersection Condition { get; }
-        public Token Op1 { get; }
+        public string Op1 { get; }
         public Expression IfTrue { get; }
-        public Token Op2 { get; }
+        public string Op2 { get; }
         public Expression IfFalse { get; }
 
         public IValue Resolve(IValue context)

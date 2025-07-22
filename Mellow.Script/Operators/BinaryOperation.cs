@@ -10,7 +10,7 @@ namespace Mellow.Script.Operators
 {
     public abstract class BinaryOperation : IResolvable
     {
-        public BinaryOperation(IResolvable left, Token op, IResolvable right)
+        public BinaryOperation(IResolvable left, string op, IResolvable right)
         {
             Left = left;
             Op = op;
@@ -18,7 +18,7 @@ namespace Mellow.Script.Operators
         }
 
         public IResolvable Left { get; }
-        public Token Op { get; }
+        public string Op { get; }
         public IResolvable Right { get; }
 
         public abstract IValue Apply(IValue left, IValue right);

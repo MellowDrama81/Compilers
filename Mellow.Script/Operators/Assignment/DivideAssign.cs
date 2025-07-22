@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Assignment
     public class DivideAssign : OperationAssign
     {
         [Nonterminal]
-        public DivideAssign(IAssignableResolvable left, Token op, IResolvable right) : base(left, op, right) { }
+        public DivideAssign(IAssignableResolvable left, [Literal("/=")] string op, IResolvable right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.Divide(left, right);
     }
