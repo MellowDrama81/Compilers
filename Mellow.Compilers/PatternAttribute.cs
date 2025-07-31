@@ -6,24 +6,14 @@ using System.Threading.Tasks;
 
 namespace Mellow.Compilers
 {
-    [AttributeUsage(AttributeTargets.Parameter, AllowMultiple = true)]
-    public class PatternAttribute : TerminalAttribute
+    [AttributeUsage(AttributeTargets.Parameter)]
+    public class PatternAttribute : Attribute
     {
-        private readonly Type[] types;
-        public PatternAttribute(params Type[] types)
+        public PatternAttribute(Type patternType)
         {
-            this.types = types;
+            PatternType = patternType;
         }
 
-        public IEnumerable<Type> Types
-        {
-            get
-            {
-                foreach (Type type in types)
-                    yield return type;
-            }
-        }
-
-        public override IEnumerable<TokenIdentifier> Identifiers => Types.Select(type => new PatternIdentifier(type));
+        public Type PatternType { get; }
     }
 }

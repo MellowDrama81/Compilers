@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators
 {
-    public class TernaryOperation : IResolvable
+    public class TernaryOperation : StandardNode, IResolvable
     {
         [Nonterminal]
         public TernaryOperation(LogicalIntersection condition, string op1, Expression ifTrue, string op2, Expression ifFalse)

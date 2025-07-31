@@ -6,8 +6,8 @@ using System.Threading.Tasks;
 
 namespace Mellow.Compilers.Patterns
 {
-    public class WhitespacePattern : RepeatPattern
+    public class WhitespacePattern : Pattern
     {
-        public WhitespacePattern() : base(WhitespaceCharacter) { }
+        public WhitespacePattern() : base(Whitespace) { }
     }
 }

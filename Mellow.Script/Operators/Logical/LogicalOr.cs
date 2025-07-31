@@ -12,7 +12,7 @@ namespace Mellow.Script.Operators.Logical
     public class LogicalOr : BinaryOperation
     {
         [Nonterminal]
-        public LogicalOr(LogicalUnion left, [Literal("||")] string op, BitwiseIntersection right) : base(left, op, right) { }
+        public LogicalOr(LogicalUnion left, [Literal("||")] Token op, BitwiseIntersection right) : base(left, op, right) { }
         public override IValue Apply(IValue left, IValue right) => Operations.LogicalOr(left, right);
     }
 }

@@ -1,16 +1,20 @@
-﻿namespace Mellow.Compilers
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace Mellow.Compilers
 {
     public class Token
     {
-        public Token(TokenIdentifier identifier, int start, string value)
+        public Token(int index, string value)
         {
-            Identifier = identifier;
-            Position = start;
+            Index = index;
             Value = value;
         }
 
-        public TokenIdentifier Identifier { get; }
-        public int Position { get; }
+        public int Index { get; }
         public string Value { get; }
     }
 }

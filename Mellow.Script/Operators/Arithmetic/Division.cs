@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Arithmetic
     public class Division : BinaryOperation
     {
         [Nonterminal]
-        public Division(Product left, [Literal("/")] string op, IResolvable right) : base(left, op, right) { }
+        public Division(Product left, [Literal("/")] Token op, IResolvable right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.Divide(left, right);
     }

@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Arithmetic
     public class Multiplication : BinaryOperation
     {
         [Nonterminal]
-        public Multiplication(Product left, [Literal("*")] string op, IResolvable right) : base(left, op, right) { }
+        public Multiplication(Product left, [Literal("*")] Token op, IResolvable right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.Multiply(left, right);
     }

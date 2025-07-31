@@ -6,25 +6,14 @@ using System.Threading.Tasks;
 
 namespace Mellow.Compilers
 {
-    [AttributeUsage(AttributeTargets.Parameter, AllowMultiple = true)]
-    public class LiteralAttribute : TerminalAttribute
+    [AttributeUsage(AttributeTargets.Parameter)]
+    public class LiteralAttribute : Attribute
     {
-        string[] values;
-
-        public LiteralAttribute(params string[] values)
+        public LiteralAttribute(string value)
         {
-            this.values = values;
+            Value = value;
         }
 
-        public IEnumerable<string> Values
-        {
-            get
-            {
-                foreach(string value in values)
-                    yield return value;
-            }
-        }
-
-        public override IEnumerable<TokenIdentifier> Identifiers => values.Select(value => new LiteralIdentifier(value));
+        public string Value { get; }
     }
 }

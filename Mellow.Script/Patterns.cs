@@ -1,10 +1,4 @@
 ﻿using Mellow.Compilers.Patterns;
-using Mellow.Compilers.Readers;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
@@ -26,7 +20,7 @@ namespace Mellow.Script
 
         public class Identifier : SequencePattern
         {
-            public Identifier() : base(Any('_', Letter), Repeat(Any('_', Letter, Digit))) { }
+            public Identifier() : base(Any('_', Letter), Repeat(Any('_', Letter, Digit)).Optional()) { }
         }
     }
 }

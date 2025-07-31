@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Bitwise
     public class BitwiseAnd : BinaryOperation
     {
         [Nonterminal]
-        public BitwiseAnd(BitwiseIntersection left, [Literal("&")] string op, BitwiseUnion right) : base(left, op, right) { }
+        public BitwiseAnd(BitwiseIntersection left, [Literal("&")] Token op, BitwiseUnion right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.BitwiseAnd(left, right);
     }

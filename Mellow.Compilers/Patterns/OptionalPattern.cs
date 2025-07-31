@@ -1,4 +1,4 @@
-﻿using Mellow.Compilers.Readers;
+﻿using Mellow.Compilers.Matchers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -9,13 +9,6 @@ namespace Mellow.Compilers.Patterns
 {
     public class OptionalPattern : Pattern
     {
-        public OptionalPattern(Pattern pattern)
-        {
-            Pattern = pattern;
-        }
-
-        public Pattern Pattern { get; }
-
-        public override IReader CreateReader() => new OptionalReader(Pattern.CreateReader());
+        public OptionalPattern(Pattern pattern) : base(OptionalMatcher.Create(pattern.Matcher)) { }
     }
 }

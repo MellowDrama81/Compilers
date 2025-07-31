@@ -1,4 +1,5 @@
 ﻿using Mellow.Compilers.Matchers;
+using Mellow.Compilers.Parsers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -9,23 +10,28 @@ namespace Mellow.Compilers
 {
     public class Parser<T>
     {
-        TypeMatcher? matcher = null;
+        private int count = 0;
+        private readonly MatcherSource matcherSource = new MatcherSource();
 
-        public void Write(Token token)
+        TypeParser? parser = null;
+
+        public void Write(char value)
         {
-            MatcherGeneration generation = new MatcherGeneration();
-            if (matcher is null)
-                matcher = generation.GetMatcher(typeof(T));
+            ParserGeneration generation = new ParserGeneration(matcherSource, count);
+            if (parser is null)
+                parser = generation.GetParser(typeof(T));
 
-            matcher.Write(generation, token);
+            parser.Write(generation, new SourceCharacter(count, value));
+
+            count++;
         }
 
         public T Read()
         {
-            if (matcher is null || !matcher.Complete)
+            if (parser is null || !parser.Complete)
                 throw new Exception("Not complete");
 
-            return (T)matcher.Read();
+            return (T)parser.Read();
         }
     }
 }

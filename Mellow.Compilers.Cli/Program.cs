@@ -9,9 +9,12 @@ namespace Mellow.Compilers.Cli
         {
             Parser<Sum> parser = new Parser<Sum>();
 
-            //parser.Write(new Token("NUMBER", 0, "1"));
-            //parser.Write(new Token("+", 0, "+"));
-            //parser.Write(new Token("NUMBER", 0, "2"));
+            string source = "10+1.5";
+
+            foreach (char c in source)
+            {
+                parser.Write(c);
+            }
 
             Sum sum = parser.Read();
 

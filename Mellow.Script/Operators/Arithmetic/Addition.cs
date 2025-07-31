@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Arithmetic
     public class Addition : BinaryOperation
     {
         [Nonterminal]
-        public Addition(Sum left, [Literal("+")] string op, Product right) : base(left, op, right) { }
+        public Addition(Sum left, [Literal("+")] Token op, Product right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.Add(left, right);
 

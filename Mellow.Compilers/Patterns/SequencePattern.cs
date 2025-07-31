@@ -1,4 +1,4 @@
-﻿using Mellow.Compilers.Readers;
+﻿using Mellow.Compilers.Matchers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -9,15 +9,17 @@ namespace Mellow.Compilers.Patterns
 {
     public class SequencePattern : Pattern
     {
-        private readonly Pattern[] patterns;
+        public SequencePattern(IEnumerable<Pattern> patterns) : base(CreateMatcher(patterns)) { }
+        public SequencePattern(params Pattern[] patterns) : base(CreateMatcher(patterns)) { }
 
-        public SequencePattern(IEnumerable<Pattern> patterns)
+        private static IMatcher CreateMatcher(IEnumerable<Pattern> patterns) => CreateMatcher(patterns.GetEnumerator());
+
+        public static IMatcher CreateMatcher(IEnumerator<Pattern> patterns)
         {
-            this.patterns = patterns.ToArray();
+            if (patterns.MoveNext())
+                return SequenceMatcher.Create(patterns.Current.Matcher, CreateMatcher(patterns));
+
+            return CompleteMatcher.Instance;
         }
-
-        public SequencePattern(params Pattern[] patterns) : this(patterns.AsEnumerable()) { }
-
-        public override IReader CreateReader() => new SequenceReader(this.patterns);
     }
 }
