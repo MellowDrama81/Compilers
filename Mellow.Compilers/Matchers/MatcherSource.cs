@@ -14,6 +14,7 @@ namespace Mellow.Compilers.Matchers
     {
         private readonly Dictionary<string, IMatcher> literalMatchers = new Dictionary<string, IMatcher>();
         private readonly Dictionary<Type, IMatcher> patternMatchers = new Dictionary<Type, IMatcher>();
+        private readonly Dictionary<TypeSet, IMatcher> patternSetMatchers = new Dictionary<TypeSet, IMatcher>();
 
         public IMatcher Get(string value)
         {
@@ -30,13 +31,20 @@ namespace Mellow.Compilers.Matchers
         {
             if (!patternMatchers.TryGetValue(patternType, out IMatcher? matcher))
             {
-                ConstructorInfo? constructor = patternType.GetConstructor(Type.EmptyTypes);
-                if (constructor is null) throw new ArgumentException("Invalid pattern type");
-                object instance = constructor.Invoke(Array.Empty<object>());
-                Pattern? pattern = instance as Pattern;
-                if (pattern is null) throw new ArgumentException("Invalid pattern type");
+                Pattern pattern = Pattern.Create(patternType);
                 matcher = pattern.Matcher;
                 patternMatchers.Add(patternType, matcher);
+            }
+
+            return matcher;
+        }
+
+        public IMatcher Get(TypeSet patternTypes)
+        {
+            if (!patternSetMatchers.TryGetValue(patternTypes, out IMatcher? matcher))
+            {
+                matcher = AnyMatcher.Create(patternTypes.Select(Get));
+                patternSetMatchers.Add(patternTypes, matcher);
             }
 
             return matcher;

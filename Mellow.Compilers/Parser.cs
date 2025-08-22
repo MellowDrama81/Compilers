@@ -17,18 +17,20 @@ namespace Mellow.Compilers
 
         public void Write(char value)
         {
-            ParserGeneration generation = new ParserGeneration(matcherSource, count);
+            ParserGeneration parserGeneration = new ParserGeneration(count, value);
+            ParserContext context = new ParserContext(matcherSource, parserGeneration);
             if (parser is null)
-                parser = generation.GetParser(typeof(T));
+                parser = parserGeneration.GetParser(typeof(T));
 
-            parser.Write(generation, new SourceCharacter(count, value));
-
+            parser.Prepare(context);
+            parser.Write(context);
+            
             count++;
         }
 
         public T Read()
         {
-            if (parser is null || !parser.Complete)
+            if (parser?.Status != ParserStatus.Complete)
                 throw new Exception("Not complete");
 
             return (T)parser.Read();

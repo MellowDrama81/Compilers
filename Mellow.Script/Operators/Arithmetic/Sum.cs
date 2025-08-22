@@ -1,4 +1,5 @@
 ﻿using Mellow.Compilers;
+using Mellow.Compilers.Patterns;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -7,6 +8,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Arithmetic
 {
+    [Ignore(typeof(WhitespacePattern))]
     public class Sum : TransparentResolvable
     {
 

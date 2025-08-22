@@ -1,4 +1,5 @@
 ﻿using Mellow.Compilers.Chains;
+using Mellow.Compilers.Matchers;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -13,57 +14,65 @@ namespace Mellow.Compilers.Parsers
     public class ConstructorParser : BaseParser
     {
         private readonly ParameterInfo[] parameters;
-        private IIndexedMatcher[] parsers;
-
-        private bool valid;
-        private bool complete;
+        private IndexedParser[]? parsers;
 
         public ConstructorParser(ConstructorInfo constructor)
         {
             Constructor = constructor;
             parameters = constructor.GetParameters();
-            parsers = new IIndexedMatcher[] { new StartIndexedMatcher() };
-            valid = true;
-            complete = parameters.Length == 0;
+            parsers = null;
         }
 
         public ConstructorInfo Constructor { get; }
 
-        public override bool Valid => valid;
+        protected override IEnumerable<BaseParser> Children => parsers!.Select(parser => parser.Parser);
 
-        public override bool Complete => complete;
-
-        protected override void Update(ParserGeneration generation, SourceCharacter character)
+        protected override void PrepareChildren(ref ParserContext context)
         {
-            parsers = GetParsers(generation).ToArray();
-
-            foreach (IIndexedMatcher matcher in parsers)
-                matcher.Write(generation, character);
-
-            valid = parsers.Any(matcher => matcher.Valid);
-            complete = parsers.Any(matcher => matcher.Complete && matcher.Index == parameters.Length - 1);
+            if (parsers == null)
+            {
+                parsers = new IndexedParser[] { new IndexedParser(EmptyChain<object>.Instance, 0, context.GetParser(parameters[0])) };
+            }
+            else
+            {
+                parsers = GetParsers(parsers, context).ToArray();
+            }
         }
 
-        private IEnumerable<IIndexedMatcher> GetParsers(ParserGeneration generation)
+
+        protected override void Write(char character)
         {
-            foreach (IIndexedMatcher parser in parsers)
+        }
+
+        protected override ParserStatus DetermineStatus()
+        {
+            if (parsers!.Any(parser => parser.Status == ParserStatus.Complete && parser.Index == parameters.Length - 1))
+                return ParserStatus.Complete;
+            if(parsers!.Any(parser => parser.Status != ParserStatus.Invalid))
+                return ParserStatus.Valid;
+            return ParserStatus.Invalid;
+        }
+
+        private IEnumerable<IndexedParser> GetParsers(IEnumerable<IndexedParser> parsers, ParserContext context)
+        {
+            foreach (IndexedParser parser in parsers)
             {
-                if (parser.Valid)
+                if (parser.Status != ParserStatus.Invalid)
                 {
                     yield return parser;
 
                     int nextIndex = parser.Index + 1;
-                    if (parser.Complete && nextIndex < parameters.Length)
-                        yield return new IndexedMatcher(parser.ReadAll(), nextIndex, GetParser(generation, parameters[nextIndex]));
+                    if (parser.Status == ParserStatus.Complete && nextIndex < parameters.Length)
+                        yield return new IndexedParser(parser.ReadAll(), nextIndex, context.GetParser(parameters[nextIndex]));
                 }
             }
         }
-
-        private static BaseParser GetParser(ParserGeneration generation, ParameterInfo parameter) => generation.GetParser(parameter);
-        
+                
         public override object Read()
         {
-            IIndexedMatcher? completeMatcher = parsers.FirstOrDefault(matcher => matcher.Complete && matcher.Index == parameters.Length - 1);
+            //Console.WriteLine($"{INDENT}{this} ({ID}): READ");
+
+            IndexedParser? completeMatcher = parsers?.FirstOrDefault(matcher => matcher.Status == ParserStatus.Complete && matcher.Index == parameters.Length - 1);
 
             if (completeMatcher is null) throw new Exception("Not complete");
 
@@ -72,62 +81,22 @@ namespace Mellow.Compilers.Parsers
             return Constructor.Invoke(parameterValues);
         }
 
-        private interface IIndexedMatcher
+        private class IndexedParser
         {
-            int Index { get; }
-            bool Valid { get; }
-            bool Complete { get; }
-            void Write(ParserGeneration generation, SourceCharacter character);
-            public IChain<object> ReadAll();
-        }
-
-        private class IndexedMatcher : IIndexedMatcher
-        {
-            public IndexedMatcher(IChain<object> prefix, int index, BaseParser matcher)
+            public IndexedParser(IChain<object> prefix, int index, BaseParser parser)
             {
                 Prefix = prefix;
                 Index = index;
-                Matcher = matcher;
+                Parser = parser;
             }
 
             public IChain<object> Prefix { get; }
             public int Index { get; }
-            public BaseParser Matcher { get; }
-
-            public bool Valid => Matcher.Valid;
-
-            public bool Complete => Matcher.Complete;
-
-            public void Write(ParserGeneration generation, SourceCharacter character)
-            {
-                Matcher.Write(generation, character);
-            }
-
-            public IChain<object> ReadAll() => new PrefixChain<object>(Prefix, Matcher.Read());
+            public BaseParser Parser { get; }
+            public ParserStatus Status => Parser.Status;
+            public IChain<object> ReadAll() => new PrefixChain<object>(Prefix, Parser.Read());
         }
 
-        private class StartIndexedMatcher : IIndexedMatcher
-        {
-            private bool empty;
-
-            public StartIndexedMatcher()
-            {
-                empty = true;
-            }
-
-            public int Index => -1;
-
-            public bool Valid => empty;
-
-            public bool Complete => empty;
-
-            public IChain<object> ReadAll() => EmptyChain<object>.Instance;
-
-            public void Write(ParserGeneration generation, SourceCharacter character)
-            {
-                empty = false;
-            }
-        }
-
+        public override string ToString() => $"{Constructor.DeclaringType?.Name}({String.Join(",", parameters.Select(p => p.ParameterType.Name))})";
     }
 }

@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Mellow.Compilers.Matchers;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Security;
@@ -9,18 +10,44 @@ namespace Mellow.Compilers.Parsers
 {
     public abstract class BaseParser
     {
-        private int lastIndex = -1;
+        public readonly Guid ID = Guid.NewGuid();
+        private static int indent = 0;
+        public static string INDENT => String.Join("", Enumerable.Repeat(" ", indent));
 
-        public abstract bool Valid { get; }
-        public abstract bool Complete { get; }
+        private int writeIndex = -1;
+        private int prepareIndex = -1;
 
-        protected abstract void Update(ParserGeneration generation, SourceCharacter character);
+        public ParserStatus Status { get; private set; } = ParserStatus.Valid;
 
-        public void Write(ParserGeneration generation, SourceCharacter character)
+        protected abstract IEnumerable<BaseParser> Children { get; }
+
+        protected abstract void PrepareChildren(ref ParserContext context);
+        protected abstract void Write(char character);
+        protected abstract ParserStatus DetermineStatus();
+
+        public void Prepare(ParserContext context)
         {
-            if (character.Index == lastIndex) return;
-            lastIndex = character.Index;
-            Update(generation, character);
+            if (context.Index == prepareIndex) return;
+
+            prepareIndex = context.Index;
+            PrepareChildren(ref context);
+            foreach (BaseParser child in Children)
+                child.Prepare(context);
+        }
+
+        public void Write(ParserContext context)
+        {            
+            if (context.Index == writeIndex) return;
+
+            //Console.WriteLine($"{INDENT}{this} ({ID}): {context.Index} '{context.Character}' - Before: Status:{Status}");
+            indent++;
+            writeIndex = context.Index;
+            Write(context.Character);
+            foreach (BaseParser child in Children)
+                child.Write(context);
+            Status = DetermineStatus();
+            indent--;
+            //Console.WriteLine($"{INDENT}{this} ({ID}): {context.Index} '{context.Character}' - After: Status:{Status}");
         }
 
         public abstract object Read();        

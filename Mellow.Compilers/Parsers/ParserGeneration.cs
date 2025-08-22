@@ -12,34 +12,15 @@ namespace Mellow.Compilers.Parsers
     {
         private readonly Dictionary<Type, TypeParser> typeParsers = new Dictionary<Type, TypeParser>();
         private readonly Dictionary<IMatcher, TokenParser> tokenParsers = new Dictionary<IMatcher, TokenParser>();
-        private readonly MatcherSource matcherSource;
-        private readonly int index;
 
-        public ParserGeneration(MatcherSource matcherSource, int index)
+        public ParserGeneration(int index, char character)
         {
-            this.matcherSource = matcherSource;
-            this.index = index;
+            Index = index;
+            Character = character;
         }
 
-        public BaseParser GetParser(ParameterInfo parameter)
-        {
-            if (parameter.ParameterType == typeof(Token))
-            {
-                LiteralAttribute? literalAttribute = parameter.GetCustomAttribute<LiteralAttribute>();
-
-                if (literalAttribute is not null)
-                    return GetLiteralParser(literalAttribute.Value);
-
-                PatternAttribute? patternAttribute = parameter.GetCustomAttribute<PatternAttribute>();
-
-                if (patternAttribute is not null)
-                    return GetPatternParser(patternAttribute.PatternType);
-
-                throw new Exception("Invalid Token parameter");
-            }
-
-            return GetParser(parameter.ParameterType);
-        }
+        public int Index { get; }
+        public char Character { get; }
 
         public TypeParser GetParser(Type type)
         {
@@ -47,22 +28,19 @@ namespace Mellow.Compilers.Parsers
             {
                 parser = new TypeParser(type);
                 typeParsers.Add(type, parser);
-            }            
+            }
             return parser;
         }
-
-        public TokenParser GetLiteralParser(string literal) => GetParser(matcherSource.Get(literal));
-
-        public TokenParser GetPatternParser(Type patternType) => GetParser(matcherSource.Get(patternType));
 
         public TokenParser GetParser(IMatcher matcher)
         {
             if (!tokenParsers.TryGetValue(matcher, out TokenParser? parser))
             {
-                parser = new TokenParser(index, matcher);
+                parser = new TokenParser(Index, matcher);
                 tokenParsers.Add(matcher, parser);
             }
             return parser;
         }
+
     }
 }

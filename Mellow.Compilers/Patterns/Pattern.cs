@@ -3,6 +3,7 @@ using Mellow.Compilers.Rules;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -58,5 +59,17 @@ namespace Mellow.Compilers.Patterns
         public static implicit operator Pattern(Rule rule) => Character(rule);
         public static implicit operator Pattern(string sequence) => Literal(sequence);
         public static implicit operator Pattern(Pattern[] values) => Any(values);
+
+        public static Pattern Create(Type type)
+        {
+            ConstructorInfo? constructor = type.GetConstructor(Type.EmptyTypes);
+            if (constructor is null) throw new ArgumentException("Invalid pattern type");
+            object instance = constructor.Invoke(Array.Empty<object>());
+            Pattern? pattern = instance as Pattern;
+            if (pattern is null) throw new ArgumentException("Invalid pattern type");
+            return pattern;
+        }
+
+        public static IMatcher GetMatcher(Type patternType) => Create(patternType).Matcher;
     }
 }

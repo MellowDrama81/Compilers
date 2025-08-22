@@ -19,22 +19,33 @@ namespace Mellow.Compilers.Parsers
             this.matcher = matcher;
             stringBuilder = new StringBuilder();
         }
+        protected override IEnumerable<BaseParser> Children => Enumerable.Empty<BaseParser>();
 
-        public override bool Valid => matcher.Valid;
-
-        public override bool Complete => matcher.Complete;
-
-        protected override void Update(ParserGeneration generation, SourceCharacter character)
+        protected override void Write(char character)
         {
-            matcher = matcher.Write(character.Value);
-            stringBuilder.Append(character.Value);
+            matcher = matcher.Write(character);
+            stringBuilder.Append(character);
         }
 
         public override object Read()
         {
-            if(!matcher.Complete) throw new Exception("Not complete");
+            //Console.WriteLine($"{INDENT}{this} ({ID}): READ: '{stringBuilder.ToString()}'");
+
+            if (!matcher.Complete) throw new Exception("Not complete");
             return new Token(index, stringBuilder.ToString());
         }
 
+        public override string ToString() => "Token";
+
+        protected override void PrepareChildren(ref ParserContext context)
+        {
+        }
+
+        protected override ParserStatus DetermineStatus()
+        {
+            if(matcher.Complete) return ParserStatus.Complete;
+            if(matcher.Valid) return ParserStatus.Valid;
+            return ParserStatus.Invalid;
+        }
     }
 }

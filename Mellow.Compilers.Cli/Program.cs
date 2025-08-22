@@ -9,7 +9,7 @@ namespace Mellow.Compilers.Cli
         {
             Parser<Sum> parser = new Parser<Sum>();
 
-            string source = "10+1.5";
+            string source = "   10   +        1.5";
 
             foreach (char c in source)
             {

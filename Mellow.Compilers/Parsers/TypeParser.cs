@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Mellow.Compilers.Matchers;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -10,9 +11,15 @@ namespace Mellow.Compilers.Parsers
     public class TypeParser : BaseParser
     {
         private BaseParser[] parsers;
+        private TypeSet? ignore;
         public TypeParser(Type type)
         {
             this.parsers = GetMatchers(type).ToArray();
+
+            IgnoreAttribute? ignoreAttribute = type.GetCustomAttribute<IgnoreAttribute>();
+            ignore = ignoreAttribute?.PatternTypes;
+
+            Type = type;
         }
 
         private static IEnumerable<ConstructorParser> GetMatchers(Type type)
@@ -27,25 +34,43 @@ namespace Mellow.Compilers.Parsers
             }
         }
 
-        public override bool Valid => parsers.Any();
+        public Type Type { get; }
 
-        public override bool Complete => parsers.Any(parser => parser.Complete);
+        protected override IEnumerable<BaseParser> Children => parsers.Where(parser => parser.Status != ParserStatus.Invalid);
 
-        protected override void Update(ParserGeneration generation, SourceCharacter character)
+        protected override void PrepareChildren(ref ParserContext context)
         {
-            foreach (BaseParser matcher in parsers)
-                matcher.Write(generation, character);
+            if(ignore is not null)
+                context = context.WithIgnore(ignore);
+        }
 
-            parsers = parsers.Where(parser => parser.Valid).ToArray();
+        protected override ParserStatus DetermineStatus()
+        {
+            if (parsers.Any(parser=>parser.Status == ParserStatus.Complete))
+                return ParserStatus.Complete;
+
+            if(parsers.Any(parsers=>parsers.Status == ParserStatus.Valid))
+                return ParserStatus.Valid;
+
+            return ParserStatus.Invalid;
+        }
+
+        protected override void Write(char character)
+        {
         }
 
         public override object Read()
         {
-            BaseParser? completeParser = parsers.FirstOrDefault(parser => parser.Complete);
+            //Console.WriteLine($"{INDENT}{this} ({ID}): READ");
+
+            BaseParser? completeParser = parsers.FirstOrDefault(parser => parser.Status == ParserStatus.Complete);
 
             if (completeParser is null) throw new Exception("Not complete");
 
             return completeParser.Read();
         }
+
+        public override string ToString() => Type.Name;
+
     }
 }
