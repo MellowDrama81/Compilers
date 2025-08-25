@@ -39,11 +39,11 @@ namespace Mellow.Compilers.Matchers
             return matcher;
         }
 
-        public IMatcher Get(TypeSet patternTypes)
+        public IMatcher GetIgnore(TypeSet patternTypes)
         {
             if (!patternSetMatchers.TryGetValue(patternTypes, out IMatcher? matcher))
             {
-                matcher = AnyMatcher.Create(patternTypes.Select(Get));
+                matcher = AnyMatcher.Create(patternTypes.Select(Get)).Repeat();
                 patternSetMatchers.Add(patternTypes, matcher);
             }
 

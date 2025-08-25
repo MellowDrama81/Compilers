@@ -11,18 +11,18 @@ namespace Mellow.Compilers.Parsers
     public class TypeParser : BaseParser
     {
         private BaseParser[] parsers;
-        private TypeSet? ignore;
-        public TypeParser(Type type)
+        private TypeSet ignore;
+        public TypeParser(Type type, TypeSet ignore)
         {
-            this.parsers = GetMatchers(type).ToArray();
+            Type = type;
 
             IgnoreAttribute? ignoreAttribute = type.GetCustomAttribute<IgnoreAttribute>();
-            ignore = ignoreAttribute?.PatternTypes;
+            this.ignore = ignoreAttribute?.PatternTypes ?? ignore;
 
-            Type = type;
+            parsers = GetMatchers(type, ignore).ToArray();
         }
 
-        private static IEnumerable<ConstructorParser> GetMatchers(Type type)
+        private static IEnumerable<ConstructorParser> GetMatchers(Type type, TypeSet ignore)
         {
             ConstructorInfo[] constructors = type.GetConstructors();
 
@@ -30,7 +30,7 @@ namespace Mellow.Compilers.Parsers
             {
                 NonterminalAttribute? nonterminalAttribute = constructor.GetCustomAttribute<NonterminalAttribute>();
                 if (nonterminalAttribute is not null)
-                    yield return new ConstructorParser(constructor);
+                    yield return new ConstructorParser(constructor, ignore);
             }
         }
 

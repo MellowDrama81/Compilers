@@ -20,7 +20,7 @@ namespace Mellow.Compilers
             ParserGeneration parserGeneration = new ParserGeneration(count, value);
             ParserContext context = new ParserContext(matcherSource, parserGeneration);
             if (parser is null)
-                parser = parserGeneration.GetParser(typeof(T));
+                parser = context.GetParser(typeof(T));
 
             parser.Prepare(context);
             parser.Write(context);

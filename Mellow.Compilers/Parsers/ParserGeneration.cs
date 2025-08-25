@@ -22,11 +22,11 @@ namespace Mellow.Compilers.Parsers
         public int Index { get; }
         public char Character { get; }
 
-        public TypeParser GetParser(Type type)
+        public TypeParser GetParser(Type type, TypeSet? ignore)
         {
             if (!typeParsers.TryGetValue(type, out TypeParser? parser))
             {
-                parser = new TypeParser(type);
+                parser = new TypeParser(type, ignore);
                 typeParsers.Add(type, parser);
             }
             return parser;
