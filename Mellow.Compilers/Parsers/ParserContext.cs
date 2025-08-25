@@ -16,7 +16,7 @@ namespace Mellow.Compilers.Parsers
         private readonly Dictionary<IMatcher, IgnoreThenParser> ignoreThenParsers = new Dictionary<IMatcher, IgnoreThenParser>();
         
         private readonly IMatcher? ignoreMatcher;
-
+        
         public ParserContext(MatcherSource matcherSource, ParserGeneration parserGeneration)
         {
             MatcherSource = matcherSource;
@@ -78,11 +78,15 @@ namespace Mellow.Compilers.Parsers
             return parser;
         }
 
+
+
         public ParserContext WithIgnore(TypeSet ignore)
         {
             if (contexts.TryGetValue(ignore, out ParserContext? context))
                 return context;            
             return new ParserContext(this, ignore);
         }
+
+        
     }
 }

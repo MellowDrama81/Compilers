@@ -8,8 +8,8 @@ namespace Mellow.Compilers.Cli
         static void Main(string[] args)
         {
             Parser<Sum> parser = new Parser<Sum>();
-
-            string source = "   10   +        1.5";
+            
+            string source = "1    +2   +3-4 + 5* 6";
 
             foreach (char c in source)
             {
