@@ -10,29 +10,28 @@ namespace Mellow.Compilers.Parsers
 {
     public class TypeParser : BaseParser
     {
-        private BaseParser[] parsers;
-        private TypeSet ignore;
+        private ConstructorParser[] parsers;
         public TypeParser(Type type)
         {
             Type = type;
 
             IgnoreAttribute? ignoreAttribute = type.GetCustomAttribute<IgnoreAttribute>();
-            this.ignore = ignoreAttribute?.PatternTypes ?? TypeSet.Empty;
 
-            parsers = GetMatchers(type, ignore).ToArray();
+            parsers = GetParsers(type).ToArray();
         }
 
-        private static IEnumerable<ConstructorParser> GetMatchers(Type type, TypeSet ignore)
-        {
-            ConstructorInfo[] constructors = type.GetConstructors();
+        private static IEnumerable<ConstructorParser> GetParsers(Type targetType) => 
+            Expand(targetType).SelectMany(type => GetParsers(type, GetConstructors(type)));
 
-            foreach (ConstructorInfo constructor in constructors)
-            {
-                NonterminalAttribute? nonterminalAttribute = constructor.GetCustomAttribute<NonterminalAttribute>();
-                if (nonterminalAttribute is not null)
-                    yield return new ConstructorParser(constructor, ignore);
-            }
-        }
+
+        private static IEnumerable<ConstructorParser> GetParsers(Type type, IEnumerable<ConstructorInfo> constructors) 
+            => constructors.Select(constructor => new ConstructorParser(type, constructor));
+
+        private static IEnumerable<Type> Expand(Type targetType) =>
+            AppDomain.CurrentDomain.GetAssemblies().SelectMany(assembly => assembly.GetTypes()).Where(targetType.IsAssignableFrom);
+
+        private static IEnumerable<ConstructorInfo> GetConstructors(Type type) => type.GetConstructors()
+            .Where(constructor => constructor.GetCustomAttribute<NonterminalAttribute>() is not null);
 
         public Type Type { get; }
 

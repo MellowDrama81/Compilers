@@ -18,16 +18,22 @@ namespace Mellow.Compilers.Parsers
         private IndexedParser[]? parsers;
         private TypeSet ignore;
 
-        public ConstructorParser(ConstructorInfo constructor, TypeSet ignore)
+        public ConstructorParser(Type type, ConstructorInfo constructor)
         {
-            IgnoreAttribute? ignoreAttribute = constructor.GetCustomAttribute<IgnoreAttribute>();
-            this.ignore = ignoreAttribute?.PatternTypes ?? ignore;
+            IgnoreAttribute? ignoreAttribute = 
+                constructor.GetCustomAttribute<IgnoreAttribute>() ?? 
+                type.GetCustomAttribute<IgnoreAttribute>();
 
+            ignore = ignoreAttribute?.PatternTypes ?? TypeSet.Empty;
+
+            Type = type;
             Constructor = constructor;
+
             parameters = constructor.GetParameters();
             parsers = null;
         }
 
+        public Type Type { get; }
         public ConstructorInfo Constructor { get; }
 
         protected override IEnumerable<BaseParser> Children => parsers!.Select(parser => parser.Parser);
