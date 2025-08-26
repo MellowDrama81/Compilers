@@ -7,8 +7,7 @@ using System.Text;
 using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Arithmetic
-{
-    [Ignore(typeof(WhitespacePattern))]
+{    
     public class Sum : TransparentResolvable
     {
 

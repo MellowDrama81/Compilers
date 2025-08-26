@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public abstract class ExecutableResolvable : IExecutableResolvable
+    public abstract class ExecutableResolvable : SourceNode, IExecutableResolvable
     {
         public void Execute(IValue context)
         {

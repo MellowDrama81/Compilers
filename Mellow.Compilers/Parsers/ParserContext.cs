@@ -12,32 +12,19 @@ namespace Mellow.Compilers.Parsers
 {
     public class ParserContext
     {
-        private readonly Dictionary<TypeSet, ParserContext> contexts;
-                
-        public ParserContext(MatcherSource matcherSource, ParserGeneration parserGeneration)
+        private readonly Dictionary<Type, TypeParser> typeParsers = new Dictionary<Type, TypeParser>();
+        private readonly Dictionary<IMatcher, TokenParser> tokenParsers = new Dictionary<IMatcher, TokenParser>();
+
+        public ParserContext(MatcherSource matcherSource, int index, char character)
         {
             MatcherSource = matcherSource;
-            ParserGeneration = parserGeneration;
-            Ignore = TypeSet.Empty;
-            contexts = new Dictionary<TypeSet, ParserContext>();
-            contexts.Add(Ignore, this);
-        }
-
-        private ParserContext(ParserContext previous, TypeSet ignore)
-        {
-            MatcherSource = previous.MatcherSource;
-            ParserGeneration = previous.ParserGeneration;
-            Ignore = ignore;
-            contexts = previous.contexts;
-            contexts.Add(Ignore, this);
+            Index = index;
+            Character = character;
         }
 
         public MatcherSource MatcherSource { get; }
-        public ParserGeneration ParserGeneration { get; }
-        public TypeSet Ignore { get; }
-
-        public int Index => ParserGeneration.Index;
-        public char Character => ParserGeneration.Character;
+        public int Index { get; }
+        public char Character { get; }
 
 
         public BaseParser GetParser(ParameterInfo parameter)
@@ -60,19 +47,26 @@ namespace Mellow.Compilers.Parsers
             return GetParser(parameter.ParameterType);
         }
 
-
-        private TokenParser GetParser(IMatcher matcher) => ParserGeneration.GetParser(matcher);
-
-        public TypeParser GetParser(Type type) => ParserGeneration.GetParser(type, Ignore);
-        public TokenParser GetIgnoreParser(TypeSet typeSet) => ParserGeneration.GetParser(MatcherSource.GetIgnore(typeSet));
-
-        public ParserContext WithIgnore(TypeSet ignore)
+        public TypeParser GetParser(Type type)
         {
-            if (contexts.TryGetValue(ignore, out ParserContext? context))
-                return context;            
-            return new ParserContext(this, ignore);
+            if (!typeParsers.TryGetValue(type, out TypeParser? parser))
+            {
+                parser = new TypeParser(type);
+                typeParsers.Add(type, parser);
+            }
+            return parser;
         }
 
-        
+        public TokenParser GetParser(IMatcher matcher)
+        {
+            if (!tokenParsers.TryGetValue(matcher, out TokenParser? parser))
+            {
+                parser = new TokenParser(Index, matcher);
+                tokenParsers.Add(matcher, parser);
+            }
+            return parser;
+        }
+
+        public TokenParser GetIgnoreParser(TypeSet typeSet) => GetParser(MatcherSource.GetIgnore(typeSet));
     }
 }

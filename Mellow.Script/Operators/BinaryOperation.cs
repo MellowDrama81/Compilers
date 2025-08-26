@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators
 {
-    public abstract class BinaryOperation : IResolvable
+    public abstract class BinaryOperation : SourceNode, IResolvable
     {
         public BinaryOperation(IResolvable left, Token op, IResolvable right)
         {

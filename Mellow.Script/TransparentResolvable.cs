@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public class TransparentResolvable : IResolvable
+    public class TransparentResolvable : SourceNode, IResolvable
     {
         public TransparentResolvable(IResolvable child)
         {

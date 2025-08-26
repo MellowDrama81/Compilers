@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Constants
 {
-    public class UndefinedConstant : IResolvable
+    public class UndefinedConstant : SourceNode, IResolvable
     {
         [Nonterminal]
         public UndefinedConstant([Literal("undefined")] Token source)

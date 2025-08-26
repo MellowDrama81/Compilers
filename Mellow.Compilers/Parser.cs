@@ -17,8 +17,7 @@ namespace Mellow.Compilers
 
         public void Write(char value)
         {
-            ParserGeneration parserGeneration = new ParserGeneration(count, value);
-            ParserContext context = new ParserContext(matcherSource, parserGeneration);
+            ParserContext context = new ParserContext(matcherSource, count, value);
             if (parser is null)
                 parser = context.GetParser(typeof(T));
 

@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators
 {
-    public abstract class UnaryOperation : IResolvable
+    public abstract class UnaryOperation : SourceNode, IResolvable
     {
         public UnaryOperation(string op, IResolvable child)
         {

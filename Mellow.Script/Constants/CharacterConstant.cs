@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Constants
 {
-    public class CharacterConstant : IResolvable
+    public class CharacterConstant : SourceNode, IResolvable
     {
         [Nonterminal]
         public CharacterConstant([Pattern(typeof(Patterns.Character))] Token source)

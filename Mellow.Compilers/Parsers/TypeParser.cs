@@ -12,12 +12,12 @@ namespace Mellow.Compilers.Parsers
     {
         private BaseParser[] parsers;
         private TypeSet ignore;
-        public TypeParser(Type type, TypeSet ignore)
+        public TypeParser(Type type)
         {
             Type = type;
 
             IgnoreAttribute? ignoreAttribute = type.GetCustomAttribute<IgnoreAttribute>();
-            this.ignore = ignoreAttribute?.PatternTypes ?? ignore;
+            this.ignore = ignoreAttribute?.PatternTypes ?? TypeSet.Empty;
 
             parsers = GetMatchers(type, ignore).ToArray();
         }
@@ -40,8 +40,6 @@ namespace Mellow.Compilers.Parsers
 
         protected override void PrepareChildren(ref ParserContext context)
         {
-            if(ignore is not null)
-                context = context.WithIgnore(ignore);
         }
 
         protected override ParserStatus DetermineStatus()
