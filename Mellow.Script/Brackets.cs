@@ -12,7 +12,7 @@ namespace Mellow.Script
     public class Brackets : IFactor
     {
         [Nonterminal]
-        public Brackets([Literal("(")] Token leftBracket, IExpression child, [Literal(")")] Token rightBracket)
+        public Brackets([Literal("(")] Token leftBracket, IResolvable child, [Literal(")")] Token rightBracket)
         {
             LeftBracket = leftBracket;
             Child = child;
@@ -20,13 +20,10 @@ namespace Mellow.Script
         }
 
         public Token LeftBracket { get; }
-        public IExpression Child { get; }
+        public IResolvable Child { get; }
         public Token RightBracket { get; }
 
-        public IValue Resolve(IValue context)
-        {
-            throw new NotImplementedException();
-        }
+        public IValue Resolve(IValue context) => Child.Resolve(context);
 
         public override string ToString() => $"({Child})";
     }

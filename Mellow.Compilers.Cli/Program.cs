@@ -9,8 +9,9 @@ namespace Mellow.Compilers.Cli
         {
             Parser<ISum> parser = new Parser<ISum>();
 
-            string source = "1    +2   +3-4 + 5* 6     ";
-            
+            string source = "1    +2   +    3-(4 + 5)* 6     ";
+
+
             foreach (char c in source)
             {
                 parser.Write(c);

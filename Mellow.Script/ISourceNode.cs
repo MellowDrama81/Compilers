@@ -8,8 +8,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    [Ignore(typeof(WhitespacePattern))]
-    public interface ISourceNode
+    public interface ISourceNode : IIgnore<WhitespacePattern>
     {
     }
 }
