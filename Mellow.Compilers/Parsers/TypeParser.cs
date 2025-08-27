@@ -14,9 +14,6 @@ namespace Mellow.Compilers.Parsers
         public TypeParser(Type type)
         {
             Type = type;
-
-            IgnoreAttribute? ignoreAttribute = type.GetCustomAttribute<IgnoreAttribute>();
-
             parsers = GetParsers(type).ToArray();
         }
 

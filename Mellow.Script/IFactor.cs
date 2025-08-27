@@ -1,5 +1,6 @@
-﻿using Mellow.Compilers.Patterns;
-using Mellow.Compilers;
+﻿using Mellow.Compilers;
+using Mellow.Script.Constants;
+using Mellow.Script.Operators.Arithmetic;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -8,8 +9,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    [Ignore(typeof(WhitespacePattern))]
-    public class SourceNode
+    public interface IFactor : IResolvable, IProduct
     {
     }
 }

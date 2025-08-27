@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public interface IAssignable
+    public interface IAssignable : ISourceNode
     {
         void Assign(IValue context, IValue value);
     }

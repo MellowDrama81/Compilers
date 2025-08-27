@@ -9,10 +9,10 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators
 {
-    public class TernaryOperation : SourceNode, IResolvable
+    public class TernaryOperation : IResolvable
     {
         [Nonterminal]
-        public TernaryOperation(LogicalIntersection condition, string op1, Expression ifTrue, string op2, Expression ifFalse)
+        public TernaryOperation(ILogicalIntersection condition, string op1, IExpression ifTrue, string op2, IExpression ifFalse)
         {
             Condition = condition;
             Op1 = op1;
@@ -21,11 +21,11 @@ namespace Mellow.Script.Operators
             IfFalse = ifFalse;
         }
 
-        public LogicalIntersection Condition { get; }
+        public ILogicalIntersection Condition { get; }
         public string Op1 { get; }
-        public Expression IfTrue { get; }
+        public IExpression IfTrue { get; }
         public string Op2 { get; }
-        public Expression IfFalse { get; }
+        public IExpression IfFalse { get; }
 
         public IValue Resolve(IValue context)
         {

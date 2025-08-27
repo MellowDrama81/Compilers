@@ -12,7 +12,7 @@ namespace Mellow.Script.Operators.Bitwise
     public class BitwiseXor : BinaryOperation
     {
         [Nonterminal]
-        public BitwiseXor(BitwiseDifference left, [Literal("^")] Token op, Sum right) : base(left, op, right) { }
+        public BitwiseXor(IBitwiseDifference left, [Literal("^")] Token op, ISum right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.BitwiseXor(left, right);
     }

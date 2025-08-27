@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Bitwise
     public class BitwiseNot : UnaryOperation
     {
         [Nonterminal]
-        public BitwiseNot([Literal("~")] string op, Factor child) : base(op, child) { }
+        public BitwiseNot([Literal("~")] string op, IFactor child) : base(op, child) { }
 
         public override IValue Apply(IValue child) => Operations.BitwiseNot(child);
     }

@@ -1,6 +1,7 @@
 ﻿using Mellow.Compilers.Chains;
 using Mellow.Compilers.Extensions;
 using Mellow.Compilers.Matchers;
+using Mellow.Compilers.Utility;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -20,11 +21,19 @@ namespace Mellow.Compilers.Parsers
 
         public ConstructorParser(Type type, ConstructorInfo constructor)
         {
-            IgnoreAttribute? ignoreAttribute = 
-                constructor.GetCustomAttribute<IgnoreAttribute>() ?? 
-                type.GetCustomAttribute<IgnoreAttribute>();
+            Type[] interfaces = type.GetInterfaces();
 
-            ignore = ignoreAttribute?.PatternTypes ?? TypeSet.Empty;
+            IEnumerable<Type> ignoreFromAttributes =
+                interfaces.SelectMany(iface => iface.GetCustomAttributes<IgnoreAttribute>())
+                    .Concat(type.GetCustomAttributes<IgnoreAttribute>())
+                    .Concat(constructor.GetCustomAttributes<IgnoreAttribute>())
+                    .SelectMany(attribute => attribute.PatternTypes);
+
+            IEnumerable<Type> ignoreFromInterfaces = interfaces
+                .Where(iface => iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IIgnore<>))
+                .Select(iface => iface.GetGenericArguments()[0]);
+
+            ignore = new TypeSet(ignoreFromAttributes.Concat(ignoreFromInterfaces));
 
             Type = type;
             Constructor = constructor;

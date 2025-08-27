@@ -8,10 +8,10 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Bitwise
 {
-    public class BitwiseAnd : BinaryOperation
+    public class BitwiseAnd : BinaryOperation, IBitwiseIntersection
     {
         [Nonterminal]
-        public BitwiseAnd(BitwiseIntersection left, [Literal("&")] Token op, BitwiseUnion right) : base(left, op, right) { }
+        public BitwiseAnd(IBitwiseIntersection left, [Literal("&")] Token op, IBitwiseUnion right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.BitwiseAnd(left, right);
     }

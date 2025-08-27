@@ -9,12 +9,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public class Expression : TransparentResolvable
+    public interface IExpression : IResolvable
     {
-        [Nonterminal]
-        public Expression(LogicalIntersection child) : base(child) { }
-
-        [Nonterminal]
-        public Expression(TernaryOperation child) : base(child) { }
     }
 }

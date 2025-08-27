@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Compilers
 {
-    [AttributeUsage(AttributeTargets.Class, Inherited = true)]
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface | AttributeTargets.Constructor, AllowMultiple = true, Inherited = true)]
     public class IgnoreAttribute : Attribute
     {
         public IgnoreAttribute(params Type[] patternTypes)

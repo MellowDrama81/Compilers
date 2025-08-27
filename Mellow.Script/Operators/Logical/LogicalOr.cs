@@ -9,10 +9,10 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Logical
 {
-    public class LogicalOr : BinaryOperation
+    public class LogicalOr : BinaryOperation, ILogicalUnion
     {
         [Nonterminal]
-        public LogicalOr(LogicalUnion left, [Literal("||")] Token op, BitwiseIntersection right) : base(left, op, right) { }
+        public LogicalOr(ILogicalUnion left, [Literal("||")] Token op, IBitwiseIntersection right) : base(left, op, right) { }
         public override IValue Apply(IValue left, IValue right) => Operations.LogicalOr(left, right);
     }
 }

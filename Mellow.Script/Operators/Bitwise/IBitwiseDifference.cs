@@ -8,12 +8,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Bitwise
 {
-    public class BitwiseDifference : TransparentResolvable
+    public interface IBitwiseDifference : IBitwiseUnion
     {
-        [Nonterminal]
-        public BitwiseDifference(BitwiseXor child) : base(child) { }
-
-        [Nonterminal]
-        public BitwiseDifference(Sum child) : base(child) { }
     }
 }

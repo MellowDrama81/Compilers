@@ -8,10 +8,10 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Arithmetic
 {
-    public class Multiplication : BinaryOperation
+    public class Multiplication : BinaryOperation, IProduct
     {
         [Nonterminal]
-        public Multiplication(Product left, [Literal("*")] Token op, Factor right) : base(left, op, right) { }
+        public Multiplication(IProduct left, [Literal("*")] Token op, IFactor right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.Multiply(left, right);
     }

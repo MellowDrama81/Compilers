@@ -1,5 +1,6 @@
 ﻿using Mellow.Compilers;
 using Mellow.Script.Operators.Arithmetic;
+using Mellow.Script.Values;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -8,17 +9,24 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public class Brackets : TransparentResolvable
+    public class Brackets : IFactor
     {
         [Nonterminal]
-        public Brackets([Literal("(")] string leftBracket, Expression child, [Literal(")")] string rightBracket) : base(child)
+        public Brackets([Literal("(")] Token leftBracket, IExpression child, [Literal(")")] Token rightBracket)
         {
             LeftBracket = leftBracket;
+            Child = child;
             RightBracket = rightBracket;
         }
 
-        public string LeftBracket { get; }
-        public string RightBracket { get; }
+        public Token LeftBracket { get; }
+        public IExpression Child { get; }
+        public Token RightBracket { get; }
+
+        public IValue Resolve(IValue context)
+        {
+            throw new NotImplementedException();
+        }
 
         public override string ToString() => $"({Child})";
     }

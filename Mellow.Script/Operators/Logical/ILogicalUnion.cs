@@ -8,12 +8,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Logical
 {
-    public class LogicalUnion : TransparentResolvable
+    public interface ILogicalUnion : ILogicalIntersection
     {
-        [Nonterminal]
-        public LogicalUnion(LogicalOr child) : base(child) { }
-
-        [Nonterminal]
-        public LogicalUnion(BitwiseIntersection child) : base(child) { }
     }
 }

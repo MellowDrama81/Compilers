@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public interface IExecutable
+    public interface IExecutable : ISourceNode
     {
         void Execute(IValue context);
     }

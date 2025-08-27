@@ -4,9 +4,9 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
-namespace Mellow.Script
+namespace Mellow.Compilers.Utility
 {
-    public interface IAssignableResolvable : IAssignable, IResolvable
+    public interface IIgnore<T>
     {
     }
 }

@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Constants
 {
-    public class TrueConstant : SourceNode, IResolvable
+    public class TrueConstant : IConstant
     {
         [Nonterminal]
         public TrueConstant([Literal("true")] Token source)

@@ -7,16 +7,16 @@ namespace Mellow.Compilers.Cli
     {
         static void Main(string[] args)
         {
-            Parser<Sum> parser = new Parser<Sum>();
-            
-            string source = "1    +2   +3-4 + 5* 6     ";
+            Parser<ISum> parser = new Parser<ISum>();
 
+            string source = "1    +2   +3-4 + 5* 6     ";
+            
             foreach (char c in source)
             {
                 parser.Write(c);
             }
 
-            Sum sum = parser.Read();
+            ISum sum = parser.Read();
 
             Console.WriteLine(sum.ToString());
 

@@ -8,10 +8,10 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Arithmetic
 {
-    public class Division : BinaryOperation
+    public class Division : BinaryOperation, IProduct
     {
         [Nonterminal]
-        public Division(Product left, [Literal("/")] Token op, IResolvable right) : base(left, op, right) { }
+        public Division(IProduct left, [Literal("/")] Token op, IFactor right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.Divide(left, right);
     }

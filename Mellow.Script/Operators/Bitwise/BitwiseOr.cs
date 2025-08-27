@@ -8,10 +8,10 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Bitwise
 {
-    public class BitwiseOr : BinaryOperation
+    public class BitwiseOr : BinaryOperation, IBitwiseUnion
     {
         [Nonterminal]
-        public BitwiseOr(BitwiseUnion left, [Literal("|")] Token op, BitwiseDifference right) : base(left, op, right) { }
+        public BitwiseOr(IBitwiseUnion left, [Literal("|")] Token op, IBitwiseDifference right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.BitwiseOr(left, right);
     }
