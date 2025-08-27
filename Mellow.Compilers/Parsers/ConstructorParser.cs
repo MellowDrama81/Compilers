@@ -66,21 +66,10 @@ namespace Mellow.Compilers.Parsers
             yield return new IndexedParser(EmptyChain<object>.Instance, 0, context.GetParser(parameters[0]), false);
         }
 
-        protected override void Write(char character)
-        {
-        }
-
-        protected override ParserStatus DetermineStatus()
-        {
-            if (parsers!.Any(parser => parser.Status == ParserStatus.Complete && parser.NextIndex == parameters.Length))
-                return ParserStatus.Complete;
-            if(parsers!.Any(parser => parser.Status != ParserStatus.Invalid))
-                return ParserStatus.Valid;
-            return ParserStatus.Invalid;
-        }
-
         private IEnumerable<IndexedParser> GetParsers(IEnumerable<IndexedParser> parsers, ParserContext context)
         {
+            //Console.WriteLine($"{INDENT}{this} ({ID}): GetParsers");
+
             foreach (IndexedParser parser in parsers)
             {
                 if (parser.Status != ParserStatus.Invalid)
@@ -99,18 +88,33 @@ namespace Mellow.Compilers.Parsers
                     }
                 }
             }
+
+            //Console.WriteLine($"{INDENT}{this} ({ID}): /GetParsers");
         }
-                
+
+        protected override void Write(char character)
+        {
+        }
+
+        protected override ParserStatus DetermineStatus()
+        {
+            if (parsers!.Any(parser => parser.Status == ParserStatus.Complete && parser.NextIndex == parameters.Length))
+                return ParserStatus.Complete;
+            if (parsers!.Any(parser => parser.Status != ParserStatus.Invalid))
+                return ParserStatus.Valid;
+            return ParserStatus.Invalid;
+        }
+
         public override object Read()
         {
             //Console.WriteLine($"{INDENT}{this} ({ID}): READ");
 
-            IndexedParser? completeMatcher = parsers?
+            IndexedParser? completeParser = parsers?
                 .FirstOrDefault(matcher => matcher.Status == ParserStatus.Complete && matcher.NextIndex == parameters.Length);
 
-            if (completeMatcher is null) throw new Exception("Not complete");
+            if (completeParser is null) throw new Exception("Not complete");
 
-            object[] parameterValues = completeMatcher.ReadAll().ToArray();
+            object[] parameterValues = completeParser.ReadAll().ToArray();
 
             return Constructor.Invoke(parameterValues);
         }

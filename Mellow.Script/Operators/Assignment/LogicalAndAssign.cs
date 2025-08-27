@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Assignment
     public class LogicalAndAssign : OperationAssign
     {
         [Nonterminal]
-        public LogicalAndAssign(IAssignableResolvable left, [Literal("&&=")]string op, IResolvable right) : base(left, op, right) { }
+        public LogicalAndAssign(IAssignableResolvable left, [Literal("&&=")] Token op, IResolvable right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.LogicalAnd(left, right);
     }

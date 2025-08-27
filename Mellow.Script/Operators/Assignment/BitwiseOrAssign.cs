@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Assignment
     public class BitwiseOrAssign : OperationAssign
     {
         [Nonterminal]
-        public BitwiseOrAssign(IAssignableResolvable left, [Literal("|=")]string op, IResolvable right) : base(left, op, right) { }
+        public BitwiseOrAssign(IAssignableResolvable left, [Literal("|=")] Token op, IResolvable right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.BitwiseOr(left, right);
     }

@@ -11,7 +11,7 @@ namespace Mellow.Script.Operators.Arithmetic
     public class Negative : UnaryOperation
     {
         [Nonterminal]
-        public Negative([Literal("-")] string op, IFactor child) : base(op, child)
+        public Negative([Literal("-")] Token op, IFactor child) : base(op, child)
         {
         }
 

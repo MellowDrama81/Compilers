@@ -36,17 +36,22 @@ namespace Mellow.Compilers.Parsers
         }
 
         public void Write(ParserContext context)
-        {            
-            if (context.Index == writeIndex) return;
+        {
+            if (context.Index == writeIndex) 
+            {
+                //Console.WriteLine($"{INDENT}{this} ({ID}): {context.Index} '{context.Character}' - SKIP: Status:{Status}");
+                return;
+            }
 
             //Console.WriteLine($"{INDENT}{this} ({ID}): {context.Index} '{context.Character}' - Before: Status:{Status}");
-            indent++;
+            Status = ParserStatus.Valid;
+            //indent++;
             writeIndex = context.Index;
             Write(context.Character);
             foreach (BaseParser child in Children)
                 child.Write(context);
             Status = DetermineStatus();
-            indent--;
+            //indent--;
             //Console.WriteLine($"{INDENT}{this} ({ID}): {context.Index} '{context.Character}' - After: Status:{Status}");
         }
 

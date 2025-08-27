@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
@@ -10,40 +11,33 @@ namespace Mellow.Compilers.Parsers
 {
     public class TypeParser : BaseParser
     {
-        private ConstructorParser[] parsers;
+        private ClassParser[]? parsers;
         public TypeParser(Type type)
         {
             Type = type;
-            parsers = GetParsers(type).ToArray();
+            parsers = null;
         }
-
-        private static IEnumerable<ConstructorParser> GetParsers(Type targetType) => 
-            Expand(targetType).SelectMany(type => GetParsers(type, GetConstructors(type)));
-
-
-        private static IEnumerable<ConstructorParser> GetParsers(Type type, IEnumerable<ConstructorInfo> constructors) 
-            => constructors.Select(constructor => new ConstructorParser(type, constructor));
-
-        private static IEnumerable<Type> Expand(Type targetType) =>
-            AppDomain.CurrentDomain.GetAssemblies().SelectMany(assembly => assembly.GetTypes()).Where(targetType.IsAssignableFrom);
-
-        private static IEnumerable<ConstructorInfo> GetConstructors(Type type) => type.GetConstructors()
-            .Where(constructor => constructor.GetCustomAttribute<NonterminalAttribute>() is not null);
 
         public Type Type { get; }
 
-        protected override IEnumerable<BaseParser> Children => parsers.Where(parser => parser.Status != ParserStatus.Invalid);
+        protected override IEnumerable<BaseParser> Children => parsers!.Where(parser => parser.Status != ParserStatus.Invalid);
 
         protected override void PrepareChildren(ref ParserContext context)
         {
+            if (parsers is null)
+                parsers = GetParsers(context).ToArray();
         }
+
+        public IEnumerable<ClassParser> GetParsers(ParserContext context) => 
+            ParserHelpers.GetNonterminalImplementations(Type).Select(context.GetClassParser);
+
 
         protected override ParserStatus DetermineStatus()
         {
-            if (parsers.Any(parser=>parser.Status == ParserStatus.Complete))
+            if (parsers!.Any(parser=>parser.Status == ParserStatus.Complete))
                 return ParserStatus.Complete;
 
-            if(parsers.Any(parsers=>parsers.Status == ParserStatus.Valid))
+            if(parsers!.Any(parsers=>parsers.Status == ParserStatus.Valid))
                 return ParserStatus.Valid;
 
             return ParserStatus.Invalid;
@@ -57,7 +51,7 @@ namespace Mellow.Compilers.Parsers
         {
             //Console.WriteLine($"{INDENT}{this} ({ID}): READ");
 
-            BaseParser? completeParser = parsers.FirstOrDefault(parser => parser.Status == ParserStatus.Complete);
+            BaseParser? completeParser = parsers?.FirstOrDefault(parser => parser.Status == ParserStatus.Complete);
 
             if (completeParser is null) throw new Exception("Not complete");
 

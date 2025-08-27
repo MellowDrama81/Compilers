@@ -13,13 +13,13 @@ namespace Mellow.Compilers
         private int count = 0;
         private readonly MatcherSource matcherSource = new MatcherSource();
 
-        TypeParser? parser = null;
+        BaseParser? parser = null;
 
         public void Write(char value)
         {
             ParserContext context = new ParserContext(matcherSource, count, value);
             if (parser is null)
-                parser = context.GetParser(typeof(T));
+                parser = context.GetTypeParser(typeof(T));
 
             parser.Prepare(context);
             parser.Write(context);
