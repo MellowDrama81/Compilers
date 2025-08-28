@@ -4,7 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
-namespace Mellow.Script.Values
+namespace Mellow.Script
 {
     public interface IAssignableResolvable : IAssignable, IResolvable
     {

@@ -22,6 +22,6 @@ namespace Mellow.Script.Constants
 
         public CharacterValue Value { get; }
 
-        public IValue Resolve(IValue context) => Value;
+        public IValue Resolve(Context context) => Value;
     }
 }

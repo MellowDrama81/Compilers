@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Values
 {
-    public interface IValue
+    public interface IValue : IEquatable<IValue>
     {
         IValue this[IValue key] { get; set; }
     }

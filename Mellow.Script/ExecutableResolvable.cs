@@ -9,11 +9,11 @@ namespace Mellow.Script
 {
     public abstract class ExecutableResolvable : IExecutable, IResolvable
     {
-        public void Execute(IValue context)
+        public void Execute(Context context)
         {
             Resolve(context);
         }
 
-        public abstract IValue Resolve(IValue context);
+        public abstract IValue Resolve(Context context);
     }
 }

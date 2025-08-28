@@ -1,4 +1,5 @@
 ﻿using Mellow.Compilers;
+using Mellow.Script.Values;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -7,9 +8,11 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public class Block
+    public class Block : IBlock
     {
         private readonly Statement[] statements;
+
+        [Nonterminal]
         public Block([Literal("{")] Token left, IEnumerable<Statement> statements, [Literal("}")] Token right)
         {
             this.statements = statements.ToArray();
@@ -31,5 +34,12 @@ namespace Mellow.Script
 
         public int Length => statements.Length;
         public Statement GetStatement(int index) => statements[index];
+
+        public void Run(Context context)
+        {
+            Context innerContext = new Context(context);
+            foreach (Statement statement in statements)
+                statement.Run(innerContext);
+        }
     }
 }

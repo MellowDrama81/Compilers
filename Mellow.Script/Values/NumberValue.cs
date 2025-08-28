@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Values
 {
-    public class NumberValue : IValue
+    public class NumberValue : IValue, IEquatable<NumberValue>
     {
         public NumberValue(double value)
         {
@@ -26,7 +26,10 @@ namespace Mellow.Script.Values
                 throw new Exception();
             }
         }
-
+        public bool Equals(NumberValue? other) => other is not null && Value == other.Value;
+        public override bool Equals(object? obj) => Equals(obj as NumberValue);
+        public override int GetHashCode() => Value.GetHashCode();
         public override string ToString() => Value.ToString();
+        public bool Equals(IValue? other) => Equals(other as NumberValue);
     }
 }

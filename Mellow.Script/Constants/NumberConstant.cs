@@ -21,6 +21,6 @@ namespace Mellow.Script.Constants
 
         public NumberValue Value { get; }
 
-        public IValue Resolve(IValue context) => Value;
+        public IValue Resolve(Context context) => Value;
     }
 }

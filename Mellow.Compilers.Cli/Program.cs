@@ -1,4 +1,5 @@
-﻿using Mellow.Script.Operators.Arithmetic;
+﻿using Mellow.Script;
+using Mellow.Script.Operators.Arithmetic;
 using Mellow.Script.Values;
 
 namespace Mellow.Compilers.Cli
@@ -7,9 +8,9 @@ namespace Mellow.Compilers.Cli
     {
         static void Main(string[] args)
         {
-            Parser<ISum> parser = new Parser<ISum>();
+            Parser<IBlock> parser = new Parser<IBlock>();
 
-            string source = "1    +2   +    3-(4 + 5)* 6     ";
+            string source = "{myVar=1;}";
 
 
             foreach (char c in source)
@@ -17,13 +18,16 @@ namespace Mellow.Compilers.Cli
                 parser.Write(c);
             }
 
-            ISum sum = parser.Read();
+            IBlock block = parser.Read();
 
-            Console.WriteLine(sum.ToString());
+            Console.WriteLine(block.ToString());
 
-            IValue result = sum.Resolve(new NumberValue(1));
+            Context context = new Context();
+            context.Add("myVar", UndefinedValue.Instance);
 
-            Console.WriteLine(result);
+            block.Run(context);
+
+            Console.WriteLine(context["myVar"]);
 
             return;
         }

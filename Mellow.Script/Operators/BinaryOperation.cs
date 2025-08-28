@@ -23,7 +23,7 @@ namespace Mellow.Script.Operators
 
         public abstract IValue Apply(IValue left, IValue right);
 
-        public IValue Resolve(IValue context)
+        public IValue Resolve(Context context)
         {
             IValue left = Left.Resolve(context);
             IValue right = Right.Resolve(context);

@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Values
 {
-    public class StringValue : IValue
+    public class StringValue : IValue, IEquatable<StringValue>
     {
         public StringValue(string value)
         {
@@ -14,8 +14,6 @@ namespace Mellow.Script.Values
         }
 
         public string Value { get; }
-
-        public override string ToString() => Value;
 
         public IValue this[IValue key]
         {
@@ -37,5 +35,12 @@ namespace Mellow.Script.Values
             }
             set { throw new Exception(); }
         }
+
+
+        public bool Equals(StringValue? other) => other is not null && Value == other.Value;
+        public override bool Equals(object? obj) => Equals(obj as StringValue);
+        public override int GetHashCode() => Value.GetHashCode();
+        public override string ToString() => Value;
+        public bool Equals(IValue? other) => Equals(other as StringValue);
     }
 }

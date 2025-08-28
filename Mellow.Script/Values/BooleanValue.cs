@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Values
 {
-    public class BooleanValue : IValue
+    public class BooleanValue : IValue, IEquatable<BooleanValue>
     {
         private BooleanValue(bool value)
         {
@@ -25,5 +25,11 @@ namespace Mellow.Script.Values
         }
 
         public static BooleanValue From(bool value) => value ? True : False;
+
+        public bool Equals(BooleanValue? other) => other is not null && other.Value == this.Value;
+        public override bool Equals(object? obj) => Equals(obj as BooleanValue);
+        public override int GetHashCode() => Value.GetHashCode();
+
+        public bool Equals(IValue? other) => Equals(other as BooleanValue);
     }
 }

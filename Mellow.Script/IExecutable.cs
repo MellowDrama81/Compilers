@@ -9,6 +9,6 @@ namespace Mellow.Script
 {
     public interface IExecutable : ISourceNode
     {
-        void Execute(IValue context);
+        void Execute(Context context);
     }
 }

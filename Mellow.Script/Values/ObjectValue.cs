@@ -40,5 +40,7 @@ namespace Mellow.Script.Values
                 }
             }
         }
+
+        public bool Equals(IValue? other) => other == this;
     }
 }

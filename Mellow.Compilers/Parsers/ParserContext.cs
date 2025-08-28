@@ -28,25 +28,25 @@ namespace Mellow.Compilers.Parsers
         public char Character { get; }
 
 
-        public BaseParser GetParser(ParameterInfo parameter)
-        {
-            if (parameter.ParameterType == typeof(Token))
-            {
-                LiteralAttribute ? literalAttribute = parameter.GetCustomAttribute<LiteralAttribute>();
+        //public BaseParser GetParser(ParameterInfo parameter)
+        //{
+        //    if (parameter.ParameterType == typeof(Token))
+        //    {
+        //        LiteralAttribute ? literalAttribute = parameter.GetCustomAttribute<LiteralAttribute>();
 
-                if (literalAttribute is not null)
-                    return GetParser(MatcherSource.Get(literalAttribute.Value));
+        //        if (literalAttribute is not null)
+        //            return GetParser(MatcherSource.Get(literalAttribute.Value));
 
-                PatternAttribute? patternAttribute = parameter.GetCustomAttribute<PatternAttribute>();
+        //        PatternAttribute? patternAttribute = parameter.GetCustomAttribute<PatternAttribute>();
 
-                if (patternAttribute is not null)
-                    return GetParser(MatcherSource.Get(patternAttribute.PatternType));
+        //        if (patternAttribute is not null)
+        //            return GetParser(MatcherSource.Get(patternAttribute.PatternType));
 
-                throw new Exception("Invalid Token parameter");
-            }
+        //        throw new Exception("Invalid Token parameter");
+        //    }
 
-            return GetTypeParser(parameter.ParameterType);
-        }
+        //    return GetTypeParser(parameter.ParameterType);
+        //}
 
         public ClassParser GetClassParser(Type type)
         {
@@ -81,7 +81,11 @@ namespace Mellow.Compilers.Parsers
             return parser;
         }
 
-        public TokenParser GetParser(IMatcher matcher)
+        public TokenParser GetLiteralParser(string literal) => GetParser(MatcherSource.Get(literal));
+
+        public TokenParser GetPatternParser(Type patternType) => GetParser(MatcherSource.Get(patternType));
+
+        private TokenParser GetParser(IMatcher matcher)
         {
             if (!tokenParsers.TryGetValue(matcher, out TokenParser? parser))
             {

@@ -21,7 +21,7 @@ namespace Mellow.Script.Operators
 
         public abstract IValue Apply(IValue child);
 
-        public IValue Resolve(IValue context)
+        public IValue Resolve(Context context)
         {
             IValue child = Child.Resolve(context);
             return Apply(child);

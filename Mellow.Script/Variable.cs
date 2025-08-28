@@ -11,16 +11,17 @@ namespace Mellow.Script
 {
     public class Variable : IAssignableResolvable
     {
+        [Nonterminal]
         public Variable([Pattern(typeof(Patterns.Identifier))] Token identifier)
         {
             Identifier = identifier;
-            Key = new StringValue(identifier.Value);
+            Key = identifier.Value;
         }
 
         public Token Identifier { get; }
-        public StringValue Key { get; }
+        public string Key { get; }
 
-        public void Assign(IValue context, IValue value) => context[Key] = value;
-        public IValue Resolve(IValue context) => context[Key];
+        public void Assign(Context context, IValue value) => context[Key] = value;
+        public IValue Resolve(Context context) => context[Key];
     }
 }

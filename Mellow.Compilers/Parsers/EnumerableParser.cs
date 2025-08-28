@@ -1,8 +1,10 @@
 ﻿using Mellow.Compilers.Chains;
 using Mellow.Compilers.Matchers;
+using Mellow.Compilers.Utility;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -13,10 +15,13 @@ namespace Mellow.Compilers.Parsers
         private PrefixedParser[]? parsers;
         private readonly TypeSet ignore;
 
+        private readonly ICaster caster;
+
         public EnumerableParser(Type type, TypeSet ignore)
         {
             Type = type;
             this.ignore = ignore;
+            caster = Caster.GetCaster(type);
         }
 
         public Type Type { get; }
@@ -68,10 +73,10 @@ namespace Mellow.Compilers.Parsers
 
         protected override ParserStatus DetermineStatus()
         {
-            if (parsers.Any(parser => parser.Status == ParserStatus.Complete))
+            if (parsers!.Any(parser => parser.Status == ParserStatus.Complete))
                 return ParserStatus.Complete;
 
-            if(parsers.Any(parser => parser.Status == ParserStatus.Valid))
+            if(parsers!.Any(parser => parser.Status == ParserStatus.Valid))
                 return ParserStatus.Valid;
 
             return ParserStatus.Invalid;
@@ -84,9 +89,7 @@ namespace Mellow.Compilers.Parsers
 
             if (completeParser is null) throw new Exception("Not complete");
 
-            object[] values = completeParser.ReadAll().ToArray();
-
-            return values;
+            return caster.CastEnumerable(completeParser.ReadAll());
         }
 
         private class PrefixedParser

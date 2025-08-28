@@ -22,7 +22,7 @@ namespace Mellow.Script.Operators.Assignment
         public Token Op { get; }
         public IResolvable Right { get; }
 
-        public override IValue Resolve(IValue context)
+        public override IValue Resolve(Context context)
         {
             IValue value = Right.Resolve(context);
 

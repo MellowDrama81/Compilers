@@ -9,6 +9,6 @@ namespace Mellow.Script
 {
     public interface IAssignable : ISourceNode
     {
-        void Assign(IValue context, IValue value);
+        void Assign(Context context, IValue value);
     }
 }

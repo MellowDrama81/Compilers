@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Values
 {
-    public class UndefinedValue : IValue
+    public class UndefinedValue : IValue, IEquatable<UndefinedValue>
     {
         private UndefinedValue() { }
 
@@ -17,5 +17,10 @@ namespace Mellow.Script.Values
             get { throw new Exception(); }
             set { throw new Exception(); }
         }
+
+        public bool Equals(UndefinedValue? other) => other is not null;
+        public override bool Equals(object? obj) => Equals(obj as UndefinedValue);
+        public override int GetHashCode() => -1;
+        public bool Equals(IValue? other) => Equals(other as UndefinedValue);
     }
 }

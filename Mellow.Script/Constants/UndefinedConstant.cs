@@ -18,6 +18,6 @@ namespace Mellow.Script.Constants
 
         public Token Source { get; }
 
-        public IValue Resolve(IValue context) => UndefinedValue.Instance;
+        public IValue Resolve(Context context) => UndefinedValue.Instance;
     }
 }

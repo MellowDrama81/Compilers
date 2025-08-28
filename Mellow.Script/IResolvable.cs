@@ -4,6 +4,6 @@ namespace Mellow.Script
 {
     public interface IResolvable : ISourceNode
     {
-        IValue Resolve(IValue context);
+        IValue Resolve(Context context);
     }
 }

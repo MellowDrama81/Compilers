@@ -18,6 +18,6 @@ namespace Mellow.Script.Constants
 
         public Token Source { get; }
 
-        public IValue Resolve(IValue context) => BooleanValue.False;
+        public IValue Resolve(Context context) => BooleanValue.False;
     }
 }

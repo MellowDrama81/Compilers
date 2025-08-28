@@ -23,7 +23,7 @@ namespace Mellow.Script
         public IResolvable Child { get; }
         public Token RightBracket { get; }
 
-        public IValue Resolve(IValue context) => Child.Resolve(context);
+        public IValue Resolve(Context context) => Child.Resolve(context);
 
         public override string ToString() => $"({Child})";
     }

@@ -27,7 +27,7 @@ namespace Mellow.Script.Operators
         public Token Op2 { get; }
         public IResolvable IfFalse { get; }
 
-        public IValue Resolve(IValue context)
+        public IValue Resolve(Context context)
         {
             IValue condition = Condition.Resolve(context);
             if (condition.AsBool())
