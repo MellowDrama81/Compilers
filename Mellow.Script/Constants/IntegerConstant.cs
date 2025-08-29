@@ -12,7 +12,7 @@ namespace Mellow.Script.Constants
     public class IntegerConstant : IConstant
     {
         [Nonterminal]
-        public IntegerConstant([Pattern(typeof(IntegerPattern))] Token source)
+        public IntegerConstant(Token<IntegerPattern> source)
         {
             Source = source;
             Value = new IntegerValue(long.Parse(source.Value));

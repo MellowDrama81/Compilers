@@ -11,7 +11,7 @@ namespace Mellow.Script.Constants
     public class NumberConstant : IConstant
     {
         [Nonterminal]
-        public NumberConstant([Pattern(typeof(Patterns.Number))] Token source)
+        public NumberConstant(Token<Patterns.Number> source)
         {
             Source = source;
             Value = new NumberValue(double.Parse(source.Value));

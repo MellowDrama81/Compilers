@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Mellow.Compilers.Patterns;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -16,5 +17,10 @@ namespace Mellow.Compilers
 
         public int Index { get; }
         public string Value { get; }
+    }
+
+    public class Token<T> : Token where T : IPattern
+    {
+        public Token(int index, string value) : base(index, value) { }
     }
 }

@@ -11,7 +11,7 @@ namespace Mellow.Script
     public class Declaration : ExecutableResolvable, IAssignable
     {
         [Nonterminal]
-        public Declaration([Literal("var")] Token var, [Pattern(typeof(Patterns.Identifier))]Token name)
+        public Declaration([Literal("var")] Token var, Token<Patterns.Identifier> name)
         {
             Var = var;
             Name = name;

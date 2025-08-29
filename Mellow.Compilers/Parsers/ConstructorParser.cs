@@ -109,10 +109,21 @@ namespace Mellow.Compilers.Parsers
                 throw new Exception("Invalid Token parameter");
             }
 
-            if(parameter.ParameterType.IsGenericType && parameter.ParameterType.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            if(parameter.ParameterType.IsGenericType)
             {
-                Type enumerableType = parameter.ParameterType.GetGenericArguments()[0];
-                return new EnumerableParser(enumerableType, ignore);
+                Type genericType = parameter.ParameterType.GetGenericTypeDefinition();
+
+                if (genericType == typeof(Token<>))
+                {
+                    Type patternType = parameter.ParameterType.GetGenericArguments()[0];
+                    return context.GetPatternParser(patternType);
+                }
+
+                if (genericType == typeof(IEnumerable<>))
+                {
+                    Type enumerableType = parameter.ParameterType.GetGenericArguments()[0];
+                    return new EnumerableParser(enumerableType, ignore);
+                }
             }
 
             return context.GetTypeParser(parameter.ParameterType);

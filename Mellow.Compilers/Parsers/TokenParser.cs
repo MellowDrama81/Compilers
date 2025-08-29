@@ -9,12 +9,14 @@ namespace Mellow.Compilers.Parsers
 {
     public class TokenParser : BaseParser
     {
+        private readonly ITokenBuilder tokenBuilder;
         private readonly int index;
+        private readonly StringBuilder stringBuilder;
         private IMatcher matcher;        
-        private StringBuilder stringBuilder;
 
-        public TokenParser(int index, IMatcher matcher)
+        public TokenParser(ITokenBuilder tokenBuilder, int index, IMatcher matcher)
         {
+            this.tokenBuilder = tokenBuilder;
             this.index = index;
             this.matcher = matcher;
             stringBuilder = new StringBuilder();
@@ -32,7 +34,7 @@ namespace Mellow.Compilers.Parsers
             //Console.WriteLine($"{INDENT}{this} ({ID}): READ: '{stringBuilder.ToString()}'");
 
             if (!matcher.Complete) throw new Exception("Not complete");
-            return new Token(index, stringBuilder.ToString());
+            return tokenBuilder.Build(index, stringBuilder.ToString());
         }
 
         public override string ToString() => "Token";

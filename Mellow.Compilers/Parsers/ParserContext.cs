@@ -81,20 +81,20 @@ namespace Mellow.Compilers.Parsers
             return parser;
         }
 
-        public TokenParser GetLiteralParser(string literal) => GetParser(MatcherSource.Get(literal));
+        public TokenParser GetLiteralParser(string literal) => GetParser(TokenBuilder.Default, MatcherSource.Get(literal));
 
-        public TokenParser GetPatternParser(Type patternType) => GetParser(MatcherSource.Get(patternType));
+        public TokenParser GetPatternParser(Type patternType) => GetParser(TokenBuilder.Get(patternType), MatcherSource.Get(patternType));
 
-        private TokenParser GetParser(IMatcher matcher)
+        private TokenParser GetParser(ITokenBuilder tokenBuilder, IMatcher matcher)
         {
             if (!tokenParsers.TryGetValue(matcher, out TokenParser? parser))
             {
-                parser = new TokenParser(Index, matcher);
+                parser = new TokenParser(tokenBuilder, Index, matcher);
                 tokenParsers.Add(matcher, parser);
             }
             return parser;
         }
 
-        public TokenParser GetIgnoreParser(TypeSet typeSet) => GetParser(MatcherSource.GetIgnore(typeSet));
+        public TokenParser GetIgnoreParser(TypeSet typeSet) => GetParser(TokenBuilder.Default, MatcherSource.GetIgnore(typeSet));
     }
 }

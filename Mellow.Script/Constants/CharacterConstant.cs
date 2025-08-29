@@ -12,7 +12,7 @@ namespace Mellow.Script.Constants
     public class CharacterConstant : IConstant
     {
         [Nonterminal]
-        public CharacterConstant([Pattern(typeof(Patterns.Character))] Token source)
+        public CharacterConstant(Token<Patterns.Character> source)
         {
             Source = source;
             Value = new CharacterValue(source.Value.Substring(1, source.Value.Length - 2).Unescape().FirstOrDefault());

@@ -12,7 +12,7 @@ namespace Mellow.Script
     public class Variable : IAssignableResolvable
     {
         [Nonterminal]
-        public Variable([Pattern(typeof(Patterns.Identifier))] Token identifier)
+        public Variable(Token<Patterns.Identifier> identifier)
         {
             Identifier = identifier;
             Key = identifier.Value;

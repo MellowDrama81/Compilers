@@ -11,7 +11,7 @@ namespace Mellow.Script.Constants
     public class StringConstant : IConstant
     {
         [Nonterminal]
-        public StringConstant([Pattern(typeof(Patterns.String))] Token source)
+        public StringConstant(Token<Patterns.String> source)
         {
             Source = source;
             Value = new StringValue(source.Value.Substring(1, source.Value.Length - 2).Unescape());
