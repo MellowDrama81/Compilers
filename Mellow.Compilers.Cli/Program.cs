@@ -10,7 +10,7 @@ namespace Mellow.Compilers.Cli
         {
             Parser<IBlock> parser = new Parser<IBlock>();
 
-            string source = "{myVar=1;}";
+            string source = "{myVar=1;var a=2;}";
 
 
             foreach (char c in source)

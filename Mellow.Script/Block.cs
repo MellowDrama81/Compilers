@@ -10,12 +10,12 @@ namespace Mellow.Script
 {
     public class Block : IBlock
     {
-        private readonly Statement[] statements;
+        private readonly IBlock[] children;
 
         [Nonterminal]
-        public Block([Literal("{")] Token left, IEnumerable<Statement> statements, [Literal("}")] Token right)
+        public Block([Literal("{")] Token left, IEnumerable<IBlock> children, [Literal("}")] Token right)
         {
-            this.statements = statements.ToArray();
+            this.children = children.ToArray();
             Left = left;
             Right = right;
         }
@@ -23,23 +23,23 @@ namespace Mellow.Script
         public Token Left { get; }
         public Token Right { get; }
 
-        public IEnumerable<Statement> Statements 
+        public IEnumerable<IBlock> Children 
         {
             get
             {
-                for(int i=0; i<statements.Length; i++)
-                    yield return statements[i];
+                for(int i=0; i< children.Length; i++)
+                    yield return children[i];
             }
         }
 
-        public int Length => statements.Length;
-        public Statement GetStatement(int index) => statements[index];
+        public int Length => children.Length;
+        public IBlock GetStatement(int index) => children[index];
 
         public void Run(Context context)
         {
             Context innerContext = new Context(context);
-            foreach (Statement statement in statements)
-                statement.Run(innerContext);
+            foreach (IBlock child in children)
+                child.Run(innerContext);
         }
     }
 }

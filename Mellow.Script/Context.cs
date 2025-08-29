@@ -37,7 +37,7 @@ namespace Mellow.Script
                 }
                 else if (Parent is null)
                 {
-                    throw new Exception($"{key} is does not exist");
+                    throw new Exception($"{key} does not exist");
                 }
                 else
                 {
@@ -48,7 +48,11 @@ namespace Mellow.Script
 
         public ICollection<string> Keys => variables.Keys;
 
-        public void Add(string key, IValue value) => variables.Add(key, value);
+        public void Add(string key, IValue value)
+        {
+            if (variables.ContainsKey(key)) throw new Exception($"{key} already declared");
+            variables.Add(key, value);
+        }
                 
         public bool Remove(string key) => variables.Remove(key);
 

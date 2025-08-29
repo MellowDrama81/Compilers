@@ -45,7 +45,7 @@ namespace Mellow.Compilers.Parsers
             if (ignore.Count() > 0)
                 yield return new PrefixedParser(EmptyChain<object>.Instance, context.GetIgnoreParser(ignore), true);
 
-            yield return new PrefixedParser(EmptyChain<object>.Instance, context.GetClassParser(Type), false);
+            yield return new PrefixedParser(EmptyChain<object>.Instance, context.GetTypeParser(Type), false);
         }
 
         private IEnumerable<PrefixedParser> GetParsers(IEnumerable<PrefixedParser> parsers, ParserContext context)
