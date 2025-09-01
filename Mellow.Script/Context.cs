@@ -56,5 +56,6 @@ namespace Mellow.Script
                 
         public bool Remove(string key) => variables.Remove(key);
 
+        public IValue? Return { get; set; }
     }
 }

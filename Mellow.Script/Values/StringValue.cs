@@ -29,8 +29,11 @@ namespace Mellow.Script.Values
                 }
                 else if (key is IntegerValue integerKey)
                 {
-                    return new CharacterValue(Value[(int)integerKey.Value]);
+                    long index = integerKey.Value;
+                    if(index >= 0 && index < Value.Length)
+                        return new CharacterValue(Value[(int)index]);
                 }
+
                 return UndefinedValue.Instance;
             }
             set { throw new Exception(); }

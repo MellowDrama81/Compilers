@@ -1,4 +1,5 @@
 ﻿using Mellow.Script;
+using Mellow.Script.Initialisers;
 using Mellow.Script.Operators.Arithmetic;
 using Mellow.Script.Values;
 
@@ -8,9 +9,9 @@ namespace Mellow.Compilers.Cli
     {
         static void Main(string[] args)
         {
-            Parser<IBlock> parser = new Parser<IBlock>();
+            Parser<ParameterList<Token<Mellow.Script.Patterns.Identifier>>> parser = new Parser<ParameterList<Token<Mellow.Script.Patterns.Identifier>>>();
 
-            string source = "{myVar=1;var a=2;}";
+            string source = "a,bc,def";
 
 
             foreach (char c in source)
@@ -18,18 +19,20 @@ namespace Mellow.Compilers.Cli
                 parser.Write(c);
             }
 
-            IBlock block = parser.Read();
-
-            Console.WriteLine(block.ToString());
-
-            Context context = new Context();
-            context.Add("myVar", UndefinedValue.Instance);
-
-            block.Run(context);
-
-            Console.WriteLine(context["myVar"]);
+            var block = parser.Read();
 
             return;
+
+            //Console.WriteLine(block.ToString());
+
+            //Context context = new Context();
+            //context.Add("myVar", UndefinedValue.Instance);
+
+            //block.Run(context);
+
+            //Console.WriteLine(context["myVar"]);
+            //Console.WriteLine(context.Return);
+            //return;
         }
     }
 }
