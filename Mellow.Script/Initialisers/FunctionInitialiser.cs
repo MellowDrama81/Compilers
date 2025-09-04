@@ -12,7 +12,7 @@ namespace Mellow.Script.Initialisers
     public class FunctionInitialiser : IConstant
     {
         [Nonterminal]
-        public FunctionInitialiser([Literal("function")] Token keyword, [Literal("(")] Token leftBracket, ParameterList<Token<Patterns.Identifier>> argumentNames, [Literal(")")] Token rightBracket, Block body)
+        public FunctionInitialiser([Literal("function")] Token keyword, [Literal("(")] Token leftBracket, [Separator(",")]Multiple<Token<Patterns.Identifier>, Token> argumentNames, [Literal(")")] Token rightBracket, Block body)
         {
             Keyword = keyword;
             LeftBracket = leftBracket;
@@ -21,19 +21,9 @@ namespace Mellow.Script.Initialisers
             Body = body;
         }
 
-        [Nonterminal]
-        public FunctionInitialiser([Literal("function")] Token keyword, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
-        {
-            Keyword = keyword;
-            LeftBracket = leftBracket;
-            ArgumentNames = null;
-            RightBracket = rightBracket;
-            Body = body;
-        }
-
         public Token Keyword { get; }
         public Token LeftBracket { get; }
-        public ParameterList<Token<Patterns.Identifier>>? ArgumentNames { get; }
+        public Multiple<Token<Patterns.Identifier>, Token>? ArgumentNames { get; }
         public Token RightBracket { get; }
         public Block Body { get; }
 

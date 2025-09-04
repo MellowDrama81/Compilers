@@ -9,9 +9,9 @@ namespace Mellow.Compilers.Cli
     {
         static void Main(string[] args)
         {
-            Parser<ParameterList<Token<Mellow.Script.Patterns.Identifier>>> parser = new Parser<ParameterList<Token<Mellow.Script.Patterns.Identifier>>>();
+            Parser<Block> parser = new Parser<Block>();
 
-            string source = "a,bc,def";
+            string source = "{a=1;b=2;c=3;}";
 
 
             foreach (char c in source)

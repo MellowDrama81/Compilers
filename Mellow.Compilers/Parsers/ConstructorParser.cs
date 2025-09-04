@@ -63,7 +63,7 @@ namespace Mellow.Compilers.Parsers
             if (ignore.Count() > 0)
                 yield return new IndexedParser(EmptyChain<object>.Instance, 0, context.GetIgnoreParser(ignore), true);
 
-            yield return new IndexedParser(EmptyChain<object>.Instance, 0, GetParser(context, parameters[0]), false);
+            yield return new IndexedParser(EmptyChain<object>.Instance, 0, context.GetParser(parameters[0], ignore), false);
         }
 
         private IEnumerable<IndexedParser> GetParsers(IEnumerable<IndexedParser> parsers, ParserContext context)
@@ -84,51 +84,14 @@ namespace Mellow.Compilers.Parsers
                             yield return new IndexedParser(parser.ReadAll(), nextIndex, context.GetIgnoreParser(ignore), true);
 
                         if (nextIndex < parameters.Length)
-                            yield return new IndexedParser(parser.ReadAll(), nextIndex, GetParser(context, parameters[nextIndex]), false);
+                            yield return new IndexedParser(parser.ReadAll(), nextIndex, context.GetParser(parameters[nextIndex],ignore), false);
                     }
                 }
             }
 
             //Console.WriteLine($"{INDENT}{this} ({ID}): /GetParsers");
         }
-
-        private BaseParser GetParser(ParserContext context, ParameterInfo parameter)
-        {
-            if (parameter.ParameterType == typeof(Token))
-            {
-                LiteralAttribute? literalAttribute = parameter.GetCustomAttribute<LiteralAttribute>();
-
-                if (literalAttribute is not null)
-                    return context.GetLiteralParser(literalAttribute.Value);
-
-                PatternAttribute? patternAttribute = parameter.GetCustomAttribute<PatternAttribute>();
-
-                if (patternAttribute is not null)
-                    return context.GetPatternParser(patternAttribute.PatternType);
-
-                throw new Exception("Invalid Token parameter");
-            }
-
-            if(parameter.ParameterType.IsGenericType)
-            {
-                Type genericType = parameter.ParameterType.GetGenericTypeDefinition();
-
-                if (genericType == typeof(Token<>))
-                {
-                    Type patternType = parameter.ParameterType.GetGenericArguments()[0];
-                    return context.GetPatternParser(patternType);
-                }
-
-                if (genericType == typeof(IEnumerable<>))
-                {
-                    Type enumerableType = parameter.ParameterType.GetGenericArguments()[0];
-                    return new EnumerableParser(enumerableType, ignore);
-                }
-            }
-
-            return context.GetTypeParser(parameter.ParameterType);
-        }
-
+                
         protected override void Write(char character)
         {
         }

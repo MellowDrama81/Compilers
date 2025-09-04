@@ -27,26 +27,57 @@ namespace Mellow.Compilers.Parsers
         public int Index { get; }
         public char Character { get; }
 
+        public BaseParser GetParser(ParameterInfo parameter, TypeSet ignore)
+        {
+            LiteralAttribute? literalAttribute = parameter.GetCustomAttribute<LiteralAttribute>();
+            PatternAttribute? patternAttribute = parameter.GetCustomAttribute<PatternAttribute>();
+            SeparatorAttribute? separatorAttribute = parameter.GetCustomAttribute<SeparatorAttribute>();
+            return GetParser(literalAttribute?.Value, patternAttribute?.PatternType, separatorAttribute?.Value, parameter.ParameterType, ignore);
+        }
 
-        //public BaseParser GetParser(ParameterInfo parameter)
-        //{
-        //    if (parameter.ParameterType == typeof(Token))
-        //    {
-        //        LiteralAttribute ? literalAttribute = parameter.GetCustomAttribute<LiteralAttribute>();
+        public BaseParser GetParser(string? literal, Type? patternType, string? separatorLiteral, Type type, TypeSet ignore)
+        {
+            if (type == typeof(Token))
+            {
+                if (literal is not null)
+                    return GetLiteralParser(literal);
 
-        //        if (literalAttribute is not null)
-        //            return GetParser(MatcherSource.Get(literalAttribute.Value));
+                if (patternType is not null)
+                    return GetPatternParser(patternType);
 
-        //        PatternAttribute? patternAttribute = parameter.GetCustomAttribute<PatternAttribute>();
+                throw new Exception("Invalid Token parameter");
+            }
 
-        //        if (patternAttribute is not null)
-        //            return GetParser(MatcherSource.Get(patternAttribute.PatternType));
+            if (type.IsGenericType)
+            {
+                Type genericType = type.GetGenericTypeDefinition();
+                Type[] genericArguments = type.GetGenericArguments();
 
-        //        throw new Exception("Invalid Token parameter");
-        //    }
+                if (genericType == typeof(Token<>))
+                {
+                    patternType = genericArguments[0];
+                    return GetPatternParser(patternType);
+                }
 
-        //    return GetTypeParser(parameter.ParameterType);
-        //}
+                if (genericType == typeof(IEnumerable<>) || genericType == typeof(Multiple<>))
+                {
+                    Type itemType = genericArguments[0];
+                    if (separatorLiteral is null)
+                        return MultipleParser.Create(literal, patternType, itemType, ignore);
+                    else
+                        return MultipleParser.Create(literal, patternType, separatorLiteral, itemType, typeof(Token), ignore);
+                }
+
+                if (genericType == typeof(Multiple<,>))
+                {
+                    Type itemType = genericArguments[0];
+                    Type separatorType = genericArguments[1];
+                    return MultipleParser.Create(literal, patternType, separatorLiteral, itemType, separatorType, ignore);
+                }
+            }
+
+            return GetTypeParser(type);
+        }
 
         public ClassParser GetClassParser(Type type)
         {

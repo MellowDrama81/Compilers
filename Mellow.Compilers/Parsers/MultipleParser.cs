@@ -1,0 +1,359 @@
+﻿using Mellow.Compilers.Chains;
+using Mellow.Compilers.Extensions;
+using Mellow.Compilers.Matchers;
+using Mellow.Compilers.Utility;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Linq.Expressions;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace Mellow.Compilers.Parsers
+{
+    public abstract class MultipleParser : BaseParser
+    {
+        public abstract Type ItemType { get; }
+
+        public abstract string? Literal { get; }
+        public abstract Type? PatternType { get; }
+        public abstract TypeSet Ignore { get; }
+
+
+        public static MultipleParser Create(
+            string? literal, Type? patternType,
+            Type itemType, TypeSet ignore)
+        {
+            Type type = typeof(MultipleParser<>).MakeGenericType(itemType);
+            ConstructorInfo constructor = type.GetConstructor(new Type[] { typeof(string), typeof(Type), typeof(TypeSet) })!;
+            return (MultipleParser)constructor.Invoke(new object?[] { literal, patternType, ignore});
+        }
+
+        public static MultipleParser Create(
+            string? literal, Type? patternType, string? separatorLiteral,
+            Type itemType, Type separatorType, TypeSet ignore)
+        {
+            Type type = typeof(MultipleParser<,>).MakeGenericType(itemType, separatorType);
+            ConstructorInfo constructor = type.GetConstructor(new Type[] { typeof(string), typeof(Type), typeof(string), typeof(TypeSet) })!;
+            return (MultipleParser)constructor.Invoke(new object?[] { literal, patternType, separatorLiteral, ignore });
+        }
+    }
+
+    public class MultipleParser<Item> : MultipleParser
+    {
+        private PrefixedParser[]? parsers;
+
+        public MultipleParser(string? literal, Type? patternType, TypeSet ignore)
+        {
+            Literal = literal;
+            PatternType = patternType;
+            Ignore = ignore;
+        }
+
+        public override Type ItemType => typeof(Item);
+
+        public override string? Literal { get; }
+        public override Type? PatternType { get; }
+        public override TypeSet Ignore { get; }
+
+        protected override IEnumerable<BaseParser> Children => parsers!.Where(parser => parser.Status != ParserStatus.Invalid).Select(parser => parser.Parser);
+
+        protected override void PrepareChildren(ref ParserContext context)
+        {
+            if (parsers == null)
+            {
+                parsers = GetInitialParsers(context).ToArray();
+            }
+            else
+            {
+                parsers = GetParsers(parsers, context).ToArray();
+            }
+        }
+
+        private IEnumerable<PrefixedParser> GetInitialParsers(ParserContext context)
+        {
+            if (Ignore.Count() > 0)
+                yield return new IgnoreParser(this, EmptyChain<Item>.Instance, context);
+
+            yield return new ItemParser(this, EmptyChain<Item>.Instance, context);
+        }
+
+        private IEnumerable<PrefixedParser> GetParsers(IEnumerable<PrefixedParser> parsers, ParserContext context)
+            => parsers.SelectMany(parser => parser.GetNextGeneration(context));
+
+        protected override void Write(char character)
+        {
+        }
+
+        protected override ParserStatus DetermineStatus()
+        {
+            if (parsers!.Any(parser => parser.Status == ParserStatus.Complete))
+                return ParserStatus.Complete;
+
+            if (parsers!.Any(parser => parser.Status == ParserStatus.Valid))
+                return ParserStatus.Valid;
+
+            return ParserStatus.Invalid;
+        }
+
+        public override object Read()
+        {
+            PrefixedParser? completeParser = parsers?
+                .FirstOrDefault(parser => parser.Status == ParserStatus.Complete);
+
+            if (completeParser is null) throw new Exception("Not complete");
+
+            return new Multiple<Item>(completeParser.Read());
+        }
+
+        private BaseParser CreateIgnoreParser(ParserContext context) => context.GetIgnoreParser(Ignore);
+        private BaseParser CreateItemParser(ParserContext context) => context.GetParser(Literal, PatternType, null, ItemType, Ignore);
+
+        private abstract class PrefixedParser
+        {
+            public PrefixedParser(MultipleParser<Item> parent, IChain<Item> prefix, BaseParser parser)
+            {
+                Parent = parent;
+                Prefix = prefix;
+                Parser = parser;
+            }
+
+            public MultipleParser<Item> Parent { get; }
+            public IChain<Item> Prefix { get; }
+            public BaseParser Parser { get; }
+
+            public ParserStatus Status => Parser.Status;
+
+            public abstract IChain<Item> Read();
+
+            protected abstract IEnumerable<PrefixedParser> GetNext(ParserContext context);
+            public IEnumerable<PrefixedParser> GetNextGeneration(ParserContext context)
+            {
+                switch (Parser.Status)
+                {
+                    case ParserStatus.Invalid:
+                        return Enumerable.Empty<PrefixedParser>();
+                    case ParserStatus.Complete:
+                        return GetNext(context).Prepend(this);
+                    default:
+                        return this.Yield();
+                }
+            }
+        }
+
+        private class IgnoreParser : PrefixedParser
+        {
+            public IgnoreParser(MultipleParser<Item> parent, IChain<Item> prefix, ParserContext context)
+                : base(parent, prefix, parent.CreateIgnoreParser(context)) { }
+
+            public override IChain<Item> Read() => Prefix;
+            
+            protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
+            {
+                yield return new ItemParser(Parent, Prefix, context);
+            }
+        }
+
+        private class ItemParser : PrefixedParser
+        {
+            public ItemParser(MultipleParser<Item> parent, IChain<Item> prefix, ParserContext context) : base(parent, prefix, parent.CreateItemParser(context))
+            {
+            }
+
+            public override IChain<Item> Read() => new PrefixChain<Item>(Prefix, (Item)Parser.Read());
+
+            protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
+            {
+                IChain<Item> nextPrefix = Read();
+                if (Parent.Ignore.Count() > 0) yield return new IgnoreParser(Parent, nextPrefix, context);
+                yield return new ItemParser(Parent, nextPrefix, context);
+            }
+        }
+
+    }
+
+    public class MultipleParser<Item, Separator> : MultipleParser
+    {
+        private PrefixedParser[]? parsers;
+
+        public MultipleParser(string? literal, Type? patternType, string? separatorLiteral, TypeSet ignore)
+        {
+            Literal = literal;
+            PatternType = patternType;
+            SeparatorLiteral = separatorLiteral;
+            Ignore = ignore;
+        }
+
+        public override Type ItemType => typeof(Item);
+        public Type SeparatorType => typeof(Separator);
+        public override string? Literal { get; }
+        public override Type? PatternType { get; }
+        public string? SeparatorLiteral { get; }
+        public override TypeSet Ignore { get; }
+
+        protected override IEnumerable<BaseParser> Children => parsers!.Where(parser => parser.Status != ParserStatus.Invalid).Select(parser => parser.Parser);
+
+        protected override void PrepareChildren(ref ParserContext context)
+        {
+            if (parsers == null)
+            {
+                parsers = GetInitialParsers(context).ToArray();
+            }
+            else
+            {
+                parsers = GetParsers(parsers, context).ToArray();
+            }
+        }
+
+        private IEnumerable<PrefixedParser> GetInitialParsers(ParserContext context)
+        {
+            if (Ignore.Count() > 0)
+                yield return new BeforeItemParser(this, EmptyChain<Item>.Instance, EmptyChain<Separator>.Instance, context, true);
+
+            yield return new ItemParser(this, EmptyChain<Item>.Instance, EmptyChain<Separator>.Instance, context);
+        }
+
+        private IEnumerable<PrefixedParser> GetParsers(IEnumerable<PrefixedParser> parsers, ParserContext context)
+            => parsers.SelectMany(parser => parser.GetNextGeneration(context));
+
+        protected override void Write(char character)
+        {
+        }
+
+        protected override ParserStatus DetermineStatus()
+        {
+            if (parsers!.Any(parser => parser.EnumerableComplete))
+                return ParserStatus.Complete;
+
+            if (parsers!.Any(parser => parser.Status != ParserStatus.Invalid))
+                return ParserStatus.Valid;
+
+            return ParserStatus.Invalid;
+        }
+
+        public override object Read()
+        {
+            PrefixedParser? completeParser = parsers?
+                .FirstOrDefault(parser => parser.EnumerableComplete);
+
+            if (completeParser is null) throw new Exception("Not complete");
+
+            return new Multiple<Item, Separator>(completeParser.ReadItems(), completeParser.ReadSeparators());
+        }
+
+        private BaseParser CreateIgnoreParser(ParserContext context) => context.GetIgnoreParser(Ignore);
+        private BaseParser CreateSeparatorParser(ParserContext context) => context.GetParser(SeparatorLiteral, null, null, SeparatorType, Ignore);
+        private BaseParser CreateItemParser(ParserContext context) => context.GetParser(Literal, PatternType, null, ItemType, Ignore);
+
+        private abstract class PrefixedParser
+        {
+            public PrefixedParser(MultipleParser<Item, Separator> parent, IChain<Item> prefixItems, IChain<Separator> prefixSeparators, BaseParser parser, bool end)
+            {
+                Parent = parent;
+                PrefixItems = prefixItems;
+                PrefixSeparators = prefixSeparators;
+                Parser = parser;
+                End = end;
+            }
+
+            public MultipleParser<Item, Separator> Parent { get; }
+            public IChain<Item> PrefixItems { get; }
+            public IChain<Separator> PrefixSeparators { get; }
+            public BaseParser Parser { get; }
+            public bool End { get; }
+
+            public ParserStatus Status => Parser.Status;
+
+            public bool EnumerableComplete => End && Status == ParserStatus.Complete;
+
+            public abstract IChain<Item> ReadItems();
+            public abstract IChain<Separator> ReadSeparators();
+
+            protected abstract IEnumerable<PrefixedParser> GetNext(ParserContext context);
+            public IEnumerable<PrefixedParser> GetNextGeneration(ParserContext context)
+            {
+                switch (Parser.Status)
+                {
+                    case ParserStatus.Invalid:
+                        return Enumerable.Empty<PrefixedParser>();
+                    case ParserStatus.Complete:
+                        return GetNext(context).Prepend(this);
+                    default:
+                        return this.Yield();
+                }
+            }
+        }
+
+        private abstract class IgnoreParser : PrefixedParser
+        {
+            public IgnoreParser(MultipleParser<Item, Separator> parent, IChain<Item> prefixItems, IChain<Separator> prefixSeparators, ParserContext context, bool end)
+                : base(parent, prefixItems, prefixSeparators, parent.CreateIgnoreParser(context), end) { }
+
+            public override IChain<Item> ReadItems() => PrefixItems;
+            public override IChain<Separator> ReadSeparators() => PrefixSeparators;
+        }
+
+        private class BeforeItemParser : IgnoreParser
+        {
+            public BeforeItemParser(MultipleParser<Item, Separator> parent, IChain<Item> prefixItems, IChain<Separator> prefixSeparators, ParserContext context, bool end)
+                : base(parent, prefixItems, prefixSeparators, context, end)
+            {
+            }
+
+            protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
+            {
+                yield return new ItemParser(Parent, ReadItems(), ReadSeparators(), context);
+            }
+        }
+
+        private class BeforeSeparatorParser : IgnoreParser
+        {
+            public BeforeSeparatorParser(MultipleParser<Item, Separator> parent, IChain<Item> prefixItems, IChain<Separator> prefixSeparators, ParserContext context)
+                : base(parent, prefixItems, prefixSeparators, context, true)
+            {
+            }
+
+            protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
+            {
+                yield return new SeparatorParser(Parent, ReadItems(), ReadSeparators(), context);
+            }
+        }
+
+        private class SeparatorParser : PrefixedParser
+        {
+            public SeparatorParser(MultipleParser<Item, Separator> parent, IChain<Item> prefixItems, IChain<Separator> prefixSeparators, ParserContext context)
+                : base(parent, prefixItems, prefixSeparators, parent.CreateSeparatorParser(context), false)
+            {
+            }
+
+            public override IChain<Item> ReadItems() => PrefixItems;
+            public override IChain<Separator> ReadSeparators() => new PrefixChain<Separator>(PrefixSeparators, (Separator)Parser.Read());
+
+            protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
+            {
+                if (Parent.Ignore.Count() > 0) yield return new BeforeItemParser(Parent, ReadItems(), ReadSeparators(), context, false);
+                yield return new ItemParser(Parent, ReadItems(), ReadSeparators(), context);
+            }
+        }
+
+        private class ItemParser : PrefixedParser
+        {
+            public ItemParser(MultipleParser<Item, Separator> parent, IChain<Item> prefixItems, IChain<Separator> prefixSeparators, ParserContext context)
+                : base(parent, prefixItems, prefixSeparators, parent.CreateItemParser(context), true)
+            {
+            }
+
+            public override IChain<Item> ReadItems() => new PrefixChain<Item>(PrefixItems, (Item)Parser.Read());
+            public override IChain<Separator> ReadSeparators() => PrefixSeparators;
+
+            protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
+            {
+                if (Parent.Ignore.Count() > 0) yield return new BeforeSeparatorParser(Parent, ReadItems(), ReadSeparators(), context);
+                yield return new SeparatorParser(Parent, ReadItems(), ReadSeparators(), context);
+            }
+        }
+
+    }
+}
