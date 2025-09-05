@@ -23,13 +23,10 @@ namespace Mellow.Script.Initialisers
 
         public Token Keyword { get; }
         public Token LeftBracket { get; }
-        public Multiple<Token<Patterns.Identifier>, Token>? ArgumentNames { get; }
+        public Multiple<Token<Patterns.Identifier>, Token> ArgumentNames { get; }
         public Token RightBracket { get; }
         public Block Body { get; }
 
-        public IValue Resolve(Context context)
-        {
-            throw new NotImplementedException();
-        }
+        public IValue Resolve(Context context) => new FunctionValue(context, ArgumentNames.Select(token => token.Value), Body);
     }
 }

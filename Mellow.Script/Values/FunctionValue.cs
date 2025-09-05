@@ -6,20 +6,24 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Values
 {
-    public class FunctionValue
+    public class FunctionValue : IFunction
     {
-        public FunctionValue(IEnumerable<string> argumentNames, IBlock body)
+        public FunctionValue(Context context, IEnumerable<string> argumentNames, IBlock body)
         {
             ArgumentNames = argumentNames.ToList().AsReadOnly();
+            Context = context;
             Body = body;
         }
 
+        public IValue this[IValue key] { get => throw new NotImplementedException(); set => throw new NotImplementedException(); }
+
         public IReadOnlyList<string> ArgumentNames { get; }
+        public Context Context { get; }
         public IBlock Body { get; }
 
-        public IValue Call(Context context, IEnumerable<IValue> arguments)
+        public IValue Call(IValue ThisValue, IEnumerable<IValue> arguments)
         {
-            Context innerContext = new Context(context);
+            Context innerContext = new Context(Context);
             
             ListValue argumentList = new ListValue(arguments);
 
@@ -35,6 +39,11 @@ namespace Mellow.Script.Values
             Body.Run(innerContext);
 
             return innerContext.Return ?? NullValue.Instance;
+        }
+
+        public bool Equals(IValue? other)
+        {
+            throw new NotImplementedException();
         }
     }
 }

@@ -13,19 +13,31 @@ namespace Mellow.Script
     {
         private readonly Dictionary<string, IValue> variables = new Dictionary<string, IValue>();
 
-        public Context(Context? parent = null)
+        public Context(Context? parent = null, IValue? thisValue = null)
         {
             Parent = parent;
+            ThisValue = thisValue ?? UndefinedValue.Instance;
         }
 
         public Context? Parent { get; }
+        public IValue ThisValue { get; }
 
         public IValue this[string key] 
         { 
             get
             {
+                if (key == "this" && ThisValue is not UndefinedValue) return ThisValue;
+
                 if(variables.TryGetValue(key, out IValue? value)) return value;
+                
+                if (ThisValue is not UndefinedValue)
+                {
+                    value = ThisValue[new StringValue(key)];
+                    if(value is not UndefinedValue) return value;
+                }
+                
                 if (Parent is null) return UndefinedValue.Instance;
+                
                 return Parent[key];
             } 
 

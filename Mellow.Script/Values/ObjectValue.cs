@@ -8,14 +8,14 @@ namespace Mellow.Script.Values
 {
     public class ObjectValue : IValue
     {
-        public ObjectValue(IValue parent)
+        public ObjectValue(IValue prototype)
         {
-            Parent = parent;
+            Prototype = prototype;
         }
 
         private readonly Dictionary<IValue, IValue> properties = new Dictionary<IValue, IValue>();
 
-        public IValue Parent { get; }
+        public IValue Prototype { get; }
 
         public IValue this[IValue key] 
         { 
@@ -23,8 +23,8 @@ namespace Mellow.Script.Values
             {
                 if (key is UndefinedValue) throw new Exception();
                 if (properties.TryGetValue(key, out var value)) return value;
-                if (Parent is UndefinedValue) return UndefinedValue.Instance;
-                return Parent[key];
+                if (Prototype is UndefinedValue) return UndefinedValue.Instance;
+                return Prototype[key];
             } 
             
             set 
