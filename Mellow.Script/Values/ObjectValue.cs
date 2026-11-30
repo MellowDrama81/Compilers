@@ -42,5 +42,9 @@ namespace Mellow.Script.Values
         }
 
         public bool Equals(IValue? other) => other == this;
+
+        public override string ToString() =>
+            ValueFormatter.FormatContainer(this, "{", "}", "{...}",
+                properties.Select(property => $"{ValueFormatter.FormatKey(property.Key)}: {ValueFormatter.FormatNested(property.Value)}"));
     }
 }

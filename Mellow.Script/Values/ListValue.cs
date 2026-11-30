@@ -87,8 +87,8 @@ namespace Mellow.Script.Values
 
             set
             {
-                if (value is IntegerValue integerValue) Length = (int)integerValue.Value;
-                throw new Exception();
+                if (value is not IntegerValue integerValue) throw new Exception("length must be an integer");
+                Length = (int)integerValue.Value;
             }
         }
 
@@ -109,5 +109,8 @@ namespace Mellow.Script.Values
         }
 
         public bool Equals(IValue? other) => other == this;
+
+        public override string ToString() =>
+            ValueFormatter.FormatContainer(this, "[", "]", "[...]", values.Select(ValueFormatter.FormatNested));
     }
 }

@@ -73,7 +73,7 @@ From loosest to tightest binding. Each level is an interface deriving from the o
 | `IProduct` | `*` `/` `%` | left |
 | `IUnary` | prefix `-` `+` `!` `~` | right |
 | `IPostfix` | calls `f(a, b)`, member access `a.b`, indexing `a[i]` | left |
-| `IFactor` | literals, variables, `( expression )`, `function(a) { ... }` | |
+| `IFactor` | literals (including `[...]` and `{...}`), variables, `( expression )`, `function(a) { ... }` | |
 
 This is the same order as C and JavaScript.
 
@@ -95,6 +95,17 @@ This is the same order as C and JavaScript.
 | Character | `'a'` (backslash escapes allowed) | `CharacterValue` |
 | Boolean | `true`, `false` | `BooleanValue` |
 | Null / undefined | `null`, `undefined` | `NullValue`, `UndefinedValue` |
+| Array | `[1, "two", x + 3]`, `[]` | `ListValue` |
+| Object | `{ name: "Ann", "full name": x, 1: true }`, `{}` | `ObjectValue` |
+
+Array and object literals:
+- Accept a trailing comma: `[1, 2,]`.
+- Take object keys as a name, a string or an integer. Keywords must be quoted: `{ "if": 1 }`.
+- Create a new value each time they're evaluated. Objects get no prototype, so they have only their own properties.
+- Read and write elements with `a[i]`, `o.name` and `o["name"]`. Writing past the end of an array grows it (filling the gap with `null`), and `a.length = n` truncates or extends it. Setting an object property to `undefined` removes it.
+- Can hold functions, and `this` refers to the object when a function is called as `o.method()`.
+
+As in JavaScript, a statement that starts with `{` is a block: write `return {};`, `var o = {};` or `({ a: 1 }).a;` when you mean an object.
 
 ### Identifiers and keywords
 
@@ -118,8 +129,8 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 |---|---|
 | `IntegerValue`, `NumberValue`, `StringValue`, `CharacterValue`, `BooleanValue` | Primitives. Strings support `.length` and `[index]` |
 | `NullValue.Instance`, `UndefinedValue.Instance` | Singletons |
-| `ListValue` | Indexed list, with `length` |
-| `ObjectValue` | Key/value object with a prototype |
+| `ListValue` | Indexed list, with `length`. Prints as `[1, "a"]` |
+| `ObjectValue` | Key/value object with a prototype. Prints as `{a: 1}` |
 | `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`) |
 | `BaseValue` | Base class for values with a prototype chain. Missing keys are looked up on `Prototype` |
 
@@ -151,7 +162,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `do`/`while`, `switch`, labelled `break`/`continue`, exceptions, or object and array literals (`{a: 1}`, `[1, 2]`). Lists and objects can only come from C#.
+- No `do`/`while`, `switch`, labelled `break`/`continue`, exceptions, or built-in methods on arrays and strings (`push`, `slice` and so on). Use `a[a.length] = x` to append.
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.
@@ -167,7 +178,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
-| `Initialisers/` | Function expressions |
+| `Initialisers/` | Function, array and object literals |
 | `Values/` | Runtime value types |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
 | `Context.cs` | Variable scope and return state |

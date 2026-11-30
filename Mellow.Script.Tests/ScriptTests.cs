@@ -17,6 +17,12 @@ namespace Mellow.Script.Tests
             ("1 == 1.0","true"), ("1 != 2","true"), ("1 == 2 == false","true"), ("2 >= 3","false"), ("3 > 2","true"), ("2 <= 2","true"), ("\"a\" < \"b\"","true"),
             ("1 + 2 << 1","6"), ("1 << 2 + 1","8"), ("16 >> 2","4"), ("1 << 2 < 5","true"),
             ("7 % 3","1"), ("1 + 1.5","2.5"), ("\"abc\".length","3"), ("\"abc\"[1]", "b"), ("null","null"), ("undefined","undefined"),
+            // array and object literals
+            ("[1, 2, 3]","[1, 2, 3]"), ("[]","[]"), ("[1, \"a\", 'c', true, null]","[1, \"a\", 'c', true, null]"), ("[1, 2,]","[1, 2]"),
+            ("[1, [2, 3]][1][0]","2"), ("[1, 2, 3].length","3"), ("[1 + 1, 2 * 3]","[2, 6]"), ("[,]","ERROR Not complete"),
+            ("{a: 1, \"b c\": 2, 3: true}","{a: 1, b c: 2, 3: true}"), ("{}","{}"), ("{a: 1, b: 2,}","{a: 1, b: 2}"),
+            ("{a: 1}.a","1"), ("{a: {b: 2}}.a.b","2"), ("{a: [1, {b: \"x\"}]}","{a: [1, {b: \"x\"}]}"), ("{1: \"one\"}[1]","one"),
+            ("{if: 1}","ERROR Not complete"), ("{\"if\": 1}","{if: 1}"),
         };
 
         private static readonly (string Source, string Expected)[] programs =
@@ -67,6 +73,18 @@ namespace Mellow.Script.Tests
             ("{ break; }","ERROR 'break' outside a loop"),
             ("{ var f = function() { continue; }; while (true) { f(); } }","ERROR 'continue' outside a loop"),
             ("{ var break = 1; }","ERROR Not complete"),
+            // array and object literals
+            ("{ var a = [1, 2]; a[2] = 3; return a; }","[1, 2, 3]"),
+            ("{ var a = []; a[a.length] = 1; a[a.length] = 2; return a.length; }","2"),
+            ("{ var a = [1, 2, 3]; a.length = 1; return a; }","[1]"),
+            ("{ var a = [1, 2, 3]; var s = 0; for (var i = 0; i < a.length; i += 1) s += a[i]; return s; }","6"),
+            ("{ var o = {}; o.x = 1; o[\"y\"] = 2; return o.x + o.y; }","3"),
+            ("{ var o = {a: 1}; return o.missing; }","undefined"),
+            ("{ var o = { n: 2, twice: function() { return this.n * 2; } }; return o.twice(); }","4"),
+            ("{ var make = function(x) { return {value: x, items: [x, x]}; }; return make(5); }","{value: 5, items: [5, 5]}"),
+            ("{ var a = [1]; a[1] = a; return a; }","[1, [...]]"),
+            ("{ {}; return 1; }","1"),
+            ("{ return {}; }","{}"),
         };
 
         public static IEnumerable<object[]> Expressions => expressions.Select(test => new object[] { test.Source, test.Expected });
