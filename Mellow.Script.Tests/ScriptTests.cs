@@ -153,6 +153,33 @@ namespace Mellow.Script.Tests
             ("{ var a = [1]; a.foo(); }","ERROR a.foo is not a function"),
             ("{ var push = [].push; push(1); }","ERROR push called on something that isn't a list"),
             ("{ [1].map(1); }","ERROR map expects a function"),
+            // exceptions
+            ("{ try { throw \"oops\"; } catch (e) { return e; } }","oops"),
+            ("{ try { throw {message: \"bad\", code: 7}; } catch (e) { return e.code; } }","7"),
+            ("{ try { throw 42; } catch (e) { return e + 1; } }","43"),
+            ("{ try { return 1; } catch (e) { return 2; } }","1"),
+            ("{ var r = 0; try { r = 1; } catch (e) { r = 2; } return r; }","1"),
+            ("{ try { missing = 1; } catch (e) { return [e.name, e.message]; } }","[\"Error\", \"missing does not exist\"]"),
+            ("{ try { [].reduce(function(a, b) { return a; }); } catch (e) { return e.message; } }","reduce of an empty list with no initial value"),
+            ("{ var f = function() { throw \"deep\"; }; var g = function() { f(); return 1; }; try { g(); } catch (e) { return e; } }","deep"),
+            ("{ try { [1, 2].map(function(x) { if (x == 2) throw x; return x; }); } catch (e) { return e; } }","2"),
+            ("{ try { try { throw 1; } catch (e) { throw e + 1; } } catch (e) { return e; } }","2"),
+            ("{ try { try { throw 1; } finally { } } catch (e) { return e; } }","1"),
+            ("{ try { throw 1; } catch { return \"caught\"; } }","caught"),
+            ("{ var log = []; try { log.push(\"try\"); } finally { log.push(\"finally\"); } return log; }","[\"try\", \"finally\"]"),
+            ("{ var log = []; var f = function() { try { return \"t\"; } finally { log.push(\"f\"); } }; return [f(), log]; }","[\"t\", [\"f\"]]"),
+            ("{ var f = function() { try { return 1; } finally { return 2; } }; return f(); }","2"),
+            ("{ var f = function() { try { throw \"x\"; } finally { return \"swallowed\"; } }; return f(); }","swallowed"),
+            ("{ try { try { throw \"first\"; } finally { throw \"second\"; } } catch (e) { return e; } }","second"),
+            ("{ var log = []; try { try { throw 1; } catch (e) { log.push(\"catch\"); throw 2; } finally { log.push(\"finally\"); } } catch (e) { log.push(e); } return log; }","[\"catch\", \"finally\", 2]"),
+            ("{ var n = 0; for (var i = 0; i < 5; i += 1) { try { if (i == 2) break; } finally { n += 1; } } return n; }","3"),
+            ("{ var n = 0; for (var i = 0; i < 3; i += 1) { try { continue; } finally { n += 1; } } return n; }","3"),
+            ("{ try { throw 1; } catch (e) { } return e; }","undefined"),
+            ("{ throw \"uncaught\"; }","ERROR uncaught"),
+            ("{ throw {message: \"as error\"}; }","ERROR as error"),
+            ("{ var throwable = 1; var tryHard = 2; var catcher = 3; return throwable + tryHard + catcher; }","6"),
+            ("{ try { } }","ERROR Not complete"),
+            ("{ throw; }","ERROR Not complete"),
         };
 
         public static IEnumerable<object[]> Expressions => expressions.Select(test => new object[] { test.Source, test.Expected });
@@ -202,6 +229,27 @@ namespace Mellow.Script.Tests
             Assert.Equal("hi 42", builder.ToString());
             Assert.Equal(64, builder.Capacity);
             Assert.Equal(new IntegerValue(5), context.Return);
+        }
+
+        [Fact]
+        public void UncaughtThrowReachesHostWithValue()
+        {
+            ScriptException exception = Assert.Throws<ScriptException>(() =>
+                Parser.Parse<Block>("{ throw {message: \"boom\", code: 3}; }").Run(new Context()));
+
+            Assert.Equal("boom", exception.Message);
+            Assert.Equal(new IntegerValue(3), exception.Value[new StringValue("code")]);
+        }
+
+        [Fact]
+        public void CatchesDotNetExceptions()
+        {
+            Context context = new Context();
+            context.Add("list", ValueWrapper.Wrap(new List<int>()));
+
+            Parser.Parse<Block>("{ try { list.RemoveAt(5); } catch (e) { return e.name; } }").Run(context);
+
+            Assert.Equal(new StringValue("ArgumentOutOfRangeException"), context.Return);
         }
 
         [Fact]

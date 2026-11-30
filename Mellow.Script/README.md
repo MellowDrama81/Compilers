@@ -47,6 +47,8 @@ Whitespace, including newlines, may appear between any two tokens.
 | While | `while (condition) statement` |
 | For | `for (initialiser; condition; step) statement` |
 | Break / continue | `break;` leaves the innermost loop, and `continue;` skips to its next iteration (in a `for`, the step still runs) |
+| Throw | `throw value;` (see [Exceptions](#exceptions)) |
+| Try | `try { } catch (e) { }`, `try { } finally { }`, or `try { } catch (e) { } finally { }` |
 | Empty | `;` |
 
 - In `if (a) if (b) x; else y;` the `else` belongs to the inner `if`, as in C and JavaScript. The grammar enforces this with `IClosedBlock`/`IOpenBlock`, so the parse isn't ambiguous.
@@ -107,6 +109,41 @@ Array and object literals:
 
 As in JavaScript, a statement that starts with `{` is a block: write `return {};`, `var o = {};` or `({ a: 1 }).a;` when you mean an object.
 
+### Exceptions
+
+```js
+{
+    var log = [];
+
+    function parse(text) {
+        if (text == "") throw { name: "ParseError", message: "empty input" };
+        return text.length;
+    }
+
+    try {
+        parse("");
+    } catch (e) {
+        log.push(e.message);
+    } finally {
+        log.push("done");
+    }
+
+    return log;              // ["empty input", "done"]
+}
+```
+
+- **`throw value;`** throws any value: a string, a number, or an object. By convention, errors are objects with a `message`.
+- **`try`** needs a `catch`, a `finally`, or both. The catch binding is optional (`catch { ... }`), and it's scoped to the catch block.
+- **`catch` catches runtime errors too**, as error objects `{ name, message }`:
+  - the language's own errors have the name `"Error"`, for example `"x does not exist"` or `"f is not a function"`;
+  - exceptions thrown by .NET methods called from the script keep their type name, for example `"ArgumentOutOfRangeException"`.
+- **Throws unwind through everything:** function calls, callbacks passed to `map` and friends, and loops.
+- **`finally`** always runs, after the `try` or `catch` block, including when they `return`, `break`, `continue` or throw. As in JavaScript:
+  - a `return`, `break` or `continue` inside `finally` replaces whatever was pending, and silently discards a pending exception;
+  - a `throw` inside `finally` replaces a pending exception.
+- **An uncaught throw** reaches the host as a `ScriptException`. Its `Value` is the thrown value, and its `Message` is the value's `message` property if it has one, or else the value itself.
+- **What can't be caught:** a stack overflow from runaway recursion ends the process, as it does for any .NET code.
+
 ### Built-in methods
 
 Lists and strings have JavaScript's most common methods. They're called like any method, and they chain:
@@ -142,9 +179,9 @@ The methods are `NativeFunction`s defined in [Builtins/](Builtins/). To add one,
 
 ### Identifiers and keywords
 
-Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `for`, `break`, `continue`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
+Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
 
-`var`, `return` and named `function` declarations must be followed by whitespace, and so must `else` unless a `{` follows it. That's how `variable`, `returnValue` and `elsewhere` stay ordinary names rather than reading as `var iable` or `return Value`. A consequence is that `return(x)` must be written `return (x)`.
+`var`, `return`, `throw` and named `function` declarations must be followed by whitespace, and so must `else` unless a `{` follows it. That's how `variable`, `returnValue` and `elsewhere` stay ordinary names rather than reading as `var iable` or `return Value`. A consequence is that `return(x)` must be written `return (x)`.
 
 ### Scope and functions
 
@@ -196,7 +233,8 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `do`/`while`, `switch`, labelled `break`/`continue`, exceptions, regular expressions, or built-in methods on numbers and objects (`toFixed`, `Object.keys` and so on).
+- No comments yet. The `// ...` notes in the examples here explain the results, and aren't script syntax.
+- No `do`/`while`, `switch`, labelled `break`/`continue`, an `Error` constructor (throw plain objects), regular expressions, or built-in methods on numbers and objects (`toFixed`, `Object.keys` and so on).
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.
@@ -208,7 +246,8 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`) and the keyword list |
 | `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IPostfix.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
 | `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
-| `ControlFlow/` | `if`/`else`, `while`, `for`, `break` and `continue` |
+| `ControlFlow/` | `if`/`else`, `while`, `for`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
+| `ScriptException.cs` | The exception an uncaught `throw` raises, and the conversion of .NET exceptions to error objects |
 | `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |

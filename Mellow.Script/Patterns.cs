@@ -21,6 +21,7 @@ namespace Mellow.Script
         public static readonly string[] Keywords =
         {
             "var", "function", "return", "if", "else", "while", "for", "break", "continue",
+            "try", "catch", "finally", "throw",
             "true", "false", "null", "undefined",
         };
 

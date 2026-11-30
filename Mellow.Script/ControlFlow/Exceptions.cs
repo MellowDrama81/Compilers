@@ -1,0 +1,145 @@
+using Mellow.Compilers;
+using Mellow.Compilers.Patterns;
+using Mellow.Script.Values;
+using System.Runtime.ExceptionServices;
+
+namespace Mellow.Script.ControlFlow
+{
+    /// <summary><c>throw value</c>. Any value can be thrown; JavaScript-style error objects are <c>{ message: "..." }</c>.</summary>
+    public class Throw : IExecutable
+    {
+        // The whitespace after the keyword is required, so "throwable" isn't read as "throw able".
+        [Nonterminal]
+        public Throw([Literal("throw")] Token keyword, [Pattern(typeof(WhitespacePattern))] Token gap, IResolvable value)
+        {
+            Keyword = keyword;
+            Value = value;
+        }
+
+        public Token Keyword { get; }
+        public IResolvable Value { get; }
+
+        public void Execute(Context context) => throw new ScriptException(Value.Resolve(context));
+    }
+
+    /// <summary>
+    /// <c>try { } catch (e) { }</c>, <c>try { } finally { }</c> or <c>try { } catch (e) { } finally { }</c>.
+    /// The catch binding is optional: <c>catch { }</c>.
+    /// </summary>
+    public class Try : IClosedBlock
+    {
+        [Nonterminal]
+        public Try([Literal("try")] Token keyword, Block body, CatchClause catchClause)
+            : this(body, catchClause, null) { }
+
+        [Nonterminal]
+        public Try([Literal("try")] Token keyword, Block body, FinallyClause finallyClause)
+            : this(body, null, finallyClause) { }
+
+        [Nonterminal]
+        public Try([Literal("try")] Token keyword, Block body, CatchClause catchClause, FinallyClause finallyClause)
+            : this(body, catchClause, finallyClause) { }
+
+        private Try(Block body, CatchClause? catchClause, FinallyClause? finallyClause)
+        {
+            Body = body;
+            Catch = catchClause;
+            Finally = finallyClause;
+        }
+
+        public Block Body { get; }
+        public CatchClause? Catch { get; }
+        public FinallyClause? Finally { get; }
+
+        public void Run(Context context)
+        {
+            // An exception still to be rethrown once the finally block has run.
+            Exception? pending = null;
+
+            try
+            {
+                Body.Run(context);
+            }
+            catch (Exception exception) when (Catch is not null)
+            {
+                try
+                {
+                    Catch.Run(context, exception);
+                }
+                catch (Exception fromCatch)
+                {
+                    pending = fromCatch;
+                }
+            }
+            catch (Exception exception)
+            {
+                pending = exception;
+            }
+
+            // Not a C# finally: as in JavaScript, a return, break or continue in the finally block discards a pending
+            // exception, which C# can't do once an exception is unwinding.
+            if (Finally is not null)
+            {
+                IValue? pendingReturn = context.Return;
+                Jump pendingJump = context.Jump;
+                context.Return = null;
+                context.Jump = Jump.None;
+
+                // If this throws, the new exception replaces the pending one, as in JavaScript.
+                Finally.Body.Run(context);
+
+                // The finally block's own return, break or continue wins over whatever was pending.
+                if (context.Interrupted) return;
+
+                context.Return = pendingReturn;
+                context.Jump = pendingJump;
+            }
+
+            if (pending is not null)
+                ExceptionDispatchInfo.Capture(pending).Throw();
+        }
+    }
+
+    /// <summary><c>catch (name) { }</c> or <c>catch { }</c>.</summary>
+    public class CatchClause : ISourceNode
+    {
+        [Nonterminal]
+        public CatchClause([Literal("catch")] Token keyword, [Literal("(")] Token leftBracket, Token<Patterns.Identifier> name, [Literal(")")] Token rightBracket, Block body)
+        {
+            Name = name.Value;
+            Body = body;
+        }
+
+        [Nonterminal]
+        public CatchClause([Literal("catch")] Token keyword, Block body)
+        {
+            Body = body;
+        }
+
+        public string? Name { get; }
+        public Block Body { get; }
+
+        public void Run(Context context, Exception exception)
+        {
+            // The caught value is scoped to the catch block.
+            Context catchContext = new Context(context);
+            if (Name is not null)
+                catchContext.Add(Name, ScriptException.ToValue(exception));
+
+            Body.Run(catchContext);
+            context.TakeInterruption(catchContext);
+        }
+    }
+
+    /// <summary><c>finally { }</c>.</summary>
+    public class FinallyClause : ISourceNode
+    {
+        [Nonterminal]
+        public FinallyClause([Literal("finally")] Token keyword, Block body)
+        {
+            Body = body;
+        }
+
+        public Block Body { get; }
+    }
+}
