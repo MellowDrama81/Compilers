@@ -1,4 +1,5 @@
-﻿using Mellow.Script.Values;
+﻿using Mellow.Script.Utility;
+using Mellow.Script.Values;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -24,25 +25,31 @@ namespace Mellow.Script.External
                 
         public override IValue Call(IValue thisValue, IEnumerable<IValue> arguments)
         {
-            IGrouping<int, MethodHelper> paramGroup = methods.GroupBy(method => method.CompareParameters(thisValue, arguments)).OrderByDescending(group => group.Key).First();
+            IValue[] argumentArray = arguments.ToArray();
 
-            if (paramGroup.Key < 0) throw new Exception("No valid method");
-            
-            
+            // Find the applicable methods with the best score (fewest defaulted optional parameters).
+            IGrouping<int, MethodHelper>? paramGroup = methods
+                .GroupBy(method => method.CompareParameters(thisValue, argumentArray))
+                .Where(group => group.Key >= 0)
+                .MaxBy(group => group.Key);
 
-            IEnumerator<MethodHelper> enumerator = paramGroup.GetEnumerator();
+            if (paramGroup is null)
+                throw new Exception($"No overload of '{Name}' accepts {argumentArray.Length} argument(s) of the given types");
 
-            enumerator.MoveNext();
+            MethodHelper[] candidates = paramGroup.ToArray();
 
-            MethodHelper method = enumerator.Current;
+            // Keep only the candidates that no other candidate beats on specificity.
+            MethodHelper[] best = candidates
+                .Where(candidate => !candidates.Any(other => other.IsBetterThan(candidate, argumentArray)))
+                .ToArray();
 
-            if (enumerator.MoveNext())
-                throw new Exception("Ambiguous call");
+            if (best.Length != 1)
+                throw new Exception($"Ambiguous call to '{Name}' between: {string.Join(", ", best.AsEnumerable())}");
 
-            
-
-            throw new NotImplementedException();
+            return best[0].Invoke(thisValue, argumentArray);
         }
+
+        private string Name => methods.FirstOrDefault()?.MethodInfo.Name ?? "<unknown>";
 
 
         public bool Equals(MethodWrapper? other) => other is not null && methods.SetEquals(other.methods);
