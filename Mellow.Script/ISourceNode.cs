@@ -8,7 +8,8 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public interface ISourceNode : IIgnore<WhitespacePattern>
+    /// <summary>Every syntax node: whitespace and comments may appear between any two of its tokens.</summary>
+    public interface ISourceNode : IIgnore<Patterns.Gap>
     {
     }
 }

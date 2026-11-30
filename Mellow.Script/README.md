@@ -4,35 +4,48 @@ A small JavaScript-like scripting language, built with [Mellow.Compilers](../Mel
 
 ## Running a script
 
+The `Interpreter` class is the simplest entry point:
+
 ```csharp
-using Mellow.Compilers;
 using Mellow.Script;
 using Mellow.Script.Values;
 
-Block program = Parser.Parse<Block>(@"{
+IValue result = Interpreter.Run(@"{
+    // Recursive factorial
     function fact(n) {
         if (n <= 1) return 1;
         return n * fact(n - 1);
     }
     return fact(5);
-}");
+}");                                                    // IntegerValue 120
 
-Context context = new Context();
-program.Run(context);
-
-IValue result = context.Return;   // IntegerValue 120
+IValue sum = Interpreter.Evaluate("(1 + 2) * 3");      // IntegerValue 9
 ```
 
-To evaluate a single expression, parse it as an `IResolvable` and call `Resolve`:
+`Run` returns the program's `return` value, or `undefined`. To give a script variables, or to read them afterwards, pass in a `Context`:
 
 ```csharp
-IResolvable expression = Parser.Parse<IResolvable>("(1 + 2) * 3");
-IValue value = expression.Resolve(new Context());   // IntegerValue 9
+Context context = new Context();
+context.Add("limit", new IntegerValue(10));
+Interpreter.Run("{ return limit * 2; }", context);     // IntegerValue 20
 ```
 
-Whitespace, including newlines, may appear between any two tokens.
+To keep a parsed program and run it several times, use `Interpreter.Parse` (or `Parser.Parse<Block>` directly) and call `Run(context)` on the result. Prefer the `Interpreter` methods to `Parser.Parse`: they add a trailing newline, which a `//` comment on the last line needs (see [Comments](#comments)).
 
 ## Language
+
+### Comments
+
+```js
+// A line comment runs to the end of the line.
+var total = 0;   /* A block comment can sit inline, */
+/* or span
+   several lines. */
+```
+
+Comments, like whitespace, may appear between any two tokens. They can't appear inside a token, so `"http://x"` is just a string. Block comments don't nest: the first `*/` ends them.
+
+A line comment includes the newline that ends it. Without that, the parser (which has no longest-match rule) could end the comment early and run the rest of the line as code: `// return 5` would become `return 5`. As a result, a line comment on the very last line of the input needs a newline after it. `Interpreter.Run`, `Parse` and `Evaluate` add one for you. `Parser.Parse` doesn't.
 
 ### Statements
 
@@ -181,7 +194,7 @@ The methods are `NativeFunction`s defined in [Builtins/](Builtins/). To add one,
 
 Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
 
-`var`, `return`, `throw` and named `function` declarations must be followed by whitespace, and so must `else` unless a `{` follows it. That's how `variable`, `returnValue` and `elsewhere` stay ordinary names rather than reading as `var iable` or `return Value`. A consequence is that `return(x)` must be written `return (x)`.
+`var`, `return`, `throw` and named `function` declarations must be followed by whitespace or a comment, and so must `else` unless a `{` follows it. That's how `variable`, `returnValue` and `elsewhere` stay ordinary names rather than reading as `var iable` or `return Value`. A consequence is that `return(x)` must be written `return (x)`.
 
 ### Scope and functions
 
@@ -233,7 +246,6 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No comments yet. The `// ...` notes in the examples here explain the results, and aren't script syntax.
 - No `do`/`while`, `switch`, labelled `break`/`continue`, an `Error` constructor (throw plain objects), regular expressions, or built-in methods on numbers and objects (`toFixed`, `Object.keys` and so on).
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
@@ -243,7 +255,8 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 | Path | Contents |
 |---|---|
-| `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`) and the keyword list |
+| `Interpreter.cs` | `Run`, `Evaluate` and `Parse` entry points |
+| `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`), comments and the `Gap` skipped between tokens, and the keyword list |
 | `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IPostfix.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
 | `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
 | `ControlFlow/` | `if`/`else`, `while`, `for`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |

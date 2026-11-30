@@ -8,9 +8,9 @@ namespace Mellow.Script.ControlFlow
     /// <summary><c>throw value</c>. Any value can be thrown; JavaScript-style error objects are <c>{ message: "..." }</c>.</summary>
     public class Throw : IExecutable
     {
-        // The whitespace after the keyword is required, so "throwable" isn't read as "throw able".
+        // Whitespace or a comment after the keyword is required, so "throwable" isn't read as "throw able".
         [Nonterminal]
-        public Throw([Literal("throw")] Token keyword, [Pattern(typeof(WhitespacePattern))] Token gap, IResolvable value)
+        public Throw([Literal("throw")] Token keyword, [Pattern(typeof(Patterns.Gap))] Token gap, IResolvable value)
         {
             Keyword = keyword;
             Value = value;

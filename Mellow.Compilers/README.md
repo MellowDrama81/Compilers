@@ -186,6 +186,7 @@ public interface ISourceNode : IIgnore<WhitespacePattern> { }   // or implement 
 - Several patterns can be ignored at once: `[Ignore(typeof(WhitespacePattern), typeof(CommentPattern))]`.
 - Ignored text may appear before the first parameter, between parameters, after the last one, and between list items and separators.
 - Ignoring is applied **per rule**. Inside a token (a literal or pattern), no characters are skipped.
+- **An ignored pattern can end anywhere it's complete.** There's no longest-match rule, so a line comment defined as `"//"` followed by any characters could stop early, and the rest of the line would be parsed as code. Make such patterns end with something definite: include the newline in a line comment (`Sequence("//", Repeat(Not('\n')).Optional(), '\n')`), and the closing `*/` in a block comment. See [Mellow.Script's patterns](../Mellow.Script/Patterns.cs).
 
 ## Patterns (tokens)
 

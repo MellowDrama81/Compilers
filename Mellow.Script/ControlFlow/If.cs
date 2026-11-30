@@ -38,9 +38,9 @@ namespace Mellow.Script.ControlFlow
     /// <summary><c>if (condition) statement else statement</c>, where neither branch ends in an unmatched <c>if</c>.</summary>
     public class IfElse : Conditional, IClosedBlock
     {
-        // "else" must be followed by whitespace, unless the branch is a block: "elsewhere = 1;" isn't "else where = 1;".
+        // "else" must be followed by whitespace or a comment, unless the branch is a block: "elsewhere = 1;" isn't "else where = 1;".
         [Nonterminal]
-        public IfElse([Literal("if")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IClosedBlock then, [Literal("else")] Token elseKeyword, [Pattern(typeof(WhitespacePattern))] Token gap, IClosedBlock otherwise)
+        public IfElse([Literal("if")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IClosedBlock then, [Literal("else")] Token elseKeyword, [Pattern(typeof(Patterns.Gap))] Token gap, IClosedBlock otherwise)
             : base(condition, then, otherwise) { }
 
         [Nonterminal]
@@ -52,7 +52,7 @@ namespace Mellow.Script.ControlFlow
     public class OpenIfElse : Conditional, IOpenBlock
     {
         [Nonterminal]
-        public OpenIfElse([Literal("if")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IClosedBlock then, [Literal("else")] Token elseKeyword, [Pattern(typeof(WhitespacePattern))] Token gap, IOpenBlock otherwise)
+        public OpenIfElse([Literal("if")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IClosedBlock then, [Literal("else")] Token elseKeyword, [Pattern(typeof(Patterns.Gap))] Token gap, IOpenBlock otherwise)
             : base(condition, then, otherwise) { }
     }
 }
