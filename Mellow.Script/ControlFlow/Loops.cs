@@ -57,6 +57,46 @@ namespace Mellow.Script.ControlFlow
             : base(condition, body) { }
     }
 
+    /// <summary>
+    /// <c>do statement while (condition);</c>. The body always runs at least once; <c>continue</c> skips to the
+    /// condition check.
+    /// </summary>
+    /// <remarks>
+    /// It ends with <c>;</c>, so it can't swallow a following <c>else</c>, which makes it closed even when its body
+    /// is an <c>if</c> with no <c>else</c>.
+    /// </remarks>
+    public class DoWhile : IClosedBlock
+    {
+        // "do" must be followed by whitespace or a comment, unless the body is a block: otherwise
+        // "dox += 1; while (c);" could also be read as "do x += 1; while (c);".
+        [Nonterminal]
+        public DoWhile([Literal("do")] Token keyword, [Pattern(typeof(Patterns.Gap))] Token gap, IBlock body, [Literal("while")] Token whileKeyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, [Literal(";")] Token end)
+            : this(body, condition) { }
+
+        [Nonterminal]
+        public DoWhile([Literal("do")] Token keyword, Block body, [Literal("while")] Token whileKeyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, [Literal(";")] Token end)
+            : this(body, condition) { }
+
+        private DoWhile(IBlock body, IResolvable condition)
+        {
+            Body = body;
+            Condition = condition;
+        }
+
+        public IBlock Body { get; }
+        public IResolvable Condition { get; }
+
+        public void Run(Context context)
+        {
+            do
+            {
+                Body.Run(context);
+                if (LoopControl.ShouldExit(context)) return;
+            }
+            while (Condition.Resolve(context).AsBool());
+        }
+    }
+
     public abstract class ForLoop
     {
         protected ForLoop(IResolvable initialiser, IResolvable condition, IResolvable step, IBlock body)

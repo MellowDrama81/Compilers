@@ -207,6 +207,26 @@ namespace Mellow.Script.Tests
             ("{ var default = 1; }", "ERROR Not complete"),
             ("{ continue; }", "ERROR 'continue' outside a loop"),
             ("{ switch (1) { case 1: continue; } }", "ERROR 'continue' outside a loop"),
+            // do-while
+            ("{ var i = 0; do { i += 1; } while (i < 3); return i; }", "3"),
+            ("{ var n = 0; do { n += 1; } while (false); return n; }", "1"),
+            ("{ var log = []; var i = 0; do { log.push(\"body\"); i += 1; } while ((function() { log.push(\"cond\"); return i < 2; })()); return log; }", "[\"body\", \"cond\", \"body\", \"cond\"]"),
+            ("{ var i = 0; do i += 2; while (i < 5); return i; }", "6"),
+            ("{ var i = 0; do{i += 1;}while(i < 2); return i; }", "2"),
+            ("{ var i = 0; do/* c */i += 1; while (i < 2); return i; }", "2"),
+            ("{ var i = 0; var s = 0; do { i += 1; if (i == 2) continue; s += i; } while (i < 4); return s; }", "8"),
+            ("{ var n = 0; do { n += 1; continue; } while (false); return n; }", "1"),
+            ("{ var i = 0; do { i += 1; if (i == 3) break; } while (true); return i; }", "3"),
+            ("{ do { return \"r\"; } while (true); }", "r"),
+            ("{ var s = 0; var i = 0; do { var j = 0; do { s += 1; j += 1; } while (j < 2); i += 1; } while (i < 3); return s; }", "6"),
+            ("{ var i = 0; do { switch (i) { case 1: break; } i += 1; } while (i < 3); return i; }", "3"),
+            ("{ var i = 0; do if (i < 10) i += 3; while (i < 5); return i; }", "6"),
+            ("{ var i = 0; if (true) do i += 1; while (i < 2); else i = 99; return i; }", "2"),
+            ("{ var dox = 0; dox += 1; while (false); return dox; }", "1"),
+            ("{ var done = 1; var dot = 2; var double = 3; return done + dot + double; }", "6"),
+            ("{ var do = 1; }", "ERROR Not complete"),
+            ("{ do { } while (false) }", "ERROR Not complete"),
+            ("{ do { } }", "ERROR Not complete"),
         };
 
         // Run through Interpreter.Run, which adds the trailing newline a final line comment needs.

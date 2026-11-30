@@ -58,6 +58,7 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 | Function declaration | `function name(a, b) { ... }` (no `;` needed) |
 | If | `if (condition) statement`, optionally followed by `else statement` |
 | While | `while (condition) statement` |
+| Do-while | `do statement while (condition);`. The body runs at least once, and `continue` skips to the condition check |
 | For | `for (initialiser; condition; step) statement` |
 | Break / continue | `break;` leaves the innermost loop, and `continue;` skips to its next iteration (in a `for`, the step still runs) |
 | Throw | `throw value;` (see [Exceptions](#exceptions)) |
@@ -216,9 +217,9 @@ The methods are `NativeFunction`s defined in [Builtins/](Builtins/). To add one,
 
 ### Identifiers and keywords
 
-Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
+Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
 
-`var`, `return`, `throw`, `case` and named `function` declarations must be followed by whitespace or a comment, and so must `else` unless a `{` follows it. That's how `variable`, `returnValue` and `elsewhere` stay ordinary names rather than reading as `var iable` or `return Value`. A consequence is that `return(x)` must be written `return (x)`.
+`var`, `return`, `throw`, `case` and named `function` declarations must be followed by whitespace or a comment, and so must `else` and `do` unless a `{` follows them. That's how `variable`, `returnValue` and `elsewhere` stay ordinary names rather than reading as `var iable` or `return Value`. A consequence is that `return(x)` must be written `return (x)`.
 
 ### Scope and functions
 
@@ -270,7 +271,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `do`/`while`, labelled `break`/`continue`, an `Error` constructor (throw plain objects), regular expressions, or built-in methods on numbers and objects (`toFixed`, `Object.keys` and so on).
+- No labelled `break`/`continue`, an `Error` constructor (throw plain objects), regular expressions, or built-in methods on numbers and objects (`toFixed`, `Object.keys` and so on).
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.
@@ -283,7 +284,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`), comments and the `Gap` skipped between tokens, and the keyword list |
 | `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IPostfix.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
 | `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
-| `ControlFlow/` | `if`/`else`, `while`, `for`, `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
+| `ControlFlow/` | `if`/`else`, `while`, `do`/`while`, `for`, `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
 | `ScriptException.cs` | The exception an uncaught `throw` raises, and the conversion of .NET exceptions to error objects |
 | `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
