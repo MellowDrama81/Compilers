@@ -1,0 +1,281 @@
+using Mellow.Script.Operators;
+using Mellow.Script.Values;
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Mellow.Script.Builtins
+{
+    /// <summary>
+    /// Built-in global names available to every script: the <c>Math</c>, <c>Number</c> and <c>Object</c> namespaces
+    /// and the functions <c>parseInt</c>, <c>parseFloat</c>, <c>isNaN</c> and <c>isFinite</c>. They follow JavaScript
+    /// unless noted.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Context"/> falls back to these when a name isn't declared anywhere, so a script's own variables
+    /// shadow them. They're shared and read-only.
+    /// </remarks>
+    public static class Globals
+    {
+        private static readonly Dictionary<string, IValue> globals = new Dictionary<string, IValue>
+        {
+            ["Math"] = CreateMath(),
+            ["Number"] = CreateNumber(),
+            ["Object"] = CreateObject(),
+            ["parseInt"] = Function("parseInt", ParseInt),
+            ["parseFloat"] = Function("parseFloat", ParseFloat),
+            ["isNaN"] = Function("isNaN", args => BooleanValue.From(double.IsNaN(Coerce(Arguments.Get(args, 0))))),
+            ["isFinite"] = Function("isFinite", args => BooleanValue.From(double.IsFinite(Coerce(Arguments.Get(args, 0))))),
+        };
+
+        /// <summary>The built-in global called <paramref name="name"/>, or <c>undefined</c>.</summary>
+        public static IValue Get(string name) => globals.TryGetValue(name, out IValue? value) ? value : UndefinedValue.Instance;
+
+        public static IEnumerable<string> Names => globals.Keys;
+
+        private static NativeFunction Function(string name, Func<IReadOnlyList<IValue>, IValue> implementation) =>
+            new NativeFunction(name, (thisValue, args) => implementation(args));
+
+        private static KeyValuePair<string, IValue> Member(string name, Func<IReadOnlyList<IValue>, IValue> implementation) =>
+            new KeyValuePair<string, IValue>(name, Function(name, implementation));
+
+        private static KeyValuePair<string, IValue> Constant(string name, IValue value) => new KeyValuePair<string, IValue>(name, value);
+
+        #region Math
+
+        private static NamespaceValue CreateMath() => new NamespaceValue("Math", new[]
+        {
+            Constant("PI", new NumberValue(Math.PI)),
+            Constant("E", new NumberValue(Math.E)),
+
+            // These keep integers as integers.
+            Member("abs", args => Arguments.Get(args, 0) is IntegerValue integer ? new IntegerValue(Math.Abs(integer.Value)) : new NumberValue(Math.Abs(Number(args, 0)))),
+            // .NET's Math.Sign throws for NaN; JavaScript returns NaN.
+            Member("sign", args => double.IsNaN(Number(args, 0)) ? new NumberValue(double.NaN) : new IntegerValue(Math.Sign(Number(args, 0)))),
+            Member("min", args => Extreme(args, preferLower: true)),
+            Member("max", args => Extreme(args, preferLower: false)),
+            Member("pow", args => Power(Arguments.Get(args, 0), Arguments.Get(args, 1))),
+
+            // Unlike JavaScript, which has a single number type, these return integers so the result can be used as an index.
+            Member("floor", args => Whole(Math.Floor(Number(args, 0)))),
+            Member("ceil", args => Whole(Math.Ceiling(Number(args, 0)))),
+            Member("trunc", args => Whole(Math.Truncate(Number(args, 0)))),
+            // Halves round up, as in JavaScript: Math.round(-2.5) is -2.
+            Member("round", args => Whole(Math.Floor(Number(args, 0) + 0.5))),
+
+            Member("sqrt", args => new NumberValue(Math.Sqrt(Number(args, 0)))),
+            Member("cbrt", args => new NumberValue(Math.Cbrt(Number(args, 0)))),
+            Member("exp", args => new NumberValue(Math.Exp(Number(args, 0)))),
+            Member("log", args => new NumberValue(Math.Log(Number(args, 0)))),
+            Member("log2", args => new NumberValue(Math.Log2(Number(args, 0)))),
+            Member("log10", args => new NumberValue(Math.Log10(Number(args, 0)))),
+            Member("sin", args => new NumberValue(Math.Sin(Number(args, 0)))),
+            Member("cos", args => new NumberValue(Math.Cos(Number(args, 0)))),
+            Member("tan", args => new NumberValue(Math.Tan(Number(args, 0)))),
+            Member("asin", args => new NumberValue(Math.Asin(Number(args, 0)))),
+            Member("acos", args => new NumberValue(Math.Acos(Number(args, 0)))),
+            Member("atan", args => new NumberValue(Math.Atan(Number(args, 0)))),
+            Member("atan2", args => new NumberValue(Math.Atan2(Number(args, 0), Number(args, 1)))),
+            Member("hypot", args => new NumberValue(Math.Sqrt(args.Sum(arg => arg.AsDouble() * arg.AsDouble())))),
+            Member("random", args => new NumberValue(Random.Shared.NextDouble())),
+        });
+
+        private static double Number(IReadOnlyList<IValue> args, int index)
+        {
+            IValue value = Arguments.Get(args, index);
+            return value is UndefinedValue ? double.NaN : value.AsDouble();
+        }
+
+        /// <summary>A whole-number result as an integer, or as a number if it's out of range (or NaN/infinite).</summary>
+        private static IValue Whole(double value) =>
+            double.IsFinite(value) && value >= long.MinValue && value <= long.MaxValue ? new IntegerValue((long)value) : new NumberValue(value);
+
+        private static IValue Extreme(IReadOnlyList<IValue> args, bool preferLower)
+        {
+            if (args.Count == 0) return new NumberValue(preferLower ? double.PositiveInfinity : double.NegativeInfinity);
+
+            IValue best = args[0];
+            foreach (IValue candidate in args.Skip(1))
+            {
+                if (double.IsNaN(candidate.AsDouble())) return candidate;
+                int comparison = Operations.Compare(candidate, best);
+                if (preferLower ? comparison < 0 : comparison > 0) best = candidate;
+            }
+            return best;
+        }
+
+        private static IValue Power(IValue baseValue, IValue exponent)
+        {
+            // Integer powers stay integers unless they overflow.
+            if (baseValue is IntegerValue integerBase && exponent is IntegerValue integerExponent && integerExponent.Value >= 0)
+            {
+                try
+                {
+                    long result = 1, factor = integerBase.Value;
+                    for (long remaining = integerExponent.Value; remaining > 0; remaining >>= 1)
+                    {
+                        if ((remaining & 1) == 1) result = checked(result * factor);
+                        if (remaining > 1) factor = checked(factor * factor);
+                    }
+                    return new IntegerValue(result);
+                }
+                catch (OverflowException)
+                {
+                    // Fall through to floating point.
+                }
+            }
+
+            return new NumberValue(Math.Pow(baseValue.AsDouble(), exponent.AsDouble()));
+        }
+
+        #endregion
+
+        #region Number and parsing
+
+        private static NamespaceValue CreateNumber() => new NamespaceValue("Number", new[]
+        {
+            Member("isInteger", args => BooleanValue.From(Arguments.Get(args, 0) switch
+            {
+                IntegerValue => true,
+                NumberValue number => double.IsFinite(number.Value) && number.Value == Math.Floor(number.Value),
+                _ => false,
+            })),
+            // Unlike the global isNaN and isFinite, these don't convert their argument: only numbers can be NaN or finite.
+            Member("isNaN", args => BooleanValue.From(Arguments.Get(args, 0) is NumberValue number && double.IsNaN(number.Value))),
+            Member("isFinite", args => BooleanValue.From(Arguments.Get(args, 0) switch
+            {
+                IntegerValue => true,
+                NumberValue number => double.IsFinite(number.Value),
+                _ => false,
+            })),
+            Member("parseInt", ParseInt),
+            Member("parseFloat", ParseFloat),
+            Constant("MAX_SAFE_INTEGER", new IntegerValue(9007199254740991)),
+            Constant("MIN_SAFE_INTEGER", new IntegerValue(-9007199254740991)),
+            Constant("MAX_INTEGER", new IntegerValue(long.MaxValue)),
+            Constant("MIN_INTEGER", new IntegerValue(long.MinValue)),
+            // The gap between 1 and the next double, as in JavaScript. (.NET's double.Epsilon is the smallest positive double.)
+            Constant("EPSILON", new NumberValue(Math.Pow(2, -52))),
+            Constant("NaN", new NumberValue(double.NaN)),
+            Constant("POSITIVE_INFINITY", new NumberValue(double.PositiveInfinity)),
+            Constant("NEGATIVE_INFINITY", new NumberValue(double.NegativeInfinity)),
+        });
+
+        /// <summary>
+        /// <c>parseInt(text, radix?)</c>: reads an optional sign and as many digits as are valid in the radix, ignoring
+        /// leading whitespace and anything after the digits (<c>parseInt("42px")</c> is 42). Returns NaN if there are
+        /// no digits. Without a radix, a <c>0x</c> prefix means hexadecimal.
+        /// </summary>
+        private static IValue ParseInt(IReadOnlyList<IValue> args)
+        {
+            string text = Arguments.Text(args, 0, "").TrimStart();
+            int radix = Arguments.Integer(args, 1, 0);
+            if (radix != 0 && (radix < 2 || radix > 36)) return new NumberValue(double.NaN);
+
+            int position = 0;
+            bool negative = false;
+            if (position < text.Length && (text[position] == '+' || text[position] == '-'))
+            {
+                negative = text[position] == '-';
+                position++;
+            }
+
+            if ((radix == 0 || radix == 16) && text.Length - position >= 2 && text[position] == '0' && (text[position + 1] == 'x' || text[position + 1] == 'X'))
+            {
+                radix = 16;
+                position += 2;
+            }
+            if (radix == 0) radix = 10;
+
+            long result = 0;
+            int start = position;
+            for (; position < text.Length; position++)
+            {
+                int digit = DigitValue(text[position]);
+                if (digit < 0 || digit >= radix) break;
+                result = unchecked(result * radix + digit);
+            }
+
+            if (position == start) return new NumberValue(double.NaN);
+            return new IntegerValue(negative ? -result : result);
+        }
+
+        private static int DigitValue(char character) => character switch
+        {
+            >= '0' and <= '9' => character - '0',
+            >= 'a' and <= 'z' => character - 'a' + 10,
+            >= 'A' and <= 'Z' => character - 'A' + 10,
+            _ => -1,
+        };
+
+        private static readonly Regex leadingFloat = new Regex(@"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", RegexOptions.Compiled);
+
+        /// <summary>
+        /// <c>parseFloat(text)</c>: reads the longest number at the start of the text, ignoring leading whitespace and
+        /// anything after it (<c>parseFloat("3.5kg")</c> is 3.5). Returns NaN if there's no number.
+        /// </summary>
+        private static IValue ParseFloat(IReadOnlyList<IValue> args)
+        {
+            string text = Arguments.Text(args, 0, "").TrimStart();
+            if (text.StartsWith("Infinity") || text.StartsWith("+Infinity")) return new NumberValue(double.PositiveInfinity);
+            if (text.StartsWith("-Infinity")) return new NumberValue(double.NegativeInfinity);
+
+            Match match = leadingFloat.Match(text);
+            return new NumberValue(match.Success ? double.Parse(match.Value, CultureInfo.InvariantCulture) : double.NaN);
+        }
+
+        /// <summary>Converts a value to a number the way the global isNaN and isFinite do: text that isn't a number is NaN.</summary>
+        private static double Coerce(IValue value) => value switch
+        {
+            IntegerValue integer => integer.Value,
+            NumberValue number => number.Value,
+            BooleanValue boolean => boolean.Value ? 1 : 0,
+            NullValue => 0,
+            StringValue text => text.Value.Trim().Length == 0 ? 0
+                : double.TryParse(text.Value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) ? parsed : double.NaN,
+            _ => double.NaN,
+        };
+
+        #endregion
+
+        #region Object
+
+        private static NamespaceValue CreateObject() => new NamespaceValue("Object", new[]
+        {
+            Member("keys", args => new ListValue(OwnProperties(args, "keys").Select(property => property.Key).ToArray())),
+            Member("values", args => new ListValue(OwnProperties(args, "values").Select(property => property.Value).ToArray())),
+            Member("entries", args => new ListValue(OwnProperties(args, "entries")
+                .Select(property => (IValue)new ListValue(new[] { property.Key, property.Value })).ToArray())),
+            Member("fromEntries", args =>
+            {
+                ObjectValue result = new ObjectValue(UndefinedValue.Instance);
+                if (Arguments.Get(args, 0) is not ListValue entries) throw new Exception("Object.fromEntries expects a list of [key, value] pairs");
+                foreach (IValue entry in entries.Items)
+                {
+                    if (entry is not ListValue pair || pair.Items.Count < 2) throw new Exception("Object.fromEntries expects a list of [key, value] pairs");
+                    result[pair.Items[0]] = pair.Items[1];
+                }
+                return result;
+            }),
+            Member("assign", args =>
+            {
+                if (Arguments.Get(args, 0) is not ObjectValue target) throw new Exception("Object.assign expects an object to copy into");
+                foreach (IValue source in args.Skip(1))
+                {
+                    if (source is ObjectValue sourceObject)
+                        foreach (KeyValuePair<IValue, IValue> property in sourceObject.OwnProperties.ToArray())
+                            target[property.Key] = property.Value;
+                }
+                return target;
+            }),
+            Member("hasOwn", args => BooleanValue.From(
+                Arguments.Get(args, 0) is ObjectValue value && value.HasOwn(Arguments.Get(args, 1)))),
+        });
+
+        private static IEnumerable<KeyValuePair<IValue, IValue>> OwnProperties(IReadOnlyList<IValue> args, string method) =>
+            Arguments.Get(args, 0) is ObjectValue value
+                ? value.OwnProperties.ToArray()
+                : throw new Exception($"Object.{method} expects an object");
+
+        #endregion
+    }
+}

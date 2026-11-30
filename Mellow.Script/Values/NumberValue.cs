@@ -19,11 +19,12 @@ namespace Mellow.Script.Values
         {
             get
             {
+                if (key is StringValue name) return Builtins.NumberMethods.Get(name.Value);
                 return UndefinedValue.Instance;
             }
             set
             {
-                throw new Exception();
+                throw new Exception("Numbers have no settable properties");
             }
         }
         public bool Equals(NumberValue? other) => other is not null && Value == other.Value;

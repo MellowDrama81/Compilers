@@ -36,8 +36,9 @@ namespace Mellow.Script
                     if(value is not UndefinedValue) return value;
                 }
                 
-                if (Parent is null) return UndefinedValue.Instance;
-                
+                // Built-ins (Math, Object, parseInt...) are found last, so a script's own variables shadow them.
+                if (Parent is null) return Builtins.Globals.Get(key);
+
                 return Parent[key];
             } 
 
@@ -49,6 +50,8 @@ namespace Mellow.Script
                 }
                 else if (Parent is null)
                 {
+                    if (Builtins.Globals.Get(key) is not UndefinedValue)
+                        throw new Exception($"{key} is built in and can't be assigned; declare it with var to shadow it");
                     throw new Exception($"{key} does not exist");
                 }
                 else

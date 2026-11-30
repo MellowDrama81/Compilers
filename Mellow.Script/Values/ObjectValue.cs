@@ -13,7 +13,13 @@ namespace Mellow.Script.Values
             Prototype = prototype;
         }
 
-        private readonly Dictionary<IValue, IValue> properties = new Dictionary<IValue, IValue>();
+        // Ordered, so Object.keys and printing list properties in the order they were added, as in JavaScript.
+        private readonly OrderedDictionary<IValue, IValue> properties = new OrderedDictionary<IValue, IValue>();
+
+        /// <summary>The object's own properties (not its prototype's), in the order they were added.</summary>
+        internal IEnumerable<KeyValuePair<IValue, IValue>> OwnProperties => properties;
+
+        internal bool HasOwn(IValue key) => properties.ContainsKey(key);
 
         public IValue Prototype { get; }
 

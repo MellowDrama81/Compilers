@@ -234,6 +234,48 @@ The differences from JavaScript:
 
 The methods are `NativeFunction`s defined in [Builtins/](Builtins/). To add one, add an entry to `ArrayMethods` or `StringMethods`.
 
+### Numbers, Math and Object
+
+Integers and numbers have two methods:
+
+| Method | Example |
+|---|---|
+| `toFixed(digits = 0)` | `3.14159.toFixed(2)` is `"3.14"` |
+| `toString(radix = 10)` | `255.toString(16)` is `"ff"`. A radix other than 10 needs a whole number |
+
+`5.toFixed(2)` works without brackets, because `5.` isn't a number literal here (JavaScript needs `(5).toFixed(2)`).
+
+There are also built-in globals, available in every script:
+
+| Global | Members |
+|---|---|
+| `Math` | `PI`, `E`, `abs`, `sign`, `min`, `max`, `pow`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `cbrt`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `random` |
+| `Number` | `isInteger`, `isNaN`, `isFinite`, `parseInt`, `parseFloat`, `MAX_SAFE_INTEGER`, `MIN_SAFE_INTEGER`, `MAX_INTEGER`, `MIN_INTEGER`, `EPSILON`, `NaN`, `POSITIVE_INFINITY`, `NEGATIVE_INFINITY` |
+| `Object` | `keys`, `values`, `entries`, `fromEntries`, `assign`, `hasOwn` |
+| Functions | `parseInt(text, radix?)`, `parseFloat(text)`, `isNaN(value)`, `isFinite(value)` |
+
+```js
+var counts = {};
+["a", "b", "a"].forEach(function(w) {
+    counts[w] = (Object.hasOwn(counts, w) ? counts[w] : 0) + 1;
+});
+return Object.entries(counts);      // [["a", 2], ["b", 1]]
+```
+
+Most of these behave as they do in JavaScript:
+- `parseInt("42px")` is `42` and `parseFloat("3.5kg")` is `3.5`. Without a radix, `parseInt` reads `0x` as hexadecimal.
+- The global `isNaN` and `isFinite` convert their argument, so `isNaN("x")` is true. `Number.isNaN` and `Number.isFinite` don't.
+- `Object.keys`, `values` and `entries` list an object's own properties in the order they were added.
+- `Object.assign(target, ...sources)` copies properties into `target` and returns it.
+
+Where this language's separate integer and number types matter:
+- **`Math.floor`, `ceil`, `round` and `trunc` return integers**, so the result can be used as an index: `list[Math.floor(i / 2)]`.
+- **`Math.abs`, `min` and `max` keep their argument's type.** `Math.pow` keeps integers as integers unless the result overflows, in which case it falls back to a number.
+- **`Number.MAX_INTEGER` and `MIN_INTEGER`** are the 64-bit integer limits. `MAX_SAFE_INTEGER` is JavaScript's 2⁵³ − 1.
+- **Object keys** come back as they were written: `Object.keys({1: "one"})` is `[1]`, not `["1"]`.
+
+The globals are read-only and shared by every script. `Math.PI = 3` throws `Math is read-only`. Assigning `Math = 1` throws too, but a script can declare its own variable with the same name (`var Math = ...`), which shadows the built-in. Name lookups only fall back to the globals when no enclosing scope declares the name.
+
 ### Identifiers and keywords
 
 Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
@@ -242,7 +284,7 @@ Identifiers start with a letter or `_`, followed by letters, digits or `_`. The 
 
 ### Scope and functions
 
-- Each `Block` creates a new `Context` whose parent is the enclosing one. Lookups walk up the chain, and looking up an unknown name gives `undefined`.
+- Each `Block` creates a new `Context` whose parent is the enclosing one. Lookups walk up the chain, then fall back to the [built-in globals](#numbers-math-and-object). Looking up an unknown name gives `undefined`.
 - Assigning to an undeclared name throws `"<name> does not exist"`, and declaring a name twice in one scope throws `"<name> already declared"`.
 - `return` stops every enclosing block and loop, and stores the value in `Context.Return`. A pending `break` or `continue` is held in `Context.Jump` the same way, until a loop consumes it.
 - A function captures the scope it was defined in. When called, it binds its named parameters, plus an `args` list holding all the arguments, and returns the `return` value, or `null` if there isn't one.
@@ -257,7 +299,8 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 | `IntegerValue`, `NumberValue`, `StringValue`, `CharacterValue`, `BooleanValue` | Primitives. Strings support `.length`, `[index]` and the [built-in methods](#built-in-methods) |
 | `NullValue.Instance`, `UndefinedValue.Instance` | Singletons |
 | `ListValue` | Indexed list, with `length` and the [built-in methods](#built-in-methods). Prints as `[1, "a"]` |
-| `ObjectValue` | Key/value object with a prototype. Prints as `{a: 1}` |
+| `ObjectValue` | Key/value object with a prototype. Keeps properties in the order they were added. Prints as `{a: 1}` |
+| `NamespaceValue` | A read-only set of built-ins, such as `Math` |
 | `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`) |
 | `NativeFunction` | A function implemented in C#. Wrap a `Func<IValue, IReadOnlyList<IValue>, IValue>` (this, arguments) to give scripts your own functions |
 | `BaseValue` | Base class for values with a prototype chain. Missing keys are looked up on `Prototype` |
@@ -290,7 +333,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `Error` constructor (throw plain objects), regular expressions, or built-in methods on numbers and objects (`toFixed`, `Object.keys` and so on).
+- No `Error` constructor (throw plain objects), regular expressions, `JSON`, `Date`, or `toPrecision`/`toExponential` on numbers.
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.
@@ -310,7 +353,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function, array and object literals |
 | `Values/` | Runtime value types, including `NativeFunction` for functions written in C# |
-| `Builtins/` | Built-in list and string methods |
+| `Builtins/` | Built-in list, string and number methods, and the `Math`, `Number` and `Object` globals |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
 | `Context.cs` | Variable scope and return state |
 | `Utility/` | Reflection helpers |
