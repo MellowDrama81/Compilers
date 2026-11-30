@@ -24,6 +24,13 @@ namespace Mellow.Script.Builtins
             ["JSON"] = Json.Create(),
             ["RegExp"] = RegexMethods.Constructor,
             ["Date"] = DateMethods.Constructor,
+            ["Error"] = ErrorConstructor("Error"),
+            ["TypeError"] = ErrorConstructor("TypeError"),
+            ["RangeError"] = ErrorConstructor("RangeError"),
+            ["SyntaxError"] = ErrorConstructor("SyntaxError"),
+            ["ReferenceError"] = ErrorConstructor("ReferenceError"),
+            ["EvalError"] = ErrorConstructor("EvalError"),
+            ["URIError"] = ErrorConstructor("URIError"),
             ["parseInt"] = Function("parseInt", ParseInt),
             ["parseFloat"] = Function("parseFloat", ParseFloat),
             ["isNaN"] = Function("isNaN", args => BooleanValue.From(double.IsNaN(Coerce(Arguments.Get(args, 0))))),
@@ -34,6 +41,19 @@ namespace Mellow.Script.Builtins
         public static IValue Get(string name) => globals.TryGetValue(name, out IValue? value) ? value : UndefinedValue.Instance;
 
         public static IEnumerable<string> Names => globals.Keys;
+
+        /// <summary>
+        /// <c>Error(message?, options?)</c> and its subtypes. There's no <c>new</c> in this language; calling the
+        /// function creates the error. <c>options.cause</c>, if given, becomes the error's <c>cause</c>.
+        /// </summary>
+        private static NativeFunction ErrorConstructor(string name) => Function(name, args =>
+        {
+            IValue message = Arguments.Get(args, 0);
+            IValue cause = Arguments.Get(args, 1) is ObjectValue options && options.HasOwn(new StringValue("cause"))
+                ? options[new StringValue("cause")]
+                : UndefinedValue.Instance;
+            return new ErrorValue(name, message is UndefinedValue ? null : message.AsString(), cause is UndefinedValue ? null : cause);
+        });
 
         private static NativeFunction Function(string name, Func<IReadOnlyList<IValue>, IValue> implementation) =>
             new NativeFunction(name, (thisValue, args) => implementation(args));
@@ -270,14 +290,22 @@ namespace Mellow.Script.Builtins
                 }
                 return target;
             }),
-            Member("hasOwn", args => BooleanValue.From(
-                Arguments.Get(args, 0) is ObjectValue value && value.HasOwn(Arguments.Get(args, 1)))),
+            Member("hasOwn", args => BooleanValue.From(Arguments.Get(args, 0) switch
+            {
+                ObjectValue value => value.HasOwn(Arguments.Get(args, 1)),
+                ErrorValue error => error.HasOwn(Arguments.Get(args, 1)),
+                _ => false,
+            })),
         });
 
         private static IEnumerable<KeyValuePair<IValue, IValue>> OwnProperties(IReadOnlyList<IValue> args, string method) =>
-            Arguments.Get(args, 0) is ObjectValue value
-                ? value.OwnProperties.ToArray()
-                : throw new Exception($"Object.{method} expects an object");
+            Arguments.Get(args, 0) switch
+            {
+                ObjectValue value => value.OwnProperties.ToArray(),
+                // As in JavaScript, an error's name, message and cause aren't enumerable.
+                ErrorValue error => error.OwnProperties.ToArray(),
+                _ => throw new Exception($"Object.{method} expects an object"),
+            };
 
         #endregion
     }

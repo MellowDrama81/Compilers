@@ -300,6 +300,9 @@ namespace Mellow.Script.Operators
             if (value is DateValue dateValue)
                 return dateValue.ToString();
 
+            if (value is ErrorValue errorValue)
+                return errorValue.ToString();
+
             throw new Exception();
         }
     }

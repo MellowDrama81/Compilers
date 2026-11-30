@@ -164,6 +164,9 @@ namespace Mellow.Script.Builtins
                     case DateValue date: return date.IsValid ? Quote(DateValue.FormatIso(date.Time)) : "null";
                     case ObjectValue obj:
                         return WriteObject(obj, indent, obj.OwnProperties.Select(property => (KeyText(property.Key), property.Key)));
+                    // As in JavaScript, an error's name, message and cause aren't enumerable; only added properties are written.
+                    case ErrorValue error:
+                        return WriteObject(error, indent, error.OwnProperties.Select(property => (KeyText(property.Key), property.Key)));
                     case ObjectWrapper wrapper:
                         // .NET objects are converted by System.Text.Json, which handles collections, dates, cycles and
                         // depth limits, then written like any other value so formatting and replacers apply.

@@ -176,7 +176,7 @@ As in JavaScript, a statement that starts with `{` is a block: write `return {};
     var log = [];
 
     function parse(text) {
-        if (text == "") throw { name: "ParseError", message: "empty input" };
+        if (text == "") throw SyntaxError("empty input");
         return text.length;
     }
 
@@ -192,16 +192,39 @@ As in JavaScript, a statement that starts with `{` is a block: write `return {};
 }
 ```
 
-- **`throw value;`** throws any value: a string, a number, or an object. By convention, errors are objects with a `message`.
+- **`throw value;`** throws any value, but usually an error object (see [Error objects](#error-objects)).
 - **`try`** needs a `catch`, a `finally`, or both. The catch binding is optional (`catch { ... }`), and it's scoped to the catch block.
-- **`catch` catches runtime errors too**, as error objects `{ name, message }`:
+- **`catch` catches runtime errors too**, as error objects:
   - the language's own errors have the name `"Error"`, for example `"x does not exist"` or `"f is not a function"`;
-  - exceptions thrown by .NET methods called from the script keep their type name, for example `"ArgumentOutOfRangeException"`.
+  - exceptions thrown by .NET methods called from the script keep their type name, for example `"ArgumentOutOfRangeException"`. If the script rethrows one, the host gets the original .NET exception as the `InnerException`.
 - **Throws unwind through everything:** function calls, callbacks passed to `map` and friends, and loops.
 - **`finally`** always runs, after the `try` or `catch` block, including when they `return`, `break`, `continue` or throw. As in JavaScript:
   - a `return`, `break` or `continue` inside `finally` replaces whatever was pending, and silently discards a pending exception;
   - a `throw` inside `finally` replaces a pending exception.
-- **An uncaught throw** reaches the host as a `ScriptException`. Its `Value` is the thrown value, and its `Message` is the value's `message` property if it has one, or else the value itself.
+- **An uncaught throw** reaches the host as a `ScriptException`. Its `Value` is the thrown value, and its `Message` is the error's message (or the value's `message` property, or the value itself).
+
+#### Error objects
+
+```js
+try {
+    throw RangeError("too big", { cause: input });
+} catch (e) {
+    e.name;          // "RangeError"
+    e.message;       // "too big"
+    e.toString();    // "RangeError: too big"
+}
+```
+
+- `Error(message?, options?)` creates an error, as do the subtypes `TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`, `EvalError` and `URIError`. They're called as functions, because this language has no `new`.
+- An error has `name`, `message` (`""` if none was given) and, if `options.cause` was given, `cause`. All three can be changed.
+- `toString()` gives `"Name: message"`, or just the name when there's no message. Errors print the same way, and `"x" + error` joins that text.
+- Other properties can be added (`e.code = 42`). As in JavaScript, only those are seen by `Object.keys` and `JSON.stringify`, because `name`, `message` and `cause` aren't enumerable.
+- There are no classes, so a custom error type is a function that sets `name`:
+
+  ```js
+  function ValidationError(message) { var e = Error(message); e.name = "ValidationError"; return e; }
+  ```
+- There's no `instanceof` or `stack`. Check `e.name` to tell errors apart.
 - **What can't be caught:** a stack overflow from runaway recursion ends the process, as it does for any .NET code.
 
 ### Built-in methods
@@ -257,6 +280,7 @@ There are also built-in globals, available in every script:
 | `JSON` | `parse`, `stringify` (see [JSON](#json)) |
 | `RegExp` | `RegExp(pattern, flags?)` builds a regular expression (see [Regular expressions](#regular-expressions)) |
 | `Date` | `Date(...)` builds a date. Also `Date.now`, `Date.parse` and `Date.UTC` (see [Dates](#dates)) |
+| Errors | `Error`, `TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`, `EvalError`, `URIError` (see [Error objects](#error-objects)) |
 | Functions | `parseInt(text, radix?)`, `parseFloat(text)`, `isNaN(value)`, `isFinite(value)` |
 
 ```js
@@ -428,6 +452,7 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 | `NamespaceValue` | A read-only set of built-ins, such as `Math` |
 | `RegexValue` | A regular expression. Prints as `/ab+c/gi` |
 | `DateValue` | A date: milliseconds since 1970 UTC, or NaN when invalid. Prints like JavaScript's `toString()` |
+| `ErrorValue` | An error object, from `Error(...)` or a caught runtime or .NET error. Prints as `Error: message` |
 | `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`) |
 | `NativeFunction` | A function implemented in C#. Wrap a `Func<IValue, IReadOnlyList<IValue>, IValue>` (this, arguments) to give scripts your own functions |
 | `BaseValue` | Base class for values with a prototype chain. Missing keys are looked up on `Prototype` |
@@ -460,7 +485,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `Error` constructor (throw plain objects), and no `toPrecision`/`toExponential` on numbers.
+- No `instanceof`, `stack` traces, or `toPrecision`/`toExponential` on numbers.
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.

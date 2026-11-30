@@ -252,6 +252,32 @@ namespace Mellow.Script.Tests
             ("Date", "function Date() { [native code] }"),
             ("Date.missing", "undefined"),
             ("Date(0).missing", "undefined"),
+            // Error and its subtypes
+            ("Error(\"boom\")", "Error: boom"),
+            ("Error(\"boom\").message", "boom"),
+            ("Error(\"boom\").name", "Error"),
+            ("Error()", "Error"),
+            ("Error().message == \"\"", "true"),
+            ("Error(42).message", "42"),
+            ("TypeError(\"bad\").name", "TypeError"),
+            ("RangeError(\"r\").toString()", "RangeError: r"),
+            ("SyntaxError(\"s\")", "SyntaxError: s"),
+            ("ReferenceError(\"x\")", "ReferenceError: x"),
+            ("EvalError(\"e\").name", "EvalError"),
+            ("URIError(\"u\").name", "URIError"),
+            ("\"Caught: \" + Error(\"x\")", "Caught: Error: x"),
+            ("[Error(\"a\"), TypeError()]", "[Error: a, TypeError]"),
+            ("Error(\"x\", {cause: 5}).cause", "5"),
+            ("Error(\"x\").cause", "undefined"),
+            ("Error(\"x\", {}).cause", "undefined"),
+            ("Error(\"x\").stack", "undefined"),
+            ("JSON.stringify(Error(\"x\"))", "{}"),
+            ("Object.keys(Error(\"x\"))", "[]"),
+            ("Object.hasOwn(Error(\"x\"), \"message\")", "true"),
+            ("Object.hasOwn(Error(), \"message\")", "false"),
+            ("Object.hasOwn(Error(\"x\"), \"name\")", "false"),
+            ("Error(\"a\") == Error(\"a\")", "false"),
+            ("Error", "function Error() { [native code] }"),
             // JSON
             ("JSON.stringify({a: 1, b: [true, null, \"x\"]})", "{\"a\":1,\"b\":[true,null,\"x\"]}"),
             ("JSON.stringify({z: 1, a: 2})", "{\"z\":1,\"a\":2}"),
@@ -575,6 +601,19 @@ namespace Mellow.Script.Tests
             ("{ Date(0).x = 1; }", "ERROR Dates have no settable properties; use the set methods"),
             ("{ var f = Date(0).getTime; f(); }", "ERROR getTime called on something that isn't a date"),
             ("{ var Date = 5; return Date; }", "5"),
+            // Error and its subtypes
+            ("{ try { throw Error(\"boom\"); } catch (e) { return [e.name, e.message]; } }", "[\"Error\", \"boom\"]"),
+            ("{ try { throw RangeError(\"r\"); } catch (e) { return e.name == \"RangeError\" ? \"range\" : \"other\"; } }", "range"),
+            ("{ function ValidationError(message) { var e = Error(message); e.name = \"ValidationError\"; return e; } try { throw ValidationError(\"bad input\"); } catch (e) { return e.toString(); } }", "ValidationError: bad input"),
+            ("{ var e = Error(\"a\"); e.message = \"b\"; return e.toString(); }", "Error: b"),
+            ("{ var e = Error(\"x\"); e.code = 42; return [JSON.stringify(e), Object.keys(e), e.code]; }", "[\"{\\\"code\\\":42}\", [\"code\"], 42]"),
+            ("{ var e = Error(\"x\"); e.code = 42; e.code = undefined; return Object.keys(e); }", "[]"),
+            ("{ try { try { throw Error(\"inner\"); } catch (e) { throw Error(\"outer\", {cause: e}); } } catch (e) { return [e.message, e.cause.message]; } }", "[\"outer\", \"inner\"]"),
+            ("{ try { missing = 1; } catch (e) { return e.toString(); } }", "Error: missing does not exist"),
+            ("{ try { null.x(); } catch (e) { return e.name; } }", "Error"),
+            ("{ throw TypeError(\"nope\"); }", "ERROR nope"),
+            ("{ throw Error(); }", "ERROR Error"),
+            ("{ var Error = 1; return Error; }", "1"),
         };
 
         // Run through Interpreter.Run, which adds the trailing newline a final line comment needs.
@@ -765,6 +804,30 @@ namespace Mellow.Script.Tests
         {
             public string Describe(DateTime date) => date.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
             public int Year(DateTimeOffset date) => date.Year;
+        }
+
+        [Fact]
+        public void UncaughtErrorReachesHost()
+        {
+            ScriptException exception = Assert.Throws<ScriptException>(() => Interpreter.Run("{ throw RangeError(\"too big\"); }"));
+
+            Assert.Equal("too big", exception.Message);
+            ErrorValue error = Assert.IsType<ErrorValue>(exception.Value);
+            Assert.Equal("RangeError", error.Name);
+            Assert.Null(exception.InnerException);
+        }
+
+        [Fact]
+        public void RethrownDotNetExceptionKeepsOriginal()
+        {
+            Context context = new Context();
+            context.Add("list", ValueWrapper.Wrap(new List<int>()));
+
+            ScriptException exception = Assert.Throws<ScriptException>(() =>
+                Interpreter.Run("{ try { list.RemoveAt(5); } catch (e) { throw e; } }", context));
+
+            Assert.IsType<ArgumentOutOfRangeException>(exception.InnerException);
+            Assert.Equal("ArgumentOutOfRangeException", Assert.IsType<ErrorValue>(exception.Value).Name);
         }
 
         [Fact]
