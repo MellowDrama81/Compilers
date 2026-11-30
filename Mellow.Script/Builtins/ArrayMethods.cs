@@ -1,0 +1,202 @@
+using Mellow.Script.Operators;
+using Mellow.Script.Values;
+
+namespace Mellow.Script.Builtins
+{
+    /// <summary>
+    /// Built-in methods available on every list: <c>[1, 2].map(function(x) { return x * 2; })</c>.
+    /// They follow JavaScript's semantics unless noted.
+    /// </summary>
+    public static class ArrayMethods
+    {
+        private static readonly Dictionary<string, NativeFunction> methods = new[]
+        {
+            // Mutators
+            Method("push", (list, args) =>
+            {
+                list.Items.AddRange(args);
+                return new IntegerValue(list.Items.Count);
+            }),
+            Method("pop", (list, args) =>
+            {
+                if (list.Items.Count == 0) return UndefinedValue.Instance;
+                IValue last = list.Items[^1];
+                list.Items.RemoveAt(list.Items.Count - 1);
+                return last;
+            }),
+            Method("shift", (list, args) =>
+            {
+                if (list.Items.Count == 0) return UndefinedValue.Instance;
+                IValue first = list.Items[0];
+                list.Items.RemoveAt(0);
+                return first;
+            }),
+            Method("unshift", (list, args) =>
+            {
+                list.Items.InsertRange(0, args);
+                return new IntegerValue(list.Items.Count);
+            }),
+            Method("splice", (list, args) =>
+            {
+                int start = Arguments.Position(args, 0, list.Items.Count, 0);
+                int deleteCount = Arguments.IsMissing(args, 1)
+                    ? list.Items.Count - start
+                    : Math.Clamp(Arguments.Integer(args, 1, 0), 0, list.Items.Count - start);
+                List<IValue> removed = list.Items.GetRange(start, deleteCount);
+                list.Items.RemoveRange(start, deleteCount);
+                list.Items.InsertRange(start, args.Skip(2));
+                return new ListValue(removed);
+            }),
+            Method("reverse", (list, args) =>
+            {
+                list.Items.Reverse();
+                return list;
+            }),
+            // Unlike JavaScript, the default order uses the language's own comparison (numbers numerically, strings
+            // ordinally) rather than comparing everything as strings, so [10, 9].sort() is [9, 10].
+            Method("sort", (list, args) =>
+            {
+                Comparison<IValue> compare = Arguments.IsMissing(args, 0)
+                    ? Operations.Compare
+                    : CompareWith(Arguments.Function(args, 0, "sort"));
+                // OrderBy is stable, like JavaScript's sort.
+                IValue[] sorted = list.Items.OrderBy(item => item, Comparer<IValue>.Create(compare)).ToArray();
+                list.Items.Clear();
+                list.Items.AddRange(sorted);
+                return list;
+            }),
+
+            // Accessors
+            Method("slice", (list, args) =>
+            {
+                int start = Arguments.Position(args, 0, list.Items.Count, 0);
+                int end = Arguments.Position(args, 1, list.Items.Count, list.Items.Count);
+                return new ListValue(end > start ? list.Items.GetRange(start, end - start) : Enumerable.Empty<IValue>());
+            }),
+            Method("concat", (list, args) =>
+            {
+                List<IValue> result = new List<IValue>(list.Items);
+                foreach (IValue argument in args)
+                {
+                    if (argument is ListValue other) result.AddRange(other.Items);
+                    else result.Add(argument);
+                }
+                return new ListValue(result);
+            }),
+            Method("indexOf", (list, args) => new IntegerValue(list.Items.FindIndex(item => Operations.AreEqual(item, Arguments.Get(args, 0))))),
+            Method("lastIndexOf", (list, args) => new IntegerValue(list.Items.FindLastIndex(item => Operations.AreEqual(item, Arguments.Get(args, 0))))),
+            Method("includes", (list, args) => BooleanValue.From(list.Items.Any(item => Operations.AreEqual(item, Arguments.Get(args, 0))))),
+            Method("join", (list, args) =>
+            {
+                string separator = Arguments.Text(args, 0, ",");
+                return new StringValue(string.Join(separator, list.Items.Select(JoinText)));
+            }),
+
+            // Iteration. Callbacks receive (element, index, list).
+            Method("forEach", (list, args) =>
+            {
+                IFunction callback = Arguments.Function(args, 0, "forEach");
+                ForEach(list, callback, (item, result) => true);
+                return UndefinedValue.Instance;
+            }),
+            Method("map", (list, args) =>
+            {
+                IFunction callback = Arguments.Function(args, 0, "map");
+                List<IValue> result = new List<IValue>();
+                ForEach(list, callback, (item, mapped) => { result.Add(mapped); return true; });
+                return new ListValue(result);
+            }),
+            Method("filter", (list, args) =>
+            {
+                IFunction callback = Arguments.Function(args, 0, "filter");
+                List<IValue> result = new List<IValue>();
+                ForEach(list, callback, (item, keep) => { if (keep.AsBool()) result.Add(item); return true; });
+                return new ListValue(result);
+            }),
+            Method("find", (list, args) =>
+            {
+                IFunction callback = Arguments.Function(args, 0, "find");
+                IValue found = UndefinedValue.Instance;
+                ForEach(list, callback, (item, match) => { if (match.AsBool()) { found = item; return false; } return true; });
+                return found;
+            }),
+            Method("findIndex", (list, args) =>
+            {
+                IFunction callback = Arguments.Function(args, 0, "findIndex");
+                int index = 0, found = -1;
+                ForEach(list, callback, (item, match) => { if (match.AsBool()) { found = index; return false; } index++; return true; });
+                return new IntegerValue(found);
+            }),
+            Method("some", (list, args) =>
+            {
+                IFunction callback = Arguments.Function(args, 0, "some");
+                bool any = false;
+                ForEach(list, callback, (item, match) => { any = match.AsBool(); return !any; });
+                return BooleanValue.From(any);
+            }),
+            Method("every", (list, args) =>
+            {
+                IFunction callback = Arguments.Function(args, 0, "every");
+                bool all = true;
+                ForEach(list, callback, (item, match) => { all = match.AsBool(); return all; });
+                return BooleanValue.From(all);
+            }),
+            Method("reduce", (list, args) =>
+            {
+                IFunction callback = Arguments.Function(args, 0, "reduce");
+                int start = 0;
+                IValue accumulator;
+                if (args.Count > 1)
+                {
+                    accumulator = args[1];
+                }
+                else
+                {
+                    if (list.Items.Count == 0) throw new Exception("reduce of an empty list with no initial value");
+                    accumulator = list.Items[0];
+                    start = 1;
+                }
+                for (int i = start; i < list.Items.Count; i++)
+                    accumulator = callback.Call(UndefinedValue.Instance, new[] { accumulator, list.Items[i], new IntegerValue(i), list });
+                return accumulator;
+            }),
+        }.ToDictionary(method => method.Name);
+
+        /// <summary>The built-in method called <paramref name="name"/>, or <c>undefined</c>.</summary>
+        public static IValue Get(string name) => methods.TryGetValue(name, out NativeFunction? method) ? method : UndefinedValue.Instance;
+
+        public static IEnumerable<string> Names => methods.Keys;
+
+        private static NativeFunction Method(string name, Func<ListValue, IReadOnlyList<IValue>, IValue> implementation) =>
+            new NativeFunction(name, (thisValue, args) =>
+                implementation(thisValue as ListValue ?? throw new Exception($"{name} called on something that isn't a list"), args));
+
+        /// <summary>
+        /// Calls <paramref name="callback"/> with (element, index, list) for each element, over a snapshot of the
+        /// list, passing each result to <paramref name="handle"/>. Stops when <paramref name="handle"/> returns false.
+        /// </summary>
+        private static void ForEach(ListValue list, IFunction callback, Func<IValue, IValue, bool> handle)
+        {
+            IValue[] items = list.Items.ToArray();
+            for (int i = 0; i < items.Length; i++)
+            {
+                IValue result = callback.Call(UndefinedValue.Instance, new[] { items[i], new IntegerValue(i), list });
+                if (!handle(items[i], result)) return;
+            }
+        }
+
+        private static Comparison<IValue> CompareWith(IFunction comparer) => (left, right) =>
+        {
+            double result = comparer.Call(UndefinedValue.Instance, new[] { left, right }).AsDouble();
+            return result < 0 ? -1 : result > 0 ? 1 : 0;
+        };
+
+        private static string JoinText(IValue value) => value switch
+        {
+            NullValue or UndefinedValue => "",
+            StringValue stringValue => stringValue.Value,
+            BooleanValue booleanValue => booleanValue.Value ? "true" : "false",
+            _ => value.ToString() ?? "",
+        };
+    }
+}

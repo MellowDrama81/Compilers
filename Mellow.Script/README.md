@@ -107,6 +107,39 @@ Array and object literals:
 
 As in JavaScript, a statement that starts with `{` is a block: write `return {};`, `var o = {};` or `({ a: 1 }).a;` when you mean an object.
 
+### Built-in methods
+
+Lists and strings have JavaScript's most common methods. They're called like any method, and they chain:
+
+```js
+var words = " The quick brown fox ".trim().toLowerCase().split(" ");
+return words.filter(function(w) { return w.length > 3; }).map(function(w) { return w.toUpperCase(); }).join("-");
+// "QUICK-BROWN"
+```
+
+| On | Methods |
+|---|---|
+| Lists (change the list) | `push(...items)`, `pop()`, `shift()`, `unshift(...items)`, `splice(start, deleteCount?, ...items)`, `reverse()`, `sort(compare?)` |
+| Lists (return a new value) | `slice(start?, end?)`, `concat(...listsOrItems)`, `indexOf(x)`, `lastIndexOf(x)`, `includes(x)`, `join(separator = ",")` |
+| Lists (take a callback) | `forEach`, `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce(callback, initial?)` |
+| Strings | `indexOf`, `lastIndexOf`, `includes`, `startsWith`, `endsWith`, `charAt`, `slice`, `substring`, `split`, `toUpperCase`, `toLowerCase`, `trim`, `trimStart`, `trimEnd`, `padStart`, `padEnd`, `repeat`, `replace`, `replaceAll`, `concat` |
+
+Most of them behave as they do in JavaScript:
+- `slice` and `splice` accept negative positions, counting back from the end.
+- `push` and `unshift` return the new length.
+- `pop` and `shift` return `undefined` when the list is empty.
+- `replace` replaces only the first occurrence.
+- Callbacks receive `(element, index, list)`, and `reduce` receives `(accumulator, element, index, list)`.
+- `some`, `every`, `find` and `findIndex` stop at the first decisive element.
+- String search arguments can be strings or characters (`"hello".indexOf('l')`).
+
+The differences from JavaScript:
+- **`sort()` with no comparer** orders values with the language's `<`: numbers numerically, strings ordinally. JavaScript compares everything as strings, so there `[10, 9].sort()` stays `[10, 9]`; here it's `[9, 10]`. The sort is stable.
+- **`replace`, `replaceAll` and `split`** take plain strings. There are no regular expressions.
+- **`s[i]`** gives a character (`'e'`), whereas `s.charAt(i)` gives a one-character string (`"e"`).
+
+The methods are `NativeFunction`s defined in [Builtins/](Builtins/). To add one, add an entry to `ArrayMethods` or `StringMethods`.
+
 ### Identifiers and keywords
 
 Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `for`, `break`, `continue`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
@@ -127,11 +160,12 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 
 | Type | Notes |
 |---|---|
-| `IntegerValue`, `NumberValue`, `StringValue`, `CharacterValue`, `BooleanValue` | Primitives. Strings support `.length` and `[index]` |
+| `IntegerValue`, `NumberValue`, `StringValue`, `CharacterValue`, `BooleanValue` | Primitives. Strings support `.length`, `[index]` and the [built-in methods](#built-in-methods) |
 | `NullValue.Instance`, `UndefinedValue.Instance` | Singletons |
-| `ListValue` | Indexed list, with `length`. Prints as `[1, "a"]` |
+| `ListValue` | Indexed list, with `length` and the [built-in methods](#built-in-methods). Prints as `[1, "a"]` |
 | `ObjectValue` | Key/value object with a prototype. Prints as `{a: 1}` |
 | `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`) |
+| `NativeFunction` | A function implemented in C#. Wrap a `Func<IValue, IReadOnlyList<IValue>, IValue>` (this, arguments) to give scripts your own functions |
 | `BaseValue` | Base class for values with a prototype chain. Missing keys are looked up on `Prototype` |
 
 `Context` holds variables (`context["name"]`, `context.Add(name, value)`), the parent scope, the current `this` value and the `Return` value.
@@ -162,7 +196,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `do`/`while`, `switch`, labelled `break`/`continue`, exceptions, or built-in methods on arrays and strings (`push`, `slice` and so on). Use `a[a.length] = x` to append.
+- No `do`/`while`, `switch`, labelled `break`/`continue`, exceptions, regular expressions, or built-in methods on numbers and objects (`toFixed`, `Object.keys` and so on).
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.
@@ -179,7 +213,8 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Constants/` | Literal nodes |
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function, array and object literals |
-| `Values/` | Runtime value types |
+| `Values/` | Runtime value types, including `NativeFunction` for functions written in C# |
+| `Builtins/` | Built-in list and string methods |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
 | `Context.cs` | Variable scope and return state |
 | `Utility/` | Reflection helpers |

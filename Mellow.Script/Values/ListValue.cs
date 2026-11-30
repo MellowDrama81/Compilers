@@ -10,6 +10,9 @@ namespace Mellow.Script.Values
     {
         private readonly List<IValue> values = new List<IValue>();
 
+        /// <summary>The underlying elements, for built-in methods that change the list in place.</summary>
+        internal List<IValue> Items => values;
+
         public ListValue() 
         {
             values = new List<IValue>();
@@ -32,6 +35,7 @@ namespace Mellow.Script.Values
                             return new IntegerValue(values.Count);
                     }
 
+                    return Builtins.ArrayMethods.Get(stringKey.Value);
                 }
                 else if (key is IntegerValue integerKey)
                 {

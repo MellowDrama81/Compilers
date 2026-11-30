@@ -5,7 +5,7 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 | File | Covers |
 |---|---|
 | `ArithmeticTests.cs` | Parsing and evaluating an arithmetic expression (`ISum`) with whitespace |
-| `ScriptTests.cs` | Table-driven tests for the language: every operator and precedence level, statements, `if`/`else` (including dangling `else`), loops with `break`/`continue`, array and object literals, functions and recursion, keyword-like identifiers (`variable`, `returnValue`, `elsewhere`), syntax errors, calling .NET objects from script, and a long program |
+| `ScriptTests.cs` | Table-driven tests for the language: every operator and precedence level, statements, `if`/`else` (including dangling `else`), loops with `break`/`continue`, array and object literals, built-in list and string methods, functions and recursion, keyword-like identifiers (`variable`, `returnValue`, `elsewhere`), syntax errors, calling .NET objects from script, and a long program |
 | `MethodWrapperTests.cs` | Calling .NET methods from script values: overload selection, optional parameters, nulls, `void` methods, static methods, error cases |
 | `ObjectWrapperTests.cs` | Wrapping .NET objects: property get/set with type conversion, read-only properties, hidden properties, overloaded indexers, method lookup |
 

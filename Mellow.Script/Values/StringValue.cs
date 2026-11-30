@@ -26,6 +26,8 @@ namespace Mellow.Script.Values
                         case "length":
                             return new IntegerValue(Value.Length);
                     }
+
+                    return Builtins.StringMethods.Get(stringKey.Value);
                 }
                 else if (key is IntegerValue integerKey)
                 {

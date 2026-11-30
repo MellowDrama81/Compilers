@@ -1,0 +1,61 @@
+using Mellow.Script.Operators;
+
+namespace Mellow.Script.Values
+{
+    /// <summary>A function implemented in C#, such as a built-in array or string method.</summary>
+    public class NativeFunction : IFunction
+    {
+        private readonly Func<IValue, IReadOnlyList<IValue>, IValue> implementation;
+
+        public NativeFunction(string name, Func<IValue, IReadOnlyList<IValue>, IValue> implementation)
+        {
+            Name = name;
+            this.implementation = implementation;
+        }
+
+        public string Name { get; }
+
+        public IValue this[IValue key]
+        {
+            get => UndefinedValue.Instance;
+            set => throw new Exception("Functions have no settable properties");
+        }
+
+        public IValue Call(IValue thisValue, IEnumerable<IValue> arguments) =>
+            implementation(thisValue, arguments as IReadOnlyList<IValue> ?? arguments.ToArray());
+
+        public bool Equals(IValue? other) => ReferenceEquals(this, other);
+
+        public override string ToString() => $"function {Name}() {{ [native code] }}";
+    }
+
+    /// <summary>Helpers for reading arguments to native functions.</summary>
+    internal static class Arguments
+    {
+        public static IValue Get(IReadOnlyList<IValue> arguments, int index) =>
+            index < arguments.Count ? arguments[index] : UndefinedValue.Instance;
+
+        public static bool IsMissing(IReadOnlyList<IValue> arguments, int index) => Get(arguments, index) is UndefinedValue;
+
+        public static int Integer(IReadOnlyList<IValue> arguments, int index, int defaultValue) =>
+            IsMissing(arguments, index) ? defaultValue : (int)Get(arguments, index).AsLong();
+
+        public static string Text(IReadOnlyList<IValue> arguments, int index, string defaultValue) =>
+            IsMissing(arguments, index) ? defaultValue : Get(arguments, index).AsString();
+
+        public static IFunction Function(IReadOnlyList<IValue> arguments, int index, string method) =>
+            Get(arguments, index) as IFunction ?? throw new Exception($"{method} expects a function");
+
+        /// <summary>
+        /// Resolves a JavaScript-style position: negative values count back from the end, and the result is clamped
+        /// to <c>0..length</c>.
+        /// </summary>
+        public static int Position(IReadOnlyList<IValue> arguments, int index, int length, int defaultValue)
+        {
+            if (IsMissing(arguments, index)) return defaultValue;
+            long position = Get(arguments, index).AsLong();
+            if (position < 0) position += length;
+            return (int)Math.Clamp(position, 0, length);
+        }
+    }
+}

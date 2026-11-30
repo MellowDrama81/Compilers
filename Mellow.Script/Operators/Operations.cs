@@ -158,7 +158,7 @@ namespace Mellow.Script.Operators
 
         private static bool IsNumeric(IValue value) => value is IntegerValue || value is NumberValue;
 
-        private static bool AreEqual(IValue left, IValue right)
+        internal static bool AreEqual(IValue left, IValue right)
         {
             // 1 == 1.0
             if (IsNumeric(left) && IsNumeric(right))
@@ -169,7 +169,7 @@ namespace Mellow.Script.Operators
             return left.Equals(right);
         }
 
-        private static int Compare(IValue left, IValue right)
+        internal static int Compare(IValue left, IValue right)
         {
             if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
                 return integerLeft.Value.CompareTo(integerRight.Value);
