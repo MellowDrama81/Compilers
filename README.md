@@ -1,29 +1,41 @@
-# README #
+# Mellow Compilers
 
-This README would normally document whatever steps are necessary to get your application up and running.
+A .NET library for defining a grammar **as ordinary C# classes**, plus a scripting language built with it.
 
-### What is this repository for? ###
+With Mellow.Compilers you don't write a grammar file or run a code generator. Each class with a `[Nonterminal]` constructor is a grammar rule, and the constructor's parameters are the rule's symbols. Parsing a string returns a fully built object tree:
 
-* Quick summary
-* Version
-* [Learn Markdown](https://bitbucket.org/tutorials/markdowndemo)
+```csharp
+public class Add : IExpression
+{
+    [Nonterminal]
+    public Add(IExpression left, [Literal("+")] Token op, ITerm right) { ... }
+}
 
-### How do I get set up? ###
+IExpression expression = Parser.Parse<IExpression>("1 + 2 * 3");
+```
 
-* Summary of set up
-* Configuration
-* Dependencies
-* Database configuration
-* How to run tests
-* Deployment instructions
+## Projects
 
-### Contribution guidelines ###
+| Project | What it is |
+|---|---|
+| [Mellow.Compilers](Mellow.Compilers/README.md) | The parser library: attributes, tokens, patterns and the parsing engine. **Start here.** |
+| [Mellow.Script](Mellow.Script/README.md) | A JavaScript-like scripting language whose grammar and interpreter are written with Mellow.Compilers. Also handles calling .NET code from scripts. Work in progress. |
+| [Mellow.Compilers.Cli](Mellow.Compilers.Cli/README.md) | A console scratchpad for trying and debugging grammars |
+| [Mellow.Compilers.Tests](Mellow.Compilers.Tests/README.md) | Unit tests for the library (placeholders so far) |
+| [Mellow.Script.Tests](Mellow.Script.Tests/README.md) | Tests for the scripting language and .NET interop |
 
-* Writing tests
-* Code review
-* Other guidelines
+Dependencies run one way: `Cli → Mellow.Script → Mellow.Compilers`.
 
-### Who do I talk to? ###
+## Getting started
 
-* Repo owner or admin
-* Other community or team contact
+You need the [.NET 9 SDK](https://dotnet.microsoft.com/download).
+
+```powershell
+dotnet build Mellow.Compilers.sln
+```
+
+```powershell
+dotnet test Mellow.Compilers.sln
+```
+
+To use the library in another project, add a project reference to `Mellow.Compilers/Mellow.Compilers.csproj`. Then read the [Mellow.Compilers guide](Mellow.Compilers/README.md), which walks through a complete calculator grammar.

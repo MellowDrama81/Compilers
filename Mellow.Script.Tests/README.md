@@ -1,0 +1,30 @@
+# Mellow.Script.Tests
+
+xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script grammar is built with [Mellow.Compilers](../Mellow.Compilers/README.md), these tests also cover the parser library end to end.
+
+| File | Covers |
+|---|---|
+| `ArithmeticTests.cs` | Parsing and evaluating an arithmetic expression (`ISum`) with whitespace |
+| `MethodWrapperTests.cs` | Calling .NET methods from script values: overload selection, optional parameters, nulls, `void` methods, static methods, error cases |
+| `ObjectWrapperTests.cs` | Wrapping .NET objects: property get/set with type conversion, read-only properties, hidden properties, overloaded indexers, method lookup |
+
+## Running
+
+```powershell
+dotnet test Mellow.Script.Tests
+```
+
+## Writing tests
+
+The usual pattern is to parse, then run or resolve against a fresh `Context`:
+
+```csharp
+[Fact]
+public void ReturnsFromBlock()
+{
+    Block block = Parser.Parse<Block>("{ var a = 1; a += 2; return a; }");
+    Context context = new Context();
+    block.Run(context);
+    Assert.Equal(new IntegerValue(3), context.Return);
+}
+```

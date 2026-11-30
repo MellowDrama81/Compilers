@@ -1,0 +1,298 @@
+# Mellow.Compilers
+
+A parser library where **the grammar is your C# classes**. You don't write a grammar file or generate code. Each class with a `[Nonterminal]` constructor is a grammar rule, and the constructor's parameters are the rule's right-hand side, in order. Parsing a string gives you a fully built object tree, made by calling those constructors.
+
+```csharp
+public class Assignment
+{
+    [Nonterminal]
+    public Assignment(Token<IdentifierPattern> name, [Literal("=")] Token equals, IExpression value) { ... }
+}
+
+Assignment result = Parser.Parse<Assignment>("x = 1 + 2");
+```
+
+The project targets **.NET 9** and has no dependencies.
+
+## Contents
+
+- [Core ideas](#core-ideas)
+- [Worked example: a calculator](#worked-example-a-calculator)
+- [Parsing API](#parsing-api)
+- [Constructor parameters](#constructor-parameters)
+- [Lists](#lists)
+- [Ignoring whitespace](#ignoring-whitespace)
+- [Patterns (tokens)](#patterns-tokens)
+- [Precedence and associativity](#precedence-and-associativity)
+- [How it works](#how-it-works)
+- [Limitations and gotchas](#limitations-and-gotchas)
+- [Source layout](#source-layout)
+
+## Core ideas
+
+| Grammar concept | In Mellow.Compilers |
+|---|---|
+| Nonterminal / rule | A public constructor marked `[Nonterminal]` |
+| Right-hand side of a rule | That constructor's parameters, in order |
+| Alternatives (`A → B \| C`) | Several classes implementing the same interface or base class, or several `[Nonterminal]` constructors on one class |
+| Terminal (fixed text) | A `Token` parameter marked `[Literal("text")]` |
+| Terminal (pattern) | A `Token<TPattern>` parameter, where `TPattern` is a `Pattern` subclass |
+| Repetition (`B+`) | An `IEnumerable<T>` or `Multiple<T>` parameter |
+| Separated list (`B (, B)*`) | `[Separator(",")] IEnumerable<T>`, or `Multiple<T, TSeparator>` |
+| Skipped input (whitespace, comments) | `[Ignore(typeof(TPattern))]`, or implementing `IIgnore<TPattern>` |
+
+When you ask for type `T`, the parser looks for every **concrete type assignable to `T` that has at least one public `[Nonterminal]` constructor**. It searches all assemblies loaded in the current `AppDomain`. So a rule like `IExpression` can be satisfied by any class implementing `IExpression`, without listing the alternatives anywhere.
+
+## Worked example: a calculator
+
+This grammar parses and evaluates `+`, `-`, `*` and parentheses, with the usual precedence and left associativity:
+
+```csharp
+using Mellow.Compilers;
+using Mellow.Compilers.Patterns;
+
+[Ignore(typeof(WhitespacePattern))]                // whitespace is allowed between any two parameters
+public interface IExpression { long Evaluate(); }  // lowest precedence: + and -
+public interface ITerm : IExpression { }           // *
+public interface IFactor : ITerm { }               // numbers and parentheses
+
+public class Add : IExpression
+{
+    [Nonterminal]
+    public Add(IExpression left, [Literal("+")] Token op, ITerm right) { Left = left; Right = right; }
+    public IExpression Left { get; }
+    public ITerm Right { get; }
+    public long Evaluate() => Left.Evaluate() + Right.Evaluate();
+}
+
+public class Subtract : IExpression
+{
+    [Nonterminal]
+    public Subtract(IExpression left, [Literal("-")] Token op, ITerm right) { Left = left; Right = right; }
+    public IExpression Left { get; }
+    public ITerm Right { get; }
+    public long Evaluate() => Left.Evaluate() - Right.Evaluate();
+}
+
+public class Multiply : ITerm
+{
+    [Nonterminal]
+    public Multiply(ITerm left, [Literal("*")] Token op, IFactor right) { Left = left; Right = right; }
+    public ITerm Left { get; }
+    public IFactor Right { get; }
+    public long Evaluate() => Left.Evaluate() * Right.Evaluate();
+}
+
+public class Number : IFactor
+{
+    [Nonterminal]
+    public Number(Token<IntegerPattern> digits) { Value = long.Parse(digits.Value); }
+    public long Value { get; }
+    public long Evaluate() => Value;
+}
+
+public class Parentheses : IFactor
+{
+    [Nonterminal]
+    public Parentheses([Literal("(")] Token open, IExpression inner, [Literal(")")] Token close) { Inner = inner; }
+    public IExpression Inner { get; }
+    public long Evaluate() => Inner.Evaluate();
+}
+```
+
+```csharp
+Parser.Parse<IExpression>("1 + 2 * 3").Evaluate();   // 7
+Parser.Parse<IExpression>(" (1 + 2) * 3 ").Evaluate(); // 9
+Parser.Parse<IExpression>("10 - 4 - 3").Evaluate();   // 3  (left associative)
+```
+
+## Parsing API
+
+`Parser` is in the `Mellow.Compilers` namespace.
+
+```csharp
+// One-shot: parse a whole string.
+IExpression expression = Parser.Parse<IExpression>("1 + 2");
+
+// Incremental: feed characters or chunks as they arrive, then read the result.
+var parser = new Parser<IExpression>();
+parser.Write("1 + ");
+parser.Write('2');
+IExpression result = parser.Read();
+```
+
+- `Read()` throws `Exception("Not complete")` if the input so far doesn't form a complete `T`. That covers both syntax errors and input that's merely unfinished. No position or expected-token information is reported yet.
+- The **whole** input must match. Trailing text the grammar can't consume makes the parse fail. Leading and trailing whitespace is fine if whitespace is ignored (see below).
+- A `Parser<T>` is single-use: keep writing to it, then read it once.
+
+## Constructor parameters
+
+Each parameter of a `[Nonterminal]` constructor is matched in order. What a parameter matches depends on its type and attributes:
+
+| Parameter | Matches | Value passed in |
+|---|---|---|
+| `[Literal("while")] Token` | Exactly the text `while` | `Token` with `Value == "while"` |
+| `Token<TPattern>` | Text matching pattern `TPattern` | `Token<TPattern>` |
+| `[Pattern(typeof(TPattern))] Token` | Text matching pattern `TPattern` | `Token` |
+| `SomeType` (class, interface or base class) | Any nonterminal assignable to `SomeType` | The constructed object |
+| `IEnumerable<T>` or `Multiple<T>` | One or more `T` | `Multiple<T>` |
+| `[Separator(",")] IEnumerable<T>` | One or more `T`, separated by `,` | `Multiple<T, Token>` |
+| `Multiple<T, TSeparator>` | One or more `T`, separated by `TSeparator` nonterminals | `Multiple<T, TSeparator>` |
+
+A `Token` records the matched text (`Value`) and the character offset where it started (`Index`). It's common to keep literal tokens as properties, for example so that error messages can report where an operator was.
+
+`[Literal]` and `[Pattern]` also work on list parameters, where they apply to each item. For example, `[Literal("!")] IEnumerable<Token>` matches `!!!`.
+
+A plain `Token` parameter with neither attribute is an error ("Invalid Token parameter"). The parser can't know what text it should match.
+
+## Lists
+
+`IEnumerable<T>` and `Multiple<T>` parameters match **one or more** items. An empty list doesn't match, so if a construct can be empty, give it a second `[Nonterminal]` constructor (or class) without the list.
+
+```csharp
+public class NumberList : IIgnore<WhitespacePattern>
+{
+    [Nonterminal]
+    public NumberList([Literal("[")] Token open, [Separator(",")] IEnumerable<Number> numbers, [Literal("]")] Token close)
+    {
+        Numbers = numbers.ToList();
+    }
+
+    // [] would need its own constructor:
+    // [Nonterminal] public NumberList([Literal("[")] Token open, [Literal("]")] Token close) { Numbers = new(); }
+
+    public List<Number> Numbers { get; }
+}
+
+Parser.Parse<NumberList>("[1, 2, 3]");  // Numbers = 1, 2, 3
+```
+
+Separated lists don't accept a trailing separator: `[1, 2,]` doesn't match.
+
+`Multiple<T>` is the concrete type you receive, and it implements `IEnumerable<T>`. Declare the parameter as `IEnumerable<T>` unless you need the concrete type.
+
+## Ignoring whitespace
+
+By default every character must be matched. To allow whitespace (or comments, or anything else described by a pattern) between parameters, do one of the following:
+
+```csharp
+[Ignore(typeof(WhitespacePattern))]                    // on a class, interface or constructor
+public interface IExpression { ... }
+
+public interface ISourceNode : IIgnore<WhitespacePattern> { }   // or implement IIgnore<TPattern>
+```
+
+- The attribute is picked up from the class, **any interface it implements**, and the constructor itself. A common approach is to put it on one root interface that every node implements.
+- Several patterns can be ignored at once: `[Ignore(typeof(WhitespacePattern), typeof(CommentPattern))]`.
+- Ignored text may appear before the first parameter, between parameters, after the last one, and between list items and separators.
+- Ignoring is applied **per rule**. Inside a token (a literal or pattern), no characters are skipped.
+
+## Patterns (tokens)
+
+A pattern describes the text of one token. To define one, derive from `Pattern` (or `SequencePattern` / `AnyPattern`) and give it a **public parameterless constructor**:
+
+```csharp
+using Mellow.Compilers.Patterns;
+using Mellow.Compilers.Rules;
+
+public class HexPattern : SequencePattern
+{
+    public HexPattern() : base("0x", Repeat(Any(Digit, Character(Rule.Any('a','b','c','d','e','f','A','B','C','D','E','F'))))) { }
+}
+
+public class Hex
+{
+    [Nonterminal]
+    public Hex(Token<HexPattern> token) { Value = Convert.ToInt64(token.Value[2..], 16); }
+    public long Value { get; }
+}
+
+Parser.Parse<Hex>("0x1F").Value;  // 31
+```
+
+### Built-in patterns
+
+| Class | Matches |
+|---|---|
+| `IntegerPattern` | One or more digits |
+| `DecimalPattern` | Optional digits, `.`, then digits (`1.5`, `.5`) |
+| `NumberPattern` | `IntegerPattern` or `DecimalPattern` |
+| `WhitespacePattern` | One or more whitespace characters |
+
+### Building blocks
+
+These are static members of `Pattern`, so you can use them unqualified inside a pattern class:
+
+| Member | Meaning |
+|---|---|
+| `Literal("abc")` | The exact text |
+| `Sequence(a, b, ...)` / `a.Then(b)` | `a` followed by `b` |
+| `Any(a, b, ...)` / `a.Or(b)` | Either alternative |
+| `Repeat(a)` / `a.Repeat()` | **One or more** `a` |
+| `Optional(a)` / `a.Optional()` | Zero or one `a`. Use `a.Repeat().Optional()` for zero or more |
+| `Character('x')`, `Character(rule)` | A single character, matched exactly or by a `Rule` |
+| `Letter`, `Digit`, `LetterOrDigit`, `WhitespaceCharacter`, `Wildcard` | A single character of that class (`Wildcard` matches anything) |
+| `Letters`, `Digits`, `LettersOrDigits`, `Whitespace`, `Wildcards` | One or more of the above |
+| `Not(rule, ...)` | A single character matching none of the given rules |
+
+Implicit conversions keep patterns short: a `char` becomes `Character`, a `string` becomes `Literal`, a `Rule` becomes a single-character pattern, and a `Pattern[]` becomes `Any`.
+
+**Rules** (`Mellow.Compilers.Rules`) are single-character predicates: `Rule.Character('x')`, `Rule.Letter`, `Rule.Digit`, `Rule.LetterOrDigit`, `Rule.Whitespace`, `Rule.Wildcard`, `Rule.Any(...)` and `Rule.Not(...)`. A `char` converts to a `Rule` implicitly.
+
+Examples from [Mellow.Script](../Mellow.Script/Patterns.cs):
+
+```csharp
+public class Identifier : SequencePattern
+{
+    public Identifier() : base(Any('_', Letter), Repeat(Any('_', Letter, Digit)).Optional()) { }
+}
+
+public class String : SequencePattern
+{
+    public String() : base('"', Any(Not('"'), "\\\"").Repeat().Optional(), '"') { }
+}
+```
+
+## Precedence and associativity
+
+Precedence and associativity come from the **types** of the parameters:
+
+- Make one interface per precedence level, with **higher-precedence levels deriving from lower ones** (`IFactor : ITerm : IExpression`). Then anything of higher precedence can stand wherever a lower one is expected.
+- For a **left-associative** binary operator at level `L`, take `L` on the left and the next-higher level on the right: `Add(IExpression left, "+", ITerm right)`.
+- For a **right-associative** operator, swap them: `Power(IFactor left, "^", IPower right)`.
+- To reset precedence, ask for the lowest level again inside a bracket: `Parentheses("(", IExpression, ")")`.
+
+Left recursion (`Add` starting with `IExpression`) is fine, as the calculator example shows.
+
+## How it works
+
+A rough picture, useful when debugging:
+
+- `Parser<T>.Write(char)` feeds **one character at a time** to a tree of parsers. `ClassParser` tries each `[Nonterminal]` constructor, `TypeParser` tries each implementation of an interface, `ConstructorParser` works through the parameters, `TokenParser` runs a pattern matcher, and `MultipleParser` handles lists.
+- Every alternative is tracked **in parallel**. Each parser is `Valid` (could still match), `Complete` (matches the input so far) or `Invalid` (dropped).
+- Parsers are cached per (type, start position). That sharing is what makes left recursion terminate and keeps ambiguous grammars from blowing up.
+- Patterns compile to immutable **matchers** (`Mellow.Compilers.Matchers`). Each character produces a new matcher state, much like stepping a non-deterministic automaton.
+- `Read()` takes the first complete alternative and calls the constructors bottom-up with the parsed values.
+
+## Limitations and gotchas
+
+- **Implementations must be loaded.** The search for implementations covers assemblies already loaded in the `AppDomain`. If your grammar types live in an assembly nothing has touched yet, they won't be found. The search is also global, so any loaded class implementing your interface becomes part of the grammar.
+- **Ambiguity is resolved arbitrarily.** If the input can be parsed more than one way, the first complete alternative found wins, and that order depends on reflection order. Design grammars to be unambiguous.
+- **No error reporting yet.** A failed parse only reports "Not complete".
+- **Lists need at least one item**, and separated lists don't accept trailing separators (see [Lists](#lists)).
+- **Open generic rules** are supported: a generic class that implements a generic interface is closed over the requested type's arguments. It's useful, but it adds to the cost of searching for implementations.
+- Performance hasn't been a focus. Large inputs or very ambiguous grammars may be slow.
+
+## Source layout
+
+| Folder / file | Contents |
+|---|---|
+| `Parser.cs` | Public entry points `Parser.Parse<T>` and `Parser<T>` |
+| `NonterminalAttribute`, `LiteralAttribute`, `PatternAttribute`, `SeparatorAttribute`, `IgnoreAttribute`, `IIgnore<T>` | Grammar annotations |
+| `Token.cs`, `Multiple.cs` | Values handed to your constructors |
+| `Patterns/` | `Pattern` base class and built-in patterns |
+| `Rules/` | Single-character rules |
+| `Matchers/` | Character-by-character matcher state machines behind patterns |
+| `Parsers/` | The parser tree: type, class, constructor, token and list parsers |
+| `Chains/` | Small immutable linked lists used to accumulate parsed values |
+| `Utility/` | Reflection helpers (finding implementations, resolving generics) |
