@@ -1,29 +1,32 @@
 ﻿using Mellow.Compilers;
+using Mellow.Compilers.Patterns;
 using Mellow.Script.Values;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
+    /// <summary><c>return value</c> or a bare <c>return</c>.</summary>
     public class Return : IExecutable
     {
+        // The whitespace after the keyword is required, so "returnValue" isn't read as "return Value".
         [Nonterminal]
-        public Return([Literal("return")]Token keyword, IResolvable source)
+        public Return([Literal("return")] Token keyword, [Pattern(typeof(WhitespacePattern))] Token gap, IResolvable source)
         {
             Keyword = keyword;
             Source = source;
         }
 
+        [Nonterminal]
+        public Return([Literal("return")] Token keyword)
+        {
+            Keyword = keyword;
+        }
+
         public Token Keyword { get; }
-        public IResolvable Source { get; }
+        public IResolvable? Source { get; }
 
         public void Execute(Context context)
         {
-            IValue value = Source.Resolve(context);
-            context.Return = value;
+            context.Return = Source?.Resolve(context) ?? UndefinedValue.Instance;
         }
     }
 }

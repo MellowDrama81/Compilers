@@ -234,6 +234,7 @@ These are static members of `Pattern`, so you can use them unqualified inside a 
 | `Letter`, `Digit`, `LetterOrDigit`, `WhitespaceCharacter`, `Wildcard` | A single character of that class (`Wildcard` matches anything) |
 | `Letters`, `Digits`, `LettersOrDigits`, `Whitespace`, `Wildcards` | One or more of the above |
 | `Not(rule, ...)` | A single character matching none of the given rules |
+| `a.Except(b)` / `Except(a, b)` | Text matching `a` but not `b`, for example identifiers that aren't keywords |
 
 Implicit conversions keep patterns short: a `char` becomes `Character`, a `string` becomes `Literal`, a `Rule` becomes a single-character pattern, and a `Pattern[]` becomes `Any`.
 
@@ -253,6 +254,21 @@ public class String : SequencePattern
 }
 ```
 
+### Keywords
+
+A grammar with keywords needs identifiers that exclude them. Otherwise `true` matches both a `true` literal and a variable named `true`, and which one wins is arbitrary. Use `Except`:
+
+```csharp
+public class Identifier : Pattern
+{
+    public Identifier() : base(
+        Sequence(Any('_', Letter), Repeat(Any('_', Letter, Digit)).Optional())
+            .Except(Any("var", "if", "else", "true", "false"))) { }
+}
+```
+
+`Except` removes exact matches only, so `iffy` and `variable` are still identifiers. There's no lookahead, though, so a rule like `[Literal("var")] Token, Token<Identifier>` would also read `variable` as `var iable`. To prevent that, require whitespace after the keyword with a `[Pattern(typeof(WhitespacePattern))] Token` parameter. [Mellow.Script](../Mellow.Script/Declaration.cs) does this.
+
 ## Precedence and associativity
 
 Precedence and associativity come from the **types** of the parameters:
@@ -270,7 +286,10 @@ A rough picture, useful when debugging:
 
 - `Parser<T>.Write(char)` feeds **one character at a time** to a tree of parsers. `ClassParser` tries each `[Nonterminal]` constructor, `TypeParser` tries each implementation of an interface, `ConstructorParser` works through the parameters, `TokenParser` runs a pattern matcher, and `MultipleParser` handles lists.
 - Every alternative is tracked **in parallel**. Each parser is `Valid` (could still match), `Complete` (matches the input so far) or `Invalid` (dropped).
-- Parsers are cached per (type, start position). That sharing is what makes left recursion terminate and keeps ambiguous grammars from blowing up.
+- Parsers are cached per (type, start position). That sharing is what makes left recursion terminate.
+- Left recursion makes the parser graph cyclic, so after each character the statuses are **settled** as a least fixpoint (`ParserContext.SettleStatuses`). Every parser written for that character starts at `Invalid`, and statuses are raised until nothing changes. This keeps results independent of traversal order, and lets cycles with nothing real behind them die.
+- When two paths through a rule reach the same cached child parser at the same point, only the first is kept. For example, whitespace after a statement could belong to the statement or to the enclosing block. This is how Earley-style parsers merge states, and it keeps the number of live parsers constant instead of doubling with each ambiguity.
+- Reflection results (implementations of each type, constructors, parameter attributes) are cached in thread-safe caches. Loading an assembly clears the implementation cache.
 - Patterns compile to immutable **matchers** (`Mellow.Compilers.Matchers`). Each character produces a new matcher state, much like stepping a non-deterministic automaton.
 - `Read()` takes the first complete alternative and calls the constructors bottom-up with the parsed values.
 
@@ -280,8 +299,10 @@ A rough picture, useful when debugging:
 - **Ambiguity is resolved arbitrarily.** If the input can be parsed more than one way, the first complete alternative found wins, and that order depends on reflection order. Design grammars to be unambiguous.
 - **No error reporting yet.** A failed parse only reports "Not complete".
 - **Lists need at least one item**, and separated lists don't accept trailing separators (see [Lists](#lists)).
-- **Open generic rules** are supported: a generic class that implements a generic interface is closed over the requested type's arguments. It's useful, but it adds to the cost of searching for implementations.
-- Performance hasn't been a focus. Large inputs or very ambiguous grammars may be slow.
+- **Open generic rules** are supported: a generic class that implements a generic interface is closed over the requested type's arguments.
+- **Constructors run during parsing.** A node is built each time its sub-parse completes, which can be several times for different prefixes of the input. Keep constructors cheap and free of side effects. Do validation and evaluation later, on the finished tree.
+- **Performance** is linear in input length for the grammars tested, but the constant is large: Mellow.Script parses about 2,000 characters per second, with roughly 200 parser steps per character.
+- Parsing is thread-safe in the sense that separate `Parser<T>` instances can run concurrently. A single `Parser<T>` isn't thread-safe.
 
 ## Source layout
 

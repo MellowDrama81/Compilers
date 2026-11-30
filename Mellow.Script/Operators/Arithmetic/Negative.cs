@@ -1,19 +1,16 @@
 ﻿using Mellow.Compilers;
+using Mellow.Script.Operators.Arithmetic;
+using Mellow.Script.Operators.Bitwise;
+using Mellow.Script.Operators.Comparison;
+using Mellow.Script.Operators.Logical;
 using Mellow.Script.Values;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Arithmetic
 {
-    public class Negative : UnaryOperation
+    public class Negative : UnaryOperation, IUnary
     {
         [Nonterminal]
-        public Negative([Literal("-")] Token op, IFactor child) : base(op, child)
-        {
-        }
+        public Negative([Literal("-")] Token op, IUnary child) : base(op, child) { }
 
         public override IValue Apply(IValue child) => Operations.Negative(child);
     }

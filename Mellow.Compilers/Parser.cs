@@ -29,6 +29,7 @@ namespace Mellow.Compilers
 
             parser.Prepare(context);
             parser.Write(context);
+            context.SettleStatuses();
             
             count++;
         }

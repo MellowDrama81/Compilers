@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public class Variable : IAssignableResolvable
+    public class Variable : IFactor, IAssignableResolvable
     {
         [Nonterminal]
         public Variable(Token<Patterns.Identifier> identifier)
@@ -23,5 +23,7 @@ namespace Mellow.Script
 
         public void Assign(Context context, IValue value) => context[Key] = value;
         public IValue Resolve(Context context) => context[Key];
+
+        public override string ToString() => Key;
     }
 }

@@ -81,7 +81,9 @@ namespace Mellow.Compilers.Parsers
         }
 
         private IEnumerable<PrefixedParser> GetParsers(IEnumerable<PrefixedParser> parsers, ParserContext context)
-            => parsers.SelectMany(parser => parser.GetNextGeneration(context));
+            => parsers.SelectMany(parser => parser.GetNextGeneration(context))
+                // Paths that reach the same child parser in the same role have identical futures; keep the first (see ConstructorParser).
+                .DistinctBy(parser => (parser.GetType(), parser.Parser));
 
         protected override void Write(char character)
         {
@@ -216,7 +218,8 @@ namespace Mellow.Compilers.Parsers
         }
 
         private IEnumerable<PrefixedParser> GetParsers(IEnumerable<PrefixedParser> parsers, ParserContext context)
-            => parsers.SelectMany(parser => parser.GetNextGeneration(context));
+            => parsers.SelectMany(parser => parser.GetNextGeneration(context))
+                .DistinctBy(parser => (parser.GetType(), parser.Parser, parser.End));
 
         protected override void Write(char character)
         {

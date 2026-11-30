@@ -21,6 +21,7 @@ namespace Mellow.Script.Values
         public bool Equals(UndefinedValue? other) => other is not null;
         public override bool Equals(object? obj) => Equals(obj as UndefinedValue);
         public override int GetHashCode() => -1;
+        public override string ToString() => "undefined";
         public bool Equals(IValue? other) => Equals(other as UndefinedValue);
     }
 }

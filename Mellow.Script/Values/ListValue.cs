@@ -74,7 +74,7 @@ namespace Mellow.Script.Values
             {
                 if (index < 0) throw new ArgumentOutOfRangeException("index");
                 if (index >= values.Count) Length = index + 1;
-                values[0] = value;
+                values[index] = value;
             }
         }
 

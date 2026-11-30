@@ -1,12 +1,13 @@
 ﻿using Mellow.Compilers;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using Mellow.Script.Operators.Arithmetic;
+using Mellow.Script.Operators.Bitwise;
+using Mellow.Script.Operators.Comparison;
+using Mellow.Script.Operators.Logical;
+using Mellow.Script.Values;
 
 namespace Mellow.Script.Operators.Arithmetic
 {
+    /// <summary>Precedence level: * / %. Each level derives from the next looser one.</summary>
     public interface IProduct : ISum
     {
     }

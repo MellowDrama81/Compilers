@@ -40,7 +40,7 @@ namespace Mellow.Script.Operators
 
         public static IValue Add(IValue left, IValue right)
         {
-            if (left is StringValue || right is StringValue)
+            if (left is StringValue || right is StringValue || left is CharacterValue || right is CharacterValue)
                 return new StringValue(left.AsString() + right.AsString());
 
             if (left is NumberValue || right is NumberValue)
@@ -144,6 +144,48 @@ namespace Mellow.Script.Operators
             return BooleanValue.From(left.AsBool() || right.AsBool());
         }
 
+        public static IValue Equal(IValue left, IValue right) => BooleanValue.From(AreEqual(left, right));
+
+        public static IValue NotEqual(IValue left, IValue right) => BooleanValue.From(!AreEqual(left, right));
+
+        public static IValue LessThan(IValue left, IValue right) => BooleanValue.From(Compare(left, right) < 0);
+
+        public static IValue LessThanOrEqual(IValue left, IValue right) => BooleanValue.From(Compare(left, right) <= 0);
+
+        public static IValue GreaterThan(IValue left, IValue right) => BooleanValue.From(Compare(left, right) > 0);
+
+        public static IValue GreaterThanOrEqual(IValue left, IValue right) => BooleanValue.From(Compare(left, right) >= 0);
+
+        private static bool IsNumeric(IValue value) => value is IntegerValue || value is NumberValue;
+
+        private static bool AreEqual(IValue left, IValue right)
+        {
+            // 1 == 1.0
+            if (IsNumeric(left) && IsNumeric(right))
+                return left is IntegerValue integerLeft && right is IntegerValue integerRight
+                    ? integerLeft.Value == integerRight.Value
+                    : left.AsDouble() == right.AsDouble();
+
+            return left.Equals(right);
+        }
+
+        private static int Compare(IValue left, IValue right)
+        {
+            if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
+                return integerLeft.Value.CompareTo(integerRight.Value);
+
+            if (IsNumeric(left) && IsNumeric(right))
+                return left.AsDouble().CompareTo(right.AsDouble());
+
+            if (left is StringValue stringLeft && right is StringValue stringRight)
+                return string.CompareOrdinal(stringLeft.Value, stringRight.Value);
+
+            if (left is CharacterValue characterLeft && right is CharacterValue characterRight)
+                return characterLeft.Value.CompareTo(characterRight.Value);
+
+            throw new Exception($"Cannot compare {left} and {right}");
+        }
+
         public static long AsLong(this IValue value)
         {
             if (value is IntegerValue integerValue)
@@ -187,10 +229,10 @@ namespace Mellow.Script.Operators
         public static bool AsBool(this IValue value)
         {
             if (value is IntegerValue integerValue)
-                return integerValue.Value > 0;
+                return integerValue.Value != 0;
 
             if (value is NumberValue numberValue)
-                return numberValue.Value > 0;
+                return numberValue.Value != 0 && !double.IsNaN(numberValue.Value);
 
             if (value is BooleanValue booleanValue)
                 return booleanValue.Value;
@@ -201,7 +243,8 @@ namespace Mellow.Script.Operators
             if (value is StringValue stringValue)
                 return stringValue.Value.Length > 0;
 
-            throw new Exception();
+            // Objects, lists, functions and characters are truthy.
+            return true;
         }
 
         public static string AsString(this IValue value)
@@ -223,6 +266,9 @@ namespace Mellow.Script.Operators
 
             if (value is StringValue stringValue)
                 return stringValue.Value;
+
+            if (value is CharacterValue characterValue)
+                return characterValue.Value.ToString();
 
             throw new Exception();
         }

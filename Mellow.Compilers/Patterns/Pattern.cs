@@ -50,7 +50,10 @@ namespace Mellow.Compilers.Patterns
         public static Rule Not(IEnumerable<Rule> rules) => Rule.Not(Rule.Any(rules));
         public static Rule Not(params Rule[] rules) => Rule.Not(Rule.Any(rules));
 
+        public static Pattern Except(Pattern pattern, Pattern excluded) => new ExceptPattern(pattern, excluded);
+
         public Pattern Repeat() => Repeat(this);
+        public Pattern Except(Pattern excluded) => Except(this, excluded);
         public Pattern Optional() => Optional(this);
         public Pattern Then(Pattern pattern) => Sequence(this, pattern);
         public Pattern Or(Pattern pattern) => Any(this, pattern);

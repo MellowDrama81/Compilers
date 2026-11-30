@@ -1,23 +1,17 @@
 ﻿using Mellow.Compilers;
+using Mellow.Script.Operators.Arithmetic;
+using Mellow.Script.Operators.Bitwise;
+using Mellow.Script.Operators.Comparison;
+using Mellow.Script.Operators.Logical;
 using Mellow.Script.Values;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Arithmetic
 {
-    public class Positive : UnaryOperation
+    public class Positive : UnaryOperation, IUnary
     {
         [Nonterminal]
-        public Positive([Literal("+")] Token op, IResolvable child) : base(op, child)
-        {
-        }
+        public Positive([Literal("+")] Token op, IUnary child) : base(op, child) { }
 
-        public override IValue Apply(IValue child)
-        {
-            throw new NotImplementedException();
-        }
+        public override IValue Apply(IValue child) => Operations.Positive(child);
     }
 }

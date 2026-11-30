@@ -18,9 +18,17 @@ namespace Mellow.Script
             public String() : base('"', Any(Not('"'), "\\\"").Repeat().Optional(), '"') { }
         }
 
-        public class Identifier : SequencePattern
+        public static readonly string[] Keywords =
         {
-            public Identifier() : base(Any('_', Letter), Repeat(Any('_', Letter, Digit)).Optional()) { }
+            "var", "function", "return", "if", "else", "while", "for",
+            "true", "false", "null", "undefined",
+        };
+
+        public class Identifier : Pattern
+        {
+            public Identifier() : base(
+                Sequence(Any('_', Letter), Repeat(Any('_', Letter, Digit)).Optional())
+                    .Except(Any(Keywords.Select(Literal)))) { }
         }
     }
 }

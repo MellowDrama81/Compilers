@@ -1,17 +1,17 @@
 ﻿using Mellow.Compilers;
+using Mellow.Compilers.Patterns;
 using Mellow.Script.Values;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public class Declaration : ExecutableResolvable, IAssignable
+    /// <summary>
+    /// <c>var name</c>. Usually the left side of an assignment: <c>var name = value</c>.
+    /// </summary>
+    public class Declaration : IResolvable, IAssignable
     {
+        // The whitespace after the keyword is required, so "variable" isn't read as "var iable".
         [Nonterminal]
-        public Declaration([Literal("var")] Token var, Token<Patterns.Identifier> name)
+        public Declaration([Literal("var")] Token var, [Pattern(typeof(WhitespacePattern))] Token gap, Token<Patterns.Identifier> name)
         {
             Var = var;
             Name = name;
@@ -25,11 +25,13 @@ namespace Mellow.Script
             context.Add(Name.Value, value);
         }
 
-        public override IValue Resolve(Context context)
+        public IValue Resolve(Context context)
         {
             IValue value = UndefinedValue.Instance;
             context.Add(Name.Value, value);
             return value;
         }
+
+        public override string ToString() => $"var {Name.Value}";
     }
 }

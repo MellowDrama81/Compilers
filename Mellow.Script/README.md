@@ -1,8 +1,6 @@
 # Mellow.Script
 
-A small JavaScript-like scripting language, built with [Mellow.Compilers](../Mellow.Compilers/README.md). It's both a real language under development and the main example of how to define a grammar with that library. Every syntax node is a class with a `[Nonterminal]` constructor, and the same classes evaluate themselves at runtime.
-
-The language is **a work in progress**: some constructs parse but aren't wired into the grammar yet. See [Current status](#current-status) for what works today.
+A small JavaScript-like scripting language, built with [Mellow.Compilers](../Mellow.Compilers/README.md). It's both a usable language and the main example of how to define a grammar with that library. Every syntax node is a class with a `[Nonterminal]` constructor, and the same classes evaluate themselves at runtime.
 
 ## Running a script
 
@@ -11,12 +9,18 @@ using Mellow.Compilers;
 using Mellow.Script;
 using Mellow.Script.Values;
 
-Block program = Parser.Parse<Block>("{ var a = 1; a += 2; return a; }");
+Block program = Parser.Parse<Block>(@"{
+    function fact(n) {
+        if (n <= 1) return 1;
+        return n * fact(n - 1);
+    }
+    return fact(5);
+}");
 
 Context context = new Context();
 program.Run(context);
 
-IValue result = context.Return;   // IntegerValue 3
+IValue result = context.Return;   // IntegerValue 120
 ```
 
 To evaluate a single expression, parse it as an `IResolvable` and call `Resolve`:
@@ -26,27 +30,58 @@ IResolvable expression = Parser.Parse<IResolvable>("(1 + 2) * 3");
 IValue value = expression.Resolve(new Context());   // IntegerValue 9
 ```
 
-Every node implements `ISourceNode`, which ignores whitespace, so spaces and newlines can go between any two tokens.
+Whitespace, including newlines, may appear between any two tokens.
 
 ## Language
 
-### Program structure
+### Statements
 
-| Construct | Syntax | Class |
+| Statement | Syntax |
+|---|---|
+| Block | `{ statements }` (may be empty). Each block is a new scope |
+| Expression | `expression;`, for example `a = 1;` or `f(x);` |
+| Variable declaration | `var name;` or `var name = value;` |
+| Return | `return value;` or `return;` |
+| Function declaration | `function name(a, b) { ... }` (no `;` needed) |
+| If | `if (condition) statement`, optionally followed by `else statement` |
+| While | `while (condition) statement` |
+| For | `for (initialiser; condition; step) statement` |
+| Empty | `;` |
+
+- In `if (a) if (b) x; else y;` the `else` belongs to the inner `if`, as in C and JavaScript. The grammar enforces this with `IClosedBlock`/`IOpenBlock`, so the parse isn't ambiguous.
+- All three parts of a `for` loop are required, and variables declared in the initialiser are scoped to the loop.
+- There's no `break` or `continue` yet. `return` exits loops.
+
+### Expressions
+
+From loosest to tightest binding. Each level is an interface deriving from the one above it:
+
+| Level (interface) | Operators | Associativity |
 |---|---|---|
-| Block | `{ statement... }` (at least one statement) | `Block` |
-| Statement | `executable ;` | `Statement` |
-| Nested block | `{ ... }` inside a block | `Block` |
-| Return | `return expression` | `Return` |
-| Variable declaration | `var name` | `Declaration` |
-| Assignment | `target = expression` | `Assign` |
-| Compound assignment | `+= -= *= /= %= &= \|= ^= <<= >>= &&= \|\|=` | `Operators/Assignment/*` |
-| Function declaration | `function name(a, b) { ... }` | `FunctionDeclaration` |
-| Function expression | `function(a, b) { ... }` | `FunctionInitialiser` |
+| `IResolvable` | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` `&&=` `\|\|=`, `? :` | right |
+| `ILogicalUnion` | `\|\|` | left |
+| `ILogicalIntersection` | `&&` | left |
+| `IBitwiseUnion` | `\|` | left |
+| `IBitwiseDifference` | `^` | left |
+| `IBitwiseIntersection` | `&` | left |
+| `IEquality` | `==` `!=` | left |
+| `IRelational` | `<` `>` `<=` `>=` | left |
+| `IShift` | `<<` `>>` | left |
+| `ISum` | `+` `-` | left |
+| `IProduct` | `*` `/` `%` | left |
+| `IUnary` | prefix `-` `+` `!` `~` | right |
+| `IPostfix` | calls `f(a, b)`, member access `a.b`, indexing `a[i]` | left |
+| `IFactor` | literals, variables, `( expression )`, `function(a) { ... }` | |
 
-Only things that do something can be statements: declarations, assignments, function declarations and `return`. A bare expression such as `1 + 2;` isn't a valid statement.
+This is the same order as C and JavaScript.
 
-`var a = 1` works because `Declaration` is assignable: it's an `Assign` whose left side is a declaration.
+- `&&` and `||` short-circuit and always return a boolean.
+- Arithmetic follows the usual numeric promotion: integer with integer gives an integer, and a number on either side gives a number (`1 + 1.5` is `2.5`).
+- `+` concatenates when either side is a string or a character.
+- `==` compares numbers by value (`1 == 1.0` is true), and other values with `Equals`.
+- `<`, `>`, `<=` and `>=` work on numbers, strings (ordinal) and characters.
+- Truthiness: `false`, `0`, `NaN`, `""`, `null` and `undefined` are falsy. Everything else is truthy.
+- The runtime rules live in [Operators/Operations.cs](Operators/Operations.cs).
 
 ### Literals
 
@@ -59,61 +94,27 @@ Only things that do something can be statements: declarations, assignments, func
 | Boolean | `true`, `false` | `BooleanValue` |
 | Null / undefined | `null`, `undefined` | `NullValue`, `UndefinedValue` |
 
-Identifiers start with a letter or `_`, followed by letters, digits or `_`.
+### Identifiers and keywords
 
-### Operators
+Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `for`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
 
-Expressions are layered by precedence using the interface hierarchy `IFactor : IProduct : ISum : IBitwiseDifference : IBitwiseUnion : IBitwiseIntersection : IResolvable`. Each binary operator takes its own level on the left and the next-higher level on the right, so they're left associative.
-
-From tightest to loosest binding:
-
-| Level (interface) | Operators |
-|---|---|
-| `IFactor` | literals, `( expression )` |
-| `IProduct` | `*` `/` |
-| `ISum` | `+` `-` |
-| `IBitwiseDifference` | `^` |
-| `IBitwiseUnion` | `\|` |
-| `IBitwiseIntersection` | `&` |
-
-Note that the bitwise operators bind in the **opposite order to C**: here `&` is the loosest. There are a few more quirks:
-
-- `^` can't be chained (`1 ^ 2 ^ 3` doesn't parse), because `BitwiseXor` doesn't implement `IBitwiseDifference`.
-- `<<` and `>>` take any expression on either side and aren't in the precedence chain yet.
-
-Arithmetic follows the usual numeric promotion: integer with integer gives an integer, and a number on either side gives a number (`1 + 1.5` is `2.5`). `+` with a string on either side concatenates. The runtime rules are in [Operators/Operations.cs](Operators/Operations.cs).
+`var`, `return` and named `function` declarations must be followed by whitespace, and so must `else` unless a `{` follows it. That's how `variable`, `returnValue` and `elsewhere` stay ordinary names rather than reading as `var iable` or `return Value`. A consequence is that `return(x)` must be written `return (x)`.
 
 ### Scope and functions
 
-- Each `Block` creates a new `Context` whose parent is the enclosing one. Lookups walk up the chain.
-- Variables must be declared with `var` before you assign to them. Assigning to an undeclared name throws `"<name> does not exist"`, and declaring the same name twice in one scope throws `"<name> already declared"`.
-- `return` stops the current block and every enclosing block, and stores the value in `Context.Return`.
-- A function captures the `Context` it was defined in. When called, it binds its named parameters, plus an `args` list holding all the arguments, and returns the `return` value, or `null` if there isn't one.
-
-## Current status
-
-Checked by parsing and running each example:
-
-| Works | Doesn't work yet |
-|---|---|
-| `1 + 2 * 3`, `(1 + 2) * 3`, `10 - 4 - 3` | Variables inside arithmetic: `return a + 1;` (`Variable` isn't an `IFactor`) |
-| `2.5 * 2`, `"a" + "b"`, `6 & 3`, `1 << 2` | Unary operators in expressions: `-3 + 1`, `!x`, `~x` |
-| `1 + 1.5`, `1 \| 2 & 3` | Chained xor: `1 ^ 2 ^ 3` |
-| `{ return 1 + 2; }` | Logical operators: `true && false`, `a \|\| b` |
-| `{ var a = 1; return a; }` | Ternary: `c ? 1 : 2` |
-| `{ var a = 1; a += 2; return a; }` | Empty block `{}`, and functions with no parameters `function() {...}` |
-| Nested blocks, function declarations and expressions | Calling functions, property access (`a.b`), indexing (`a[0]`) |
-| | Expression statements (`1 + 2;`), control flow (`if`, `while`, `for`) |
-
-Most of these are grammar wiring rather than missing runtime support. For example, `Operations.LogicalAnd` and `Negative` exist, but nothing connects them to the precedence chain yet. Fixing them is mostly a matter of making the node classes implement the right interfaces.
+- Each `Block` creates a new `Context` whose parent is the enclosing one. Lookups walk up the chain, and looking up an unknown name gives `undefined`.
+- Assigning to an undeclared name throws `"<name> does not exist"`, and declaring a name twice in one scope throws `"<name> already declared"`.
+- `return` stops every enclosing block and loop, and stores the value in `Context.Return`.
+- A function captures the scope it was defined in. When called, it binds its named parameters, plus an `args` list holding all the arguments, and returns the `return` value, or `null` if there isn't one.
+- In `obj.method(x)`, `obj` is passed as `this`, and its members can be read by name inside the function.
 
 ## Values and runtime
 
-Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which supports equality and indexing by key (`value[key]`).
+Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which supports equality and indexing by key (`value[key]`, which is what `a.b` and `a[i]` use).
 
 | Type | Notes |
 |---|---|
-| `IntegerValue`, `NumberValue`, `StringValue`, `CharacterValue`, `BooleanValue` | Primitives |
+| `IntegerValue`, `NumberValue`, `StringValue`, `CharacterValue`, `BooleanValue` | Primitives. Strings support `.length` and `[index]` |
 | `NullValue.Instance`, `UndefinedValue.Instance` | Singletons |
 | `ListValue` | Indexed list, with `length` |
 | `ObjectValue` | Key/value object with a prototype |
@@ -124,34 +125,46 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 
 ## Calling C# from scripts (`External`)
 
-`Mellow.Script.External` exposes .NET objects to scripts:
-
-- **`ValueWrapper.Wrap(object)` / `Unwrap(IValue)`** convert between .NET values and script values. Integral types become `IntegerValue`, `float`/`double` become `NumberValue`, and strings, chars and bools map directly. Anything else is wrapped in an `ObjectWrapper`.
-- **`ObjectWrapper`** wraps a .NET object. `Get(name)` returns a public property's value or a `MethodWrapper` for a public method, and `Set(name, value)` writes a public property. Property sets are type-checked, and integers and numbers are converted to the property's numeric type. The members of each type are reflected once and cached.
-- **`MethodWrapper`** represents every overload of a method. `Call(thisValue, arguments)` handles the overloads like this:
-  - picks the applicable overload, preferring ones that need fewer optional parameters filled in;
-  - breaks ties by specificity: `long` over `int` over `double` over `float` for integer arguments, more derived types over base types, `T` over `T?`;
-  - converts the arguments, fills in optional parameters with their defaults, invokes the method and wraps the result (`void` methods return `undefined`);
-  - throws if no overload fits or the call is ambiguous. If the method itself throws, that exception is rethrown as is.
-  - `params` arrays, `ref`/`out` parameters and generic methods aren't supported yet.
+Put a .NET object into the context and scripts can use its public properties and methods:
 
 ```csharp
-var wrapper = new ObjectWrapper(new StringBuilder());
-var append = (MethodWrapper)wrapper.Get("Append");
-append.Call(wrapper, [new StringValue("hi")]);
+var builder = new StringBuilder();
+var context = new Context();
+context.Add("sb", ValueWrapper.Wrap(builder));
+
+Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").Run(context);
+// builder.ToString() == "hi 42", context.Return == 5
 ```
 
-`Prototypes` holds the wrapped prototype objects for each primitive kind (`Prototypes.String`, `Prototypes.Integer` and so on). Script syntax can't call any of this yet (see [Current status](#current-status)). For now it's used from C#.
+- **`ValueWrapper.Wrap(object)` / `Unwrap(IValue)`** convert between .NET values and script values. Integral types become `IntegerValue`, `float`/`double` become `NumberValue`, and strings, chars and bools map directly. Anything else is wrapped in an `ObjectWrapper`.
+- **`ObjectWrapper`** exposes an object's public properties (read and write, with type checks and numeric conversion) and public methods. The members of each type are reflected once and cached.
+- **`MethodWrapper`** represents every overload of a method. When called, it:
+  - picks the best overload, preferring ones that need fewer optional parameters filled in;
+  - breaks ties by specificity: `long` over `int` over `double` over `float` for integer arguments, more derived types over base types, `T` over `T?`;
+  - converts the arguments, invokes the method and wraps the result (`void` methods return `undefined`);
+  - throws if no overload fits or the call is ambiguous. If the method itself throws, that exception is rethrown as is;
+  - doesn't yet support `params` arrays, `ref`/`out` parameters or generic methods.
+
+`Prototypes` holds the wrapped prototype objects for each primitive kind (`Prototypes.String`, `Prototypes.Integer` and so on).
+
+## Limitations
+
+- No `break`/`continue`, `do`/`while`, `switch`, exceptions, or object and array literals (`{a: 1}`, `[1, 2]`). Lists and objects can only come from C#.
+- `for` needs all three clauses.
+- Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
+- Parse errors only report "Not complete", with no position.
 
 ## Source layout
 
 | Path | Contents |
 |---|---|
-| `Patterns.cs` | Token patterns: `Identifier`, `Number`, `String`, `Character` |
-| `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
-| `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs`, `Variable.cs`, `Brackets.cs` | Statements and basic expressions |
+| `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`) and the keyword list |
+| `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IPostfix.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
+| `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
+| `ControlFlow/` | `if`/`else`, `while` and `for` |
+| `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
-| `Operators/` | Arithmetic, bitwise, logical, assignment, unary and ternary nodes, plus `Operations.cs` (runtime semantics) |
+| `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function expressions |
 | `Values/` | Runtime value types |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |

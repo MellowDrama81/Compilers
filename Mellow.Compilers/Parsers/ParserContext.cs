@@ -27,12 +27,48 @@ namespace Mellow.Compilers.Parsers
         public int Index { get; }
         public char Character { get; }
 
+        /// <summary>Every parser written for this character, children before parents where there's no cycle.</summary>
+        public List<BaseParser> Written { get; } = new List<BaseParser>();
+
+        /// <summary>
+        /// Recomputes the status of every parser written for this character, as a least fixpoint.
+        /// </summary>
+        /// <remarks>
+        /// Left-recursive rules make the parser graph cyclic (e.g. ISum → Addition → ISum), which causes two problems
+        /// if each parser's status is simply computed once during the write:
+        /// <list type="bullet">
+        /// <item>A parser reached again through a cycle is skipped, so its parent sees the placeholder status it was
+        /// reset to rather than its final one. Whether "1 + 2 + 3" completes would then depend on traversal order.</item>
+        /// <item>A cycle can keep itself "valid" with nothing real behind it (ISum is valid because Addition is, which
+        /// is valid because its first operand, ISum, is). Such parsers would never die, and the number of live parsers
+        /// would grow with the input.</item>
+        /// </list>
+        /// Starting every parser at Invalid and raising statuses until nothing changes means a status only holds if
+        /// it's grounded in a token matcher. Statuses only move up, so this terminates.
+        /// </remarks>
+        public void SettleStatuses()
+        {
+            foreach (BaseParser parser in Written)
+                parser.ResetStatus();
+
+            bool changed = true;
+            while (changed)
+            {
+                changed = false;
+                foreach (BaseParser parser in Written)
+                    changed |= parser.RefreshStatus();
+            }
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<ParameterInfo, (string? Literal, Type? PatternType, string? Separator)> parameterAttributes = new();
+
         public BaseParser GetParser(ParameterInfo parameter, TypeSet ignore)
         {
-            LiteralAttribute? literalAttribute = parameter.GetCustomAttribute<LiteralAttribute>();
-            PatternAttribute? patternAttribute = parameter.GetCustomAttribute<PatternAttribute>();
-            SeparatorAttribute? separatorAttribute = parameter.GetCustomAttribute<SeparatorAttribute>();
-            return GetParser(literalAttribute?.Value, patternAttribute?.PatternType, separatorAttribute?.Value, parameter.ParameterType, ignore);
+            (string? literal, Type? patternType, string? separator) = parameterAttributes.GetOrAdd(parameter, parameter => (
+                parameter.GetCustomAttribute<LiteralAttribute>()?.Value,
+                parameter.GetCustomAttribute<PatternAttribute>()?.PatternType,
+                parameter.GetCustomAttribute<SeparatorAttribute>()?.Value));
+            return GetParser(literal, patternType, separator, parameter.ParameterType, ignore);
         }
 
         public BaseParser GetParser(string? literal, Type? patternType, string? separatorLiteral, Type type, TypeSet ignore)

@@ -51,10 +51,22 @@ namespace Mellow.Compilers.Parsers
             foreach (BaseParser child in Children)
                 child.Write(context);
             Status = DetermineStatus();
+            context.Written.Add(this);
             //indent--;
             //Console.WriteLine($"{INDENT}{this} ({ID}): {context.Index} '{context.Character}' - After: Status:{Status}");
         }
 
-        public abstract object Read();        
+        public abstract object Read();
+
+        internal void ResetStatus() => Status = ParserStatus.Invalid;
+
+        /// <summary>Recomputes <see cref="Status"/> from the children's current statuses. Returns true if it changed.</summary>
+        internal bool RefreshStatus()
+        {
+            ParserStatus status = DetermineStatus();
+            if (status == Status) return false;
+            Status = status;
+            return true;
+        }
     }
 }

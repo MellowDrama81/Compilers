@@ -1,38 +1,38 @@
 ﻿using Mellow.Compilers;
+using Mellow.Compilers.Patterns;
 using Mellow.Script.Values;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public class FunctionDeclaration : ExecutableResolvable
+    /// <summary><c>function name(a, b) { ... }</c>. Declares <c>name</c> in the current scope. No trailing <c>;</c> needed.</summary>
+    public class FunctionDeclaration : IClosedBlock
     {
         [Nonterminal]
-        public FunctionDeclaration([Literal("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Separator(",")] Multiple<Token<Patterns.Identifier>, Token> argumentNames, [Literal(")")] Token rightBracket, Block body)
+        public FunctionDeclaration([Literal("function")] Token keyword, [Pattern(typeof(WhitespacePattern))] Token gap, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<Token<Patterns.Identifier>> parameters, [Literal(")")] Token rightBracket, Block body)
         {
             Keyword = keyword;
             Name = name;
-            LeftBracket = leftBracket;
-            ArgumentNames = argumentNames;
-            RightBracket = rightBracket;
+            Parameters = parameters.Select(parameter => parameter.Value).ToArray();
+            Body = body;
+        }
+
+        [Nonterminal]
+        public FunctionDeclaration([Literal("function")] Token keyword, [Pattern(typeof(WhitespacePattern))] Token gap, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+        {
+            Keyword = keyword;
+            Name = name;
+            Parameters = Array.Empty<string>();
             Body = body;
         }
 
         public Token Keyword { get; }
         public Token<Patterns.Identifier> Name { get; }
-        public Token LeftBracket { get; }
-        public Multiple<Token<Patterns.Identifier>, Token> ArgumentNames { get; }
-        public Token RightBracket { get; }
+        public IReadOnlyList<string> Parameters { get; }
         public Block Body { get; }
 
-        public override IValue Resolve(Context context)
+        public void Run(Context context)
         {
-            FunctionValue function = new FunctionValue(context, ArgumentNames.Select(token => token.Value), Body);
-            context.Add(Name.Value, function);
-            return function;
+            context.Add(Name.Value, new FunctionValue(context, Parameters, Body));
         }
     }
 }

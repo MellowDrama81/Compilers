@@ -9,19 +9,11 @@ namespace Mellow.Compilers.Utility
 {
     public static class Caster
     {
-        private static readonly Dictionary<Type, ICaster> casters = new Dictionary<Type, ICaster>();
+        // Shared by every parse, which may run on different threads.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, ICaster> casters = new();
 
-        public static ICaster GetCaster(Type type)
-        {
-            if (!casters.TryGetValue(type, out ICaster? caster))
-            {
-                Type casterType = typeof(Caster<>).MakeGenericType(type);
-                caster = (ICaster)Activator.CreateInstance(casterType)!;
-                casters.Add(type, caster);
-            }
-
-            return caster;
-        }
+        public static ICaster GetCaster(Type type) =>
+            casters.GetOrAdd(type, type => (ICaster)Activator.CreateInstance(typeof(Caster<>).MakeGenericType(type))!);
 
         public static object Cast(Type type, object obj) => GetCaster(type).Cast(obj);
 

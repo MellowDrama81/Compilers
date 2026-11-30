@@ -19,8 +19,7 @@ namespace Mellow.Compilers.Parsers
         private static IEnumerable<ConstructorParser> GetParsers(Type type, IEnumerable<ConstructorInfo> constructors)
             => constructors.Select(constructor => new ConstructorParser(type, constructor));
 
-        private static IEnumerable<ConstructorInfo> GetConstructors(Type type) => type.GetConstructors()
-            .Where(constructor => constructor.GetCustomAttribute<NonterminalAttribute>() is not null);
+        private static IEnumerable<ConstructorInfo> GetConstructors(Type type) => ParserHelpers.GetNonterminalConstructors(type);
 
         public Type Type { get; }
 

@@ -15,7 +15,7 @@ namespace Mellow.Script.Values
             Body = body;
         }
 
-        public IValue this[IValue key] { get => throw new NotImplementedException(); set => throw new NotImplementedException(); }
+        public IValue this[IValue key] { get => UndefinedValue.Instance; set => throw new Exception("Functions have no settable properties"); }
 
         public IReadOnlyList<string> ArgumentNames { get; }
         public Context Context { get; }
@@ -23,7 +23,7 @@ namespace Mellow.Script.Values
 
         public IValue Call(IValue ThisValue, IEnumerable<IValue> arguments)
         {
-            Context innerContext = new Context(Context);
+            Context innerContext = new Context(Context, ThisValue);
             
             ListValue argumentList = new ListValue(arguments);
 
@@ -41,9 +41,6 @@ namespace Mellow.Script.Values
             return innerContext.Return ?? NullValue.Instance;
         }
 
-        public bool Equals(IValue? other)
-        {
-            throw new NotImplementedException();
-        }
+        public bool Equals(IValue? other) => ReferenceEquals(this, other);
     }
 }

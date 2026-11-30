@@ -2,7 +2,12 @@
 
 xUnit test project for [Mellow.Compilers](../Mellow.Compilers/README.md), the grammar and parser library.
 
-The test classes (`ChainTests`, `MatchersTests`, `ParsersTests`, `PatternsTests`, `RulesTests`, `UtilityTests`) mirror the library's folders, but at the moment they're **empty placeholders**. The library is currently exercised through the grammar tests in [Mellow.Script.Tests](../Mellow.Script.Tests/README.md).
+| File | Covers |
+|---|---|
+| `GrammarTests.cs` | A self-contained calculator grammar: precedence, chains of left-recursive rules, incremental parsing, incomplete input, long input (regression test for exponential and quadratic slowdowns), separated lists (including the empty-list constructor and trailing separators), and `Except` patterns |
+| `ChainTests`, `MatchersTests`, `ParsersTests`, `PatternsTests`, `RulesTests`, `UtilityTests` | Empty placeholders that mirror the library's folders |
+
+The larger Mellow.Script grammar in [Mellow.Script.Tests](../Mellow.Script.Tests/README.md) exercises the library too.
 
 ## Running
 

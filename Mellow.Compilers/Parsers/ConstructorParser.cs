@@ -1,4 +1,5 @@
-﻿using Mellow.Compilers.Chains;
+﻿using System.Collections.Concurrent;
+using Mellow.Compilers.Chains;
 using Mellow.Compilers.Extensions;
 using Mellow.Compilers.Matchers;
 using System;
@@ -18,7 +19,19 @@ namespace Mellow.Compilers.Parsers
         private IndexedParser[]? parsers;
         private TypeSet ignore;
 
+        // Reflection results per constructor, shared by every ConstructorParser created for it.
+        private static readonly ConcurrentDictionary<(Type, ConstructorInfo), (TypeSet Ignore, ParameterInfo[] Parameters)> constructorInfo = new();
+
         public ConstructorParser(Type type, ConstructorInfo constructor)
+        {
+            (ignore, parameters) = constructorInfo.GetOrAdd((type, constructor), key => (GetIgnore(key.Item1, key.Item2), key.Item2.GetParameters()));
+
+            Type = type;
+            Constructor = constructor;
+            parsers = null;
+        }
+
+        private static TypeSet GetIgnore(Type type, ConstructorInfo constructor)
         {
             Type[] interfaces = type.GetInterfaces();
 
@@ -32,13 +45,7 @@ namespace Mellow.Compilers.Parsers
                 .Where(iface => iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IIgnore<>))
                 .Select(iface => iface.GetGenericArguments()[0]);
 
-            ignore = new TypeSet(ignoreFromAttributes.Concat(ignoreFromInterfaces));
-
-            Type = type;
-            Constructor = constructor;
-
-            parameters = constructor.GetParameters();
-            parsers = null;
+            return new TypeSet(ignoreFromAttributes.Concat(ignoreFromInterfaces));
         }
 
         public Type Type { get; }
@@ -54,7 +61,12 @@ namespace Mellow.Compilers.Parsers
             }
             else
             {
-                parsers = GetParsers(parsers, context).ToArray();
+                // Paths that reach the same child parser (cached per type and position) at the same parameter have
+                // identical futures, e.g. when whitespace could belong to this rule or to its parent. Keep only the
+                // first; otherwise the number of paths grows exponentially with the input.
+                parsers = GetParsers(parsers, context)
+                    .DistinctBy(parser => (parser.Parser, parser.Index, parser.Ignore))
+                    .ToArray();
             }
         }
 

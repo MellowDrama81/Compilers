@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Operators.Assignment
 {
-    public abstract class OperationAssign : ExecutableResolvable
+    public abstract class OperationAssign : IResolvable
     {
         public OperationAssign(IAssignableResolvable left, Token op, IResolvable right)
         {
@@ -23,7 +23,7 @@ namespace Mellow.Script.Operators.Assignment
 
         public abstract IValue Apply(IValue left, IValue right);
 
-        public override IValue Resolve(Context context)
+        public IValue Resolve(Context context)
         {
             IValue left = Left.Resolve(context);
             IValue right = Right.Resolve(context);

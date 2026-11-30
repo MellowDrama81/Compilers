@@ -14,7 +14,8 @@ namespace Mellow.Compilers.Parsers
 
         public Token Build(int index, string value) => new Token(index, value);
 
-        private static readonly Dictionary<Type, ITokenBuilder> tokenBuilders = new Dictionary<Type, ITokenBuilder>();
+        // Shared by every parse, which may run on different threads.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, ITokenBuilder> tokenBuilders = new();
 
         public static TokenBuilder Default { get; } = new TokenBuilder();
 
@@ -22,14 +23,8 @@ namespace Mellow.Compilers.Parsers
         {
             if (patternType is null) return Default;
 
-            if (!tokenBuilders.TryGetValue(patternType, out ITokenBuilder? tokenBuilder))
-            {
-                Type tokenBuilderType = typeof(PatternTokenBuilder<>).MakeGenericType(patternType);
-                tokenBuilder = (ITokenBuilder)Activator.CreateInstance(tokenBuilderType)!;
-                tokenBuilders.Add(patternType, tokenBuilder);
-            }
-
-            return tokenBuilder;
+            return tokenBuilders.GetOrAdd(patternType, patternType =>
+                (ITokenBuilder)Activator.CreateInstance(typeof(PatternTokenBuilder<>).MakeGenericType(patternType))!);
         }
 
         private class PatternTokenBuilder<T> : ITokenBuilder where T : IPattern

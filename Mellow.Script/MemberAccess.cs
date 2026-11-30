@@ -1,0 +1,29 @@
+using Mellow.Compilers;
+using Mellow.Script.Values;
+
+namespace Mellow.Script
+{
+    /// <summary>Property access: <c>obj.name</c>. Can be assigned to.</summary>
+    public class MemberAccess : IPostfix, IAssignableResolvable
+    {
+        [Nonterminal]
+        public MemberAccess(IPostfix target, [Literal(".")] Token dot, Token<Patterns.Identifier> name)
+        {
+            Target = target;
+            Dot = dot;
+            Name = name;
+            Key = new StringValue(name.Value);
+        }
+
+        public IPostfix Target { get; }
+        public Token Dot { get; }
+        public Token<Patterns.Identifier> Name { get; }
+        public StringValue Key { get; }
+
+        public IValue Resolve(Context context) => Target.Resolve(context)[Key];
+
+        public void Assign(Context context, IValue value) => Target.Resolve(context)[Key] = value;
+
+        public override string ToString() => $"{Target}.{Name.Value}";
+    }
+}

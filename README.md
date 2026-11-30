@@ -19,9 +19,9 @@ IExpression expression = Parser.Parse<IExpression>("1 + 2 * 3");
 | Project | What it is |
 |---|---|
 | [Mellow.Compilers](Mellow.Compilers/README.md) | The parser library: attributes, tokens, patterns and the parsing engine. **Start here.** |
-| [Mellow.Script](Mellow.Script/README.md) | A JavaScript-like scripting language whose grammar and interpreter are written with Mellow.Compilers. Also handles calling .NET code from scripts. Work in progress. |
+| [Mellow.Script](Mellow.Script/README.md) | A JavaScript-like scripting language (expressions, functions, `if`/`while`/`for`) whose grammar and interpreter are written with Mellow.Compilers. Scripts can call .NET objects. |
 | [Mellow.Compilers.Cli](Mellow.Compilers.Cli/README.md) | A console scratchpad for trying and debugging grammars |
-| [Mellow.Compilers.Tests](Mellow.Compilers.Tests/README.md) | Unit tests for the library (placeholders so far) |
+| [Mellow.Compilers.Tests](Mellow.Compilers.Tests/README.md) | Tests for the parser engine, using a small calculator grammar |
 | [Mellow.Script.Tests](Mellow.Script.Tests/README.md) | Tests for the scripting language and .NET interop |
 
 Dependencies run one way: `Cli → Mellow.Script → Mellow.Compilers`.
