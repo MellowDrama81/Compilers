@@ -50,6 +50,30 @@ namespace Mellow.Script
             public Gap() : base(Repeat(Any(WhitespaceCharacter, new LineComment(), new BlockComment()))) { }
         }
 
+        /// <summary>
+        /// A regular expression literal: <c>/pattern/flags</c>. The pattern may contain escapes (<c>\/</c>) and character
+        /// classes, in which <c>/</c> needn't be escaped (<c>[/]</c>). It can't be empty or start with <c>*</c>, so it never
+        /// clashes with <c>//</c> or <c>/* */</c> comments.
+        /// </summary>
+        /// <remarks>
+        /// Unlike JavaScript, no special lexer rule is needed to tell this apart from division: the grammar never puts
+        /// two expressions side by side, so a regex can only appear where an operand is expected, and division only
+        /// where an operator is.
+        /// </remarks>
+        public class RegularExpression : SequencePattern
+        {
+            public RegularExpression() : base(
+                '/',
+                Any(Not('/', '\\', '[', '\n', '*'), Escape(), Class()),
+                Any(Not('/', '\\', '[', '\n'), Escape(), Class()).Repeat().Optional(),
+                '/',
+                Letters.Optional()) { }
+
+            private static Pattern Escape() => Sequence('\\', Not('\n'));
+
+            private static Pattern Class() => Sequence('[', Any(Not(']', '\\', '\n'), Escape()).Repeat().Optional(), ']');
+        }
+
         public static readonly string[] Keywords =
         {
             "var", "function", "return", "if", "else", "while", "do", "for", "break", "continue",

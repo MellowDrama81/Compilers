@@ -1,5 +1,7 @@
-using Mellow.Script.Operators;
+﻿using Mellow.Script.Operators;
 using Mellow.Script.Values;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Mellow.Script.Builtins
 {
@@ -39,14 +41,51 @@ namespace Mellow.Script.Builtins
                 if (start > end) (start, end) = (end, start);
                 return new StringValue(text[start..end]);
             }),
+            // The separator may be a string or a regular expression; the optional second argument limits the count.
             Method("split", (text, args) =>
             {
-                if (Arguments.IsMissing(args, 0)) return new ListValue(new IValue[] { new StringValue(text) });
-                string separator = Search(args);
-                IEnumerable<string> parts = separator.Length == 0
-                    ? text.Select(character => character.ToString())
-                    : text.Split(separator);
-                return new ListValue(parts.Select(part => (IValue)new StringValue(part)));
+                List<string?> parts;
+                if (Arguments.IsMissing(args, 0)) parts = new List<string?> { text };
+                else if (Arguments.Get(args, 0) is RegexValue regex) parts = SplitByRegex(text, regex);
+                else
+                {
+                    string separator = Search(args);
+                    parts = (separator.Length == 0
+                        ? text.Select(character => character.ToString())
+                        : text.Split(separator)).ToList<string?>();
+                }
+
+                int limit = Arguments.IsMissing(args, 1) ? int.MaxValue : Math.Max(0, Arguments.Integer(args, 1, 0));
+                return new ListValue(parts.Take(limit).Select(part => part is null ? UndefinedValue.Instance : (IValue)new StringValue(part)));
+            }),
+
+            // Regular expression searches. A string argument is used as a pattern, as in JavaScript.
+            Method("search", (text, args) =>
+            {
+                Match match = ToRegex(Arguments.Get(args, 0)).Regex.Match(text);
+                return new IntegerValue(match.Success ? match.Index : -1);
+            }),
+            // Without the g flag: the first match, like exec. With it: every matched string. null if nothing matches.
+            Method("match", (text, args) =>
+            {
+                RegexValue regex = ToRegex(Arguments.Get(args, 0));
+                if (!regex.Global)
+                {
+                    Match? first = regex.Exec(text);
+                    return first is null ? NullValue.Instance : regex.MatchArray(first, text);
+                }
+
+                regex.LastIndex = 0;
+                IValue[] all = regex.Regex.Matches(text).Select(match => (IValue)new StringValue(match.Value)).ToArray();
+                return all.Length == 0 ? NullValue.Instance : new ListValue(all);
+            }),
+            // Every match, as a list of match results (JavaScript returns an iterator). Needs the g flag.
+            Method("matchAll", (text, args) =>
+            {
+                RegexValue regex = ToRegex(Arguments.Get(args, 0), defaultFlags: "g");
+                if (!regex.Global) throw new Exception("matchAll needs a regular expression with the g flag");
+                return new ListValue(regex.Regex.Matches(text, Math.Min(regex.LastIndex, text.Length))
+                    .Select(match => (IValue)regex.MatchArray(match, text)).ToArray());
             }),
 
             // Transforming
@@ -63,19 +102,26 @@ namespace Mellow.Script.Builtins
                 if (count < 0) throw new Exception("repeat count must not be negative");
                 return new StringValue(string.Concat(Enumerable.Repeat(text, count)));
             }),
-            // Replaces the first occurrence only, as in JavaScript. Use replaceAll for every occurrence.
+            // The search may be a string (first occurrence only) or a regular expression (every match with the g flag).
+            // The replacement may be text, in which $&, $1, $<name>, $`, $' and $$ are expanded, or a function called
+            // as (match, group1, ..., index, input[, groups]), as in JavaScript.
             Method("replace", (text, args) =>
             {
-                string search = Search(args);
-                string replacement = Arguments.Text(args, 1, "undefined");
-                int index = text.IndexOf(search, StringComparison.Ordinal);
-                return new StringValue(index < 0 ? text : text[..index] + replacement + text[(index + search.Length)..]);
+                IValue replacement = Arguments.Get(args, 1);
+                if (Arguments.Get(args, 0) is RegexValue regex)
+                    return new StringValue(ReplaceByRegex(text, regex, replacement, all: regex.Global));
+                return new StringValue(ReplaceText(text, Search(args), replacement, all: false));
             }),
+            // Like replace, but every occurrence. A regular expression must have the g flag, as in JavaScript.
             Method("replaceAll", (text, args) =>
             {
-                string search = Search(args);
-                if (search.Length == 0) throw new Exception("replaceAll needs a non-empty search string");
-                return new StringValue(text.Replace(search, Arguments.Text(args, 1, "undefined"), StringComparison.Ordinal));
+                IValue replacement = Arguments.Get(args, 1);
+                if (Arguments.Get(args, 0) is RegexValue regex)
+                {
+                    if (!regex.Global) throw new Exception("replaceAll needs a regular expression with the g flag");
+                    return new StringValue(ReplaceByRegex(text, regex, replacement, all: true));
+                }
+                return new StringValue(ReplaceText(text, Search(args), replacement, all: true));
             }),
             Method("concat", (text, args) => new StringValue(text + string.Concat(args.Select(argument => argument.AsString())))),
         }.ToDictionary(method => method.Name);
@@ -90,6 +136,93 @@ namespace Mellow.Script.Builtins
                 implementation((thisValue as StringValue)?.Value ?? throw new Exception($"{name} called on something that isn't a string"), args));
 
         private static string Search(IReadOnlyList<IValue> args) => Arguments.Text(args, 0, "undefined");
+
+        private static RegexValue ToRegex(IValue value, string defaultFlags = "") => value switch
+        {
+            RegexValue regex => regex,
+            UndefinedValue => new RegexValue("(?:)", defaultFlags),
+            _ => new RegexValue(value.AsString(), defaultFlags),
+        };
+
+        private static string ReplaceByRegex(string text, RegexValue regex, IValue replacement, bool all)
+        {
+            if (!all)
+            {
+                Match? match = regex.Exec(text);
+                if (match is null) return text;
+                return text[..match.Index] + regex.Replacement(match, text, replacement) + text[(match.Index + match.Length)..];
+            }
+
+            regex.LastIndex = 0;
+            return regex.Regex.Replace(text, match => regex.Replacement(match, text, replacement));
+        }
+
+        private static string ReplaceText(string text, string search, IValue replacement, bool all)
+        {
+            StringBuilder result = new StringBuilder();
+            int position = 0;
+            while (position <= text.Length)
+            {
+                int index = text.IndexOf(search, position, StringComparison.Ordinal);
+                if (index < 0) break;
+
+                IValue[] groups = { new StringValue(search) };
+                result.Append(text, position, index - position)
+                      .Append(RegexValue.Replacement(groups, index, text, UndefinedValue.Instance, replacement));
+
+                if (search.Length == 0)
+                {
+                    // An empty search matches between every character: "ab".replaceAll("", "-") is "-a-b-".
+                    if (index < text.Length) result.Append(text[index]);
+                    position = index + 1;
+                }
+                else
+                {
+                    position = index + search.Length;
+                }
+
+                if (!all) break;
+            }
+
+            if (position <= text.Length) result.Append(text, position, text.Length - position);
+            return result.ToString();
+        }
+
+        /// <summary>
+        /// Splits at each match of <paramref name="regex"/>, following JavaScript: captured groups are included in the
+        /// result (undefined for one that didn't take part), and an empty match doesn't split at the very start or end.
+        /// </summary>
+        private static List<string?> SplitByRegex(string text, RegexValue regex)
+        {
+            if (text.Length == 0)
+                return regex.Regex.Match(text) is { Success: true } ? new List<string?>() : new List<string?> { "" };
+
+            List<string?> parts = new List<string?>();
+            int previousEnd = 0, position = 0;
+            while (position < text.Length)
+            {
+                Match match = regex.Regex.Match(text, position);
+                if (!match.Success || match.Index >= text.Length) break;
+
+                int end = match.Index + match.Length;
+                if (end == previousEnd)
+                {
+                    // An empty match right where the last piece ended doesn't split again.
+                    position = match.Index + 1;
+                    continue;
+                }
+
+                parts.Add(text[previousEnd..match.Index]);
+                for (int group = 1; group <= regex.GroupCount; group++)
+                    parts.Add(match.Groups[group].Success ? match.Groups[group].Value : null);
+
+                previousEnd = end;
+                position = match.Length == 0 ? end + 1 : end;
+            }
+
+            parts.Add(text[previousEnd..]);
+            return parts;
+        }
 
         private static string Pad(string text, IReadOnlyList<IValue> args, bool atStart)
         {

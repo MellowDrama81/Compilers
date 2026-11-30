@@ -1,4 +1,4 @@
-using Mellow.Script.External;
+﻿using Mellow.Script.External;
 using Mellow.Script.Operators;
 using Mellow.Script.Values;
 using System.Globalization;
@@ -158,6 +158,8 @@ namespace Mellow.Script.Builtins
                     case StringValue text: return Quote(text.Value);
                     case CharacterValue character: return Quote(character.Value.ToString());
                     case ListValue list: return WriteList(list, indent);
+                    // As in JavaScript, a regular expression has no enumerable properties.
+                    case RegexValue: return "{}";
                     case ObjectValue obj:
                         return WriteObject(obj, indent, obj.OwnProperties.Select(property => (KeyText(property.Key), property.Key)));
                     case ObjectWrapper wrapper:

@@ -10,6 +10,12 @@ namespace Mellow.Script.Values
     {
         private readonly List<IValue> values = new List<IValue>();
 
+        /// <summary>
+        /// Named properties besides the elements, such as <c>index</c> and <c>groups</c> on a regular expression match.
+        /// They're read-only and aren't printed.
+        /// </summary>
+        internal Dictionary<string, IValue>? Extra { get; set; }
+
         /// <summary>The underlying elements, for built-in methods that change the list in place.</summary>
         internal List<IValue> Items => values;
 
@@ -34,6 +40,8 @@ namespace Mellow.Script.Values
                         case "length":
                             return new IntegerValue(values.Count);
                     }
+
+                    if (Extra is not null && Extra.TryGetValue(stringKey.Value, out IValue? extra)) return extra;
 
                     return Builtins.ArrayMethods.Get(stringKey.Value);
                 }

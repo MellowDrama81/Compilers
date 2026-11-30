@@ -158,6 +158,7 @@ Strings and characters support the escapes `\n`, `\r`, `\t`, `\b`, `\f`, `\v`, `
 | Null / undefined | `null`, `undefined` | `NullValue`, `UndefinedValue` |
 | Array | `[1, "two", x + 3]`, `[]` | `ListValue` |
 | Object | `{ name: "Ann", "full name": x, 1: true }`, `{}` | `ObjectValue` |
+| Regular expression | `/ab+c/gi` (see [Regular expressions](#regular-expressions)) | `RegexValue` |
 
 Array and object literals:
 - Accept a trailing comma: `[1, 2,]`.
@@ -218,20 +219,19 @@ return words.filter(function(w) { return w.length > 3; }).map(function(w) { retu
 | Lists (change the list) | `push(...items)`, `pop()`, `shift()`, `unshift(...items)`, `splice(start, deleteCount?, ...items)`, `reverse()`, `sort(compare?)` |
 | Lists (return a new value) | `slice(start?, end?)`, `concat(...listsOrItems)`, `indexOf(x)`, `lastIndexOf(x)`, `includes(x)`, `join(separator = ",")` |
 | Lists (take a callback) | `forEach`, `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce(callback, initial?)` |
-| Strings | `indexOf`, `lastIndexOf`, `includes`, `startsWith`, `endsWith`, `charAt`, `slice`, `substring`, `split`, `toUpperCase`, `toLowerCase`, `trim`, `trimStart`, `trimEnd`, `padStart`, `padEnd`, `repeat`, `replace`, `replaceAll`, `concat` |
+| Strings | `indexOf`, `lastIndexOf`, `includes`, `startsWith`, `endsWith`, `charAt`, `slice`, `substring`, `split`, `toUpperCase`, `toLowerCase`, `trim`, `trimStart`, `trimEnd`, `padStart`, `padEnd`, `repeat`, `replace`, `replaceAll`, `concat`, and with regular expressions `match`, `matchAll` and `search` |
 
 Most of them behave as they do in JavaScript:
 - `slice` and `splice` accept negative positions, counting back from the end.
 - `push` and `unshift` return the new length.
 - `pop` and `shift` return `undefined` when the list is empty.
-- `replace` replaces only the first occurrence.
+- With a string to search for, `replace` replaces only the first occurrence. See [Regular expressions](#regular-expressions) for regex searches and replacement patterns.
 - Callbacks receive `(element, index, list)`, and `reduce` receives `(accumulator, element, index, list)`.
 - `some`, `every`, `find` and `findIndex` stop at the first decisive element.
 - String search arguments can be strings or characters (`"hello".indexOf('l')`).
 
 The differences from JavaScript:
 - **`sort()` with no comparer** orders values with the language's `<`: numbers numerically, strings ordinally. JavaScript compares everything as strings, so there `[10, 9].sort()` stays `[10, 9]`; here it's `[9, 10]`. The sort is stable.
-- **`replace`, `replaceAll` and `split`** take plain strings. There are no regular expressions.
 - **`s[i]`** gives a character (`'e'`), whereas `s.charAt(i)` gives a one-character string (`"e"`).
 
 The methods are `NativeFunction`s defined in [Builtins/](Builtins/). To add one, add an entry to `ArrayMethods` or `StringMethods`.
@@ -255,6 +255,7 @@ There are also built-in globals, available in every script:
 | `Number` | `isInteger`, `isNaN`, `isFinite`, `parseInt`, `parseFloat`, `MAX_SAFE_INTEGER`, `MIN_SAFE_INTEGER`, `MAX_INTEGER`, `MIN_INTEGER`, `EPSILON`, `NaN`, `POSITIVE_INFINITY`, `NEGATIVE_INFINITY` |
 | `Object` | `keys`, `values`, `entries`, `fromEntries`, `assign`, `hasOwn` |
 | `JSON` | `parse`, `stringify` (see [JSON](#json)) |
+| `RegExp` | `RegExp(pattern, flags?)` builds a regular expression (see [Regular expressions](#regular-expressions)) |
 | Functions | `parseInt(text, radix?)`, `parseFloat(text)`, `isNaN(value)`, `isFinite(value)` |
 
 ```js
@@ -278,6 +279,55 @@ Where this language's separate integer and number types matter:
 - **Object keys** come back as they were written: `Object.keys({1: "one"})` is `[1]`, not `["1"]`.
 
 The globals are read-only and shared by every script. `Math.PI = 3` throws `Math is read-only`. Assigning `Math = 1` throws too, but a script can declare its own variable with the same name (`var Math = ...`), which shadows the built-in. Name lookups only fall back to the globals when no enclosing scope declares the name.
+
+### Regular expressions
+
+```js
+var date = /(?<year>\d{4})-(?<month>\d{2})-(\d{2})/;
+var m = date.exec("Due 2026-11-30.");
+m.groups.month;                                   // "11"
+m[3];                                             // "30"
+m.index;                                          // 4
+
+"a1b22c333".match(/\d+/g);                        // ["1", "22", "333"]
+"John Smith".replace(/(\w+) (\w+)/, "$2, $1");    // "Smith, John"
+"a1b2".replace(/\d/g, function(d) { return d * 2; });   // "a2b4"
+"one,  two,three".split(/,\s*/);                  // ["one", "two", "three"]
+```
+
+**Creating them**
+- A literal `/pattern/flags`, or `RegExp(pattern, flags)` to build one from a string. There's no `new` in this language, so `RegExp` is called as a function.
+- A `/` inside a character class needs no escape (`/[/]/`). Elsewhere, escape it (`/a\/b/`).
+- A literal can't be empty or start with `*`, so `//` and `/*` always begin comments.
+- Division and regex literals don't clash. A regex can only appear where an operand is expected, so `a / b / c` is still division.
+- An invalid pattern or unknown flag throws `Invalid regular expression ...` when the expression is evaluated, so it can be caught.
+
+**Flags:** `g` (global), `i` (ignore case), `m` (`^` and `$` match at line breaks), `s` (`.` matches newlines), `y` (sticky: match only at `lastIndex`), and `u`, which is accepted and has no effect. A regex has the properties `source`, `flags`, `global`, `ignoreCase`, `multiline`, `dotAll`, `sticky`, `unicode` and `lastIndex`. Only `lastIndex` can be set.
+
+**Methods**
+
+| Method | Result |
+|---|---|
+| `re.test(text)` | `true` if it matches |
+| `re.exec(text)` | A match result, or `null` |
+| `text.match(re)` | Without `g`, like `exec`. With `g`, a list of every matched string, or `null` |
+| `text.matchAll(re)` | A list of match results (JavaScript returns an iterator). Needs `g` |
+| `text.search(re)` | The index of the first match, or -1 |
+| `text.replace(re, replacement)` | Replaces the first match, or every match with `g` |
+| `text.replaceAll(re, replacement)` | Replaces every match. Needs `g` |
+| `text.split(re, limit?)` | Splits at each match, including any captured groups in the result |
+
+These follow JavaScript's semantics:
+- A **match result** is a list of the whole match and each group, with `undefined` for a group that didn't take part. It also has `index`, `input` and `groups` properties; `groups` holds the named groups, or is `undefined` if there are none.
+- **With `g` or `y`**, `test` and `exec` start at `lastIndex` and advance it, and reset it to 0 when nothing matches. So `while ((m = re.exec(s)) != null)` loops over every match. A literal creates a new regex each time it's evaluated, so its `lastIndex` starts at 0.
+- **Groups are numbered left to right, named or not**, as in JavaScript. (.NET numbers named groups last. The pattern is rewritten so `$1` and `m[1]` mean what they would in JavaScript.)
+- **A replacement string** can use `$&` (the match), `$1`–`$99`, `$<name>`, `` $` `` (the text before), `$'` (the text after) and `$$`. A replacement function is called with `(match, group1, ..., index, input)`, plus `groups` if the pattern has named groups.
+- **Plain-string searches** in `replace` and `replaceAll` also expand `$&` and `$$`, and accept a replacement function. A string passed to `match`, `matchAll` or `search` is treated as a pattern.
+
+**Differences from JavaScript.** Matching uses .NET's regex engine, which supports the same common syntax: classes, quantifiers (including lazy ones), groups, backreferences, lookahead and lookbehind. The differences:
+- `\d`, `\w` and `\s` match Unicode characters (other scripts' digits and letters), not just ASCII.
+- A few .NET-only constructs are accepted, such as `(?i)` inline flags and atomic groups `(?>...)`.
+- Each match is limited to 2 seconds. A pattern with catastrophic backtracking, such as `/(a+)+$/` against a long non-matching string, throws a `RegexMatchTimeoutException` (catchable) instead of hanging.
 
 ### JSON
 
@@ -329,6 +379,7 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 | `ListValue` | Indexed list, with `length` and the [built-in methods](#built-in-methods). Prints as `[1, "a"]` |
 | `ObjectValue` | Key/value object with a prototype. Keeps properties in the order they were added. Prints as `{a: 1}` |
 | `NamespaceValue` | A read-only set of built-ins, such as `Math` |
+| `RegexValue` | A regular expression. Prints as `/ab+c/gi` |
 | `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`) |
 | `NativeFunction` | A function implemented in C#. Wrap a `Func<IValue, IReadOnlyList<IValue>, IValue>` (this, arguments) to give scripts your own functions |
 | `BaseValue` | Base class for values with a prototype chain. Missing keys are looked up on `Prototype` |
@@ -361,7 +412,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `Error` constructor (throw plain objects), regular expressions, `Date`, or `toPrecision`/`toExponential` on numbers.
+- No `Error` constructor (throw plain objects), `Date`, or `toPrecision`/`toExponential` on numbers.
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.
@@ -381,7 +432,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function, array and object literals |
 | `Values/` | Runtime value types, including `NativeFunction` for functions written in C# |
-| `Builtins/` | Built-in list, string and number methods, and the `Math`, `Number`, `Object` and `JSON` globals |
+| `Builtins/` | Built-in list, string, number and regular expression methods, and the `Math`, `Number`, `Object`, `JSON` and `RegExp` globals |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
 | `Context.cs` | Variable scope and return state |
 | `Utility/` | Reflection helpers |

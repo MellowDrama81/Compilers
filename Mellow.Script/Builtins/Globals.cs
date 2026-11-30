@@ -1,4 +1,4 @@
-using Mellow.Script.Operators;
+﻿using Mellow.Script.Operators;
 using Mellow.Script.Values;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -22,6 +22,7 @@ namespace Mellow.Script.Builtins
             ["Number"] = CreateNumber(),
             ["Object"] = CreateObject(),
             ["JSON"] = Json.Create(),
+            ["RegExp"] = RegexMethods.Constructor,
             ["parseInt"] = Function("parseInt", ParseInt),
             ["parseFloat"] = Function("parseFloat", ParseFloat),
             ["isNaN"] = Function("isNaN", args => BooleanValue.From(double.IsNaN(Coerce(Arguments.Get(args, 0))))),

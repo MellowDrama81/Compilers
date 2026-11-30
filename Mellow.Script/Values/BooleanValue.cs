@@ -23,6 +23,7 @@ namespace Mellow.Script.Values
 
         public bool Equals(BooleanValue? other) => other is not null && other.Value == this.Value;
         public override int HashCode => Value.GetHashCode();
+        public override string ToString() => Value ? "true" : "false";
         public override bool Equals(IValue? other) => Equals(other as BooleanValue);
     }
 }
