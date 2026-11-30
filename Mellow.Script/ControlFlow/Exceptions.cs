@@ -1,4 +1,4 @@
-using Mellow.Compilers;
+﻿using Mellow.Compilers;
 using Mellow.Compilers.Patterns;
 using Mellow.Script.Values;
 using System.Runtime.ExceptionServices;
@@ -82,8 +82,9 @@ namespace Mellow.Script.ControlFlow
             {
                 IValue? pendingReturn = context.Return;
                 Jump pendingJump = context.Jump;
+                string? pendingLabel = context.JumpLabel;
                 context.Return = null;
-                context.Jump = Jump.None;
+                context.ClearJump();
 
                 // If this throws, the new exception replaces the pending one, as in JavaScript.
                 Finally.Body.Run(context);
@@ -92,7 +93,7 @@ namespace Mellow.Script.ControlFlow
                 if (context.Interrupted) return;
 
                 context.Return = pendingReturn;
-                context.Jump = pendingJump;
+                context.SetJump(pendingJump, pendingLabel);
             }
 
             if (pending is not null)

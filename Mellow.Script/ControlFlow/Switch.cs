@@ -1,4 +1,4 @@
-using Mellow.Compilers;
+﻿using Mellow.Compilers;
 using Mellow.Script.Operators;
 using Mellow.Script.Values;
 
@@ -55,8 +55,9 @@ namespace Mellow.Script.ControlFlow
                     statement.Run(scope);
                     if (!scope.Interrupted) continue;
 
-                    // break is aimed at this switch; anything else (return, continue) belongs to an outer statement.
-                    if (scope.Jump == Jump.Break && scope.Return is null)
+                    // An unlabelled break is aimed at this switch. Anything else (return, continue, or a labelled
+                    // break, even one naming this switch's own label) belongs to an outer statement.
+                    if (scope.Jump == Jump.Break && scope.JumpLabel is null && scope.Return is null)
                         return;
 
                     context.TakeInterruption(scope);

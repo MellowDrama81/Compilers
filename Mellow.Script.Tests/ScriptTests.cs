@@ -227,6 +227,28 @@ namespace Mellow.Script.Tests
             ("{ var do = 1; }", "ERROR Not complete"),
             ("{ do { } while (false) }", "ERROR Not complete"),
             ("{ do { } }", "ERROR Not complete"),
+            // labelled break and continue
+            ("{ var log = []; outer: for (var i = 0; i < 3; i += 1) { for (var j = 0; j < 3; j += 1) { if (j == 1) break outer; log.push([i, j]); } } return log; }", "[[0, 0]]"),
+            ("{ var log = []; outer: for (var i = 0; i < 3; i += 1) { for (var j = 0; j < 3; j += 1) { if (j == 1) continue outer; log.push(i * 10 + j); } } return log; }", "[0, 10, 20]"),
+            ("{ var i = 0; var n = 0; outer: while (i < 3) { i += 1; var j = 0; while (j < 5) { j += 1; if (j == 2) continue outer; n += 1; } } return n; }", "3"),
+            ("{ var n = 0; loop: do { n += 1; if (n == 2) continue loop; if (n == 4) break loop; } while (true); return n; }", "4"),
+            ("{ var log = []; block: { log.push(1); break block; log.push(2); } log.push(3); return log; }", "[1, 3]"),
+            ("{ var r = 0; check: if (true) { r = 1; break check; r = 2; } return r; }", "1"),
+            ("{ var log = []; s: switch (1) { case 1: for (var i = 0; i < 3; i += 1) { if (i == 1) break s; log.push(i); } log.push(\"no\"); } log.push(\"after\"); return log; }", "[0, \"after\"]"),
+            ("{ var n = 0; loop: for (var i = 0; i < 5; i += 1) { switch (i) { case 2: break loop; } n += 1; } return n; }", "2"),
+            ("{ var n = 0; loop: for (var i = 0; i < 3; i += 1) { switch (i) { case 1: break; } n += 1; } return n; }", "3"),
+            ("{ var n = 0; a: b: for (var i = 0; i < 5; i += 1) { if (i == 1) continue a; if (i == 3) break b; n += 1; } return n; }", "2"),
+            ("{ var log = []; outer: for (var i = 0; i < 3; i += 1) { try { if (i == 1) break outer; } finally { log.push(i); } } return log; }", "[0, 1]"),
+            ("{ var n = 0; a: for (var i = 0; i < 2; i += 1) { n += 1; } a: for (var i = 0; i < 2; i += 1) { n += 10; break a; } return n; }", "12"),
+            ("{ var a = 1; a: 2; return a; }", "1"),
+            ("{ if (true) a: if (false) return 1; else return 2; return 3; }", "2"),
+            ("{ var breakout = 1; breakout; continued: { breakout = 2; } return breakout; }", "2"),
+            ("{ break nowhere; }", "ERROR 'break nowhere' doesn't match an enclosing label"),
+            ("{ for (var i = 0; i < 2; i += 1) { continue nowhere; } }", "ERROR 'continue nowhere' doesn't match an enclosing label"),
+            ("{ a: { continue a; } }", "ERROR 'continue a' must refer to a loop"),
+            ("{ a: for (var i = 0; i < 2; i += 1) { var f = function() { break a; }; f(); } }", "ERROR 'break a' doesn't match an enclosing label"),
+            ("{ break; }", "ERROR 'break' outside a loop"),
+            ("{ var: for (;;) {} }", "ERROR Not complete"),
         };
 
         // Run through Interpreter.Run, which adds the trailing newline a final line comment needs.

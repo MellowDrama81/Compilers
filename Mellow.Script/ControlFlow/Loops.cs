@@ -1,10 +1,10 @@
-using Mellow.Compilers;
+﻿using Mellow.Compilers;
 using Mellow.Script.Operators;
 using Mellow.Script.Values;
 
 namespace Mellow.Script.ControlFlow
 {
-    public abstract class WhileLoop
+    public abstract class WhileLoop : ILabelledLoop
     {
         protected WhileLoop(IResolvable condition, IBlock body)
         {
@@ -15,12 +15,14 @@ namespace Mellow.Script.ControlFlow
         public IResolvable Condition { get; }
         public IBlock Body { get; }
 
-        public void Run(Context context)
+        public void Run(Context context) => Run(context, Array.Empty<string>());
+
+        public void Run(Context context, IReadOnlyCollection<string> labels)
         {
             while (Condition.Resolve(context).AsBool())
             {
                 Body.Run(context);
-                if (LoopControl.ShouldExit(context)) return;
+                if (LoopControl.ShouldExit(context, labels)) return;
             }
         }
     }
@@ -28,15 +30,20 @@ namespace Mellow.Script.ControlFlow
     internal static class LoopControl
     {
         /// <summary>
-        /// Called after each iteration. Consumes a <c>break</c> or <c>continue</c> aimed at this loop, and returns
-        /// true if the loop should stop (<c>break</c>, or a <c>return</c>, which is left for the caller).
+        /// Called after each iteration. Consumes a <c>break</c> or <c>continue</c> aimed at this loop (unlabelled, or
+        /// naming one of <paramref name="labels"/>), and returns true if the loop should stop: for a <c>break</c>, or for
+        /// a <c>return</c> or a jump aimed at an outer statement, which are left pending for the caller.
         /// </summary>
-        public static bool ShouldExit(Context context)
+        public static bool ShouldExit(Context context, IReadOnlyCollection<string> labels)
         {
             if (context.Return is not null) return true;
+            if (context.Jump == Jump.None) return false;
+
+            bool aimedHere = context.JumpLabel is null || labels.Contains(context.JumpLabel);
+            if (!aimedHere) return true;
 
             Jump jump = context.Jump;
-            context.Jump = Jump.None;
+            context.ClearJump();
             return jump == Jump.Break;
         }
     }
@@ -65,7 +72,7 @@ namespace Mellow.Script.ControlFlow
     /// It ends with <c>;</c>, so it can't swallow a following <c>else</c>, which makes it closed even when its body
     /// is an <c>if</c> with no <c>else</c>.
     /// </remarks>
-    public class DoWhile : IClosedBlock
+    public class DoWhile : IClosedBlock, ILabelledLoop
     {
         // "do" must be followed by whitespace or a comment, unless the body is a block: otherwise
         // "dox += 1; while (c);" could also be read as "do x += 1; while (c);".
@@ -86,18 +93,20 @@ namespace Mellow.Script.ControlFlow
         public IBlock Body { get; }
         public IResolvable Condition { get; }
 
-        public void Run(Context context)
+        public void Run(Context context) => Run(context, Array.Empty<string>());
+
+        public void Run(Context context, IReadOnlyCollection<string> labels)
         {
             do
             {
                 Body.Run(context);
-                if (LoopControl.ShouldExit(context)) return;
+                if (LoopControl.ShouldExit(context, labels)) return;
             }
             while (Condition.Resolve(context).AsBool());
         }
     }
 
-    public abstract class ForLoop
+    public abstract class ForLoop : ILabelledLoop
     {
         protected ForLoop(IResolvable initialiser, IResolvable condition, IResolvable step, IBlock body)
         {
@@ -112,14 +121,16 @@ namespace Mellow.Script.ControlFlow
         public IResolvable Step { get; }
         public IBlock Body { get; }
 
-        public void Run(Context context)
+        public void Run(Context context) => Run(context, Array.Empty<string>());
+
+        public void Run(Context context, IReadOnlyCollection<string> labels)
         {
             // Variables declared in the initialiser are scoped to the loop.
             Context loopContext = new Context(context);
             for (Initialiser.Resolve(loopContext); Condition.Resolve(loopContext).AsBool(); Step.Resolve(loopContext))
             {
                 Body.Run(loopContext);
-                if (LoopControl.ShouldExit(loopContext))
+                if (LoopControl.ShouldExit(loopContext, labels))
                 {
                     context.TakeInterruption(loopContext);
                     return;

@@ -36,7 +36,7 @@ namespace Mellow.Script
                 {
                     // The caller's root context has no parent, so a jump reaching it wasn't inside any loop.
                     if (context.Parent is null && innerContext.Jump != Jump.None)
-                        throw new Exception($"'{innerContext.Jump.ToString().ToLowerInvariant()}' outside a loop");
+                        throw new Exception(innerContext.UnhandledJumpMessage());
 
                     context.TakeInterruption(innerContext);
                     return;

@@ -60,7 +60,8 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 | While | `while (condition) statement` |
 | Do-while | `do statement while (condition);`. The body runs at least once, and `continue` skips to the condition check |
 | For | `for (initialiser; condition; step) statement` |
-| Break / continue | `break;` leaves the innermost loop, and `continue;` skips to its next iteration (in a `for`, the step still runs) |
+| Break / continue | `break;` leaves the innermost loop or switch, and `continue;` skips to the next iteration of the innermost loop (in a `for`, the step still runs) |
+| Labels | `label: statement`, with `break label;` and `continue label;` (see below) |
 | Throw | `throw value;` (see [Exceptions](#exceptions)) |
 | Try | `try { } catch (e) { }`, `try { } finally { }`, or `try { } catch (e) { } finally { }` |
 | Switch | `switch (value) { case 1: ... break; case 2: case 3: ... default: ... }` (see below) |
@@ -68,8 +69,26 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 
 - In `if (a) if (b) x; else y;` the `else` belongs to the inner `if`, as in C and JavaScript. The grammar enforces this with `IClosedBlock`/`IOpenBlock`, so the parse isn't ambiguous.
 - All three parts of a `for` loop are required, and variables declared in the initialiser are scoped to the loop.
-- `break` and `continue` affect only the innermost loop or switch (there are no labels). `break` leaves a switch, while `continue` passes through it to the enclosing loop. Using either outside a loop throws `'break' outside a loop` (or `'continue'`). That includes inside a function called from a loop: a jump never crosses a function boundary.
+- Unlabelled `break` and `continue` affect the innermost loop. `break` also leaves a switch, while `continue` passes through it to the enclosing loop. Using either outside a loop throws `'break' outside a loop` (or `'continue'`). That includes inside a function called from a loop: a jump never crosses a function boundary.
 - `return` exits all enclosing loops.
+
+### Labels
+
+```js
+outer: for (var i = 0; i < 3; i += 1) {
+    for (var j = 0; j < 3; j += 1) {
+        if (grid[i][j] == target) break outer;    // leaves both loops
+        if (grid[i][j] == null) continue outer;   // next i
+    }
+}
+```
+
+- Any statement can have a label (`name:`), including blocks, `if`s and switches. Labels can be stacked: `a: b: while (...)`.
+- `break label;` leaves the labelled statement, from any depth inside it.
+- `continue label;` starts the next iteration of the labelled loop, from any depth inside it. The label must be on a loop.
+- Jumps pass through inner loops and switches on the way out, and any `finally` blocks they leave still run.
+- A label only applies inside its own statement. Jumping to a label that doesn't enclose the jump throws `'break x' doesn't match an enclosing label`, and so does a jump across a function boundary. `continue` aimed at a label that isn't on a loop throws `'continue x' must refer to a loop`.
+- Labels have their own namespace, so a label can share a name with a variable.
 
 ### Switch
 
@@ -90,7 +109,7 @@ Switches work as in JavaScript:
 - The value is evaluated once.
 - The `case` expressions, which can be any expressions, are evaluated in order until one equals it. Equality is the language's `==`, so `1` matches `1.0`.
 - If no case matches, execution starts at `default`, which can appear anywhere in the list (at most one per switch).
-- From the starting clause, execution falls through into later clauses until a `break`, which leaves the switch.
+- From the starting clause, execution falls through into later clauses until a `break`, which leaves the switch. A labelled `break` goes to its label, passing through the switch.
 - `continue` and `return` pass through to the enclosing loop or function.
 - The whole switch body is a single scope.
 
@@ -271,7 +290,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No labelled `break`/`continue`, an `Error` constructor (throw plain objects), regular expressions, or built-in methods on numbers and objects (`toFixed`, `Object.keys` and so on).
+- No `Error` constructor (throw plain objects), regular expressions, or built-in methods on numbers and objects (`toFixed`, `Object.keys` and so on).
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.

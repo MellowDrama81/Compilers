@@ -70,17 +70,37 @@ namespace Mellow.Script
 
         public IValue? Return { get; set; }
 
-        /// <summary>Set by <c>break</c> or <c>continue</c>. Blocks pass it outwards until a loop consumes it.</summary>
-        public Jump Jump { get; set; }
+        /// <summary>Set by <c>break</c> or <c>continue</c>. Blocks pass it outwards until a loop (or label) consumes it.</summary>
+        public Jump Jump { get; private set; }
+
+        /// <summary>The label of a pending <c>break label</c> or <c>continue label</c>; null for an unlabelled jump.</summary>
+        public string? JumpLabel { get; private set; }
 
         /// <summary>True when the rest of the current block should be skipped: after a <c>return</c>, <c>break</c> or <c>continue</c>.</summary>
         public bool Interrupted => Return is not null || Jump != Jump.None;
+
+        public void SetJump(Jump jump, string? label = null)
+        {
+            Jump = jump;
+            JumpLabel = jump == Jump.None ? null : label;
+        }
+
+        public void ClearJump() => SetJump(Jump.None);
 
         /// <summary>Copies a pending <c>return</c>, <c>break</c> or <c>continue</c> from an inner scope to this one.</summary>
         public void TakeInterruption(Context inner)
         {
             if (inner.Return is not null) Return = inner.Return;
-            if (inner.Jump != Jump.None) Jump = inner.Jump;
+            if (inner.Jump != Jump.None) SetJump(inner.Jump, inner.JumpLabel);
+        }
+
+        /// <summary>The error for a pending jump that nothing consumed, e.g. <c>'break' outside a loop</c>.</summary>
+        public string UnhandledJumpMessage()
+        {
+            string keyword = Jump.ToString().ToLowerInvariant();
+            return JumpLabel is null
+                ? $"'{keyword}' outside a loop"
+                : $"'{keyword} {JumpLabel}' doesn't match an enclosing label";
         }
     }
 }

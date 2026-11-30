@@ -39,7 +39,7 @@ namespace Mellow.Script.Values
             Body.Run(innerContext);
 
             if (innerContext.Jump != Jump.None)
-                throw new Exception($"'{innerContext.Jump.ToString().ToLowerInvariant()}' outside a loop");
+                throw new Exception(innerContext.UnhandledJumpMessage());
 
             return innerContext.Return ?? NullValue.Instance;
         }
