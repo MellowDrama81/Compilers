@@ -35,6 +35,7 @@ namespace Mellow.Script.External
 
             AcceptsCharacter = AcceptsType.IsAssignableFrom(typeof(char));
             AcceptsString = AcceptsType.IsAssignableFrom(typeof(string));
+            AcceptsDate = AcceptsType == typeof(DateTime) || AcceptsType == typeof(DateTimeOffset) || AcceptsType == typeof(object);
         }
 
         public ParameterInfo ParameterInfo { get; }
@@ -48,6 +49,8 @@ namespace Mellow.Script.External
         public bool AcceptsNumber { get; }
         public bool AcceptsCharacter { get; }
         public bool AcceptsString { get; }
+        /// <summary>Accepts a script date (as a UTC <see cref="DateTime"/> or a <see cref="DateTimeOffset"/>).</summary>
+        public bool AcceptsDate { get; }
 
         public bool IsIntegral => AcceptsInteger && AcceptsType != typeof(object);
         public bool IsFloatingPoint => AcceptsNumber && AcceptsType != typeof(object);
@@ -66,6 +69,7 @@ namespace Mellow.Script.External
                 case NumberValue: return AcceptsNumber;
                 case CharacterValue: return AcceptsCharacter;
                 case StringValue: return AcceptsString;
+                case DateValue date: return AcceptsDate && date.IsValid;
                 case ObjectWrapper wrapper: return AcceptsType.IsInstanceOfType(wrapper.Instance);
                 default: return false;
             }
@@ -84,6 +88,8 @@ namespace Mellow.Script.External
                     return System.Convert.ChangeType(integer.Value, AcceptsType);
                 case NumberValue number when AcceptsType != typeof(object):
                     return System.Convert.ChangeType(number.Value, AcceptsType);
+                case DateValue date when AcceptsType == typeof(DateTimeOffset):
+                    return DateTimeOffset.FromUnixTimeMilliseconds((long)date.Time);
                 default: return ValueWrapper.Unwrap(value);
             }
         }

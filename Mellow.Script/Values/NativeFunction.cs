@@ -6,18 +6,21 @@ namespace Mellow.Script.Values
     public class NativeFunction : IFunction
     {
         private readonly Func<IValue, IReadOnlyList<IValue>, IValue> implementation;
+        private readonly IReadOnlyDictionary<string, IValue>? members;
 
-        public NativeFunction(string name, Func<IValue, IReadOnlyList<IValue>, IValue> implementation)
+        /// <param name="members">Read-only properties, for a function that's also a namespace (<c>Date</c> and <c>Date.now</c>).</param>
+        public NativeFunction(string name, Func<IValue, IReadOnlyList<IValue>, IValue> implementation, IEnumerable<KeyValuePair<string, IValue>>? members = null)
         {
             Name = name;
             this.implementation = implementation;
+            this.members = members?.ToDictionary(member => member.Key, member => member.Value);
         }
 
         public string Name { get; }
 
         public IValue this[IValue key]
         {
-            get => UndefinedValue.Instance;
+            get => members is not null && key is StringValue name && members.TryGetValue(name.Value, out IValue? member) ? member : UndefinedValue.Instance;
             set => throw new Exception("Functions have no settable properties");
         }
 

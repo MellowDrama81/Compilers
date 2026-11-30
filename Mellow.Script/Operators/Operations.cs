@@ -11,6 +11,8 @@ namespace Mellow.Script.Operators
     {
         public static IValue Negative(IValue value)
         {
+            value = ToNumeric(value);
+
             if(value is IntegerValue integerValue)
                 return new IntegerValue(-integerValue.Value);
 
@@ -40,7 +42,7 @@ namespace Mellow.Script.Operators
 
         public static IValue Add(IValue left, IValue right)
         {
-            if (left is StringValue || right is StringValue || left is CharacterValue || right is CharacterValue)
+            if (left is StringValue || right is StringValue || left is CharacterValue || right is CharacterValue || left is DateValue || right is DateValue)
                 return new StringValue(left.AsString() + right.AsString());
 
             if (left is NumberValue || right is NumberValue)
@@ -54,6 +56,9 @@ namespace Mellow.Script.Operators
 
         public static IValue Subtract(IValue left, IValue right)
         {
+            left = ToNumeric(left);
+            right = ToNumeric(right);
+
             if (left is NumberValue || right is NumberValue)
                 return new NumberValue(left.AsDouble() - right.AsDouble());
 
@@ -66,6 +71,9 @@ namespace Mellow.Script.Operators
 
         public static IValue Multiply(IValue left, IValue right)
         {
+            left = ToNumeric(left);
+            right = ToNumeric(right);
+
             if (left is NumberValue || right is NumberValue)
                 return new NumberValue(left.AsDouble() * right.AsDouble());
 
@@ -77,6 +85,9 @@ namespace Mellow.Script.Operators
 
         public static IValue Divide(IValue left, IValue right)
         {
+            left = ToNumeric(left);
+            right = ToNumeric(right);
+
             if (left is NumberValue || right is NumberValue)
                 return new NumberValue(left.AsDouble() / right.AsDouble());
 
@@ -88,6 +99,9 @@ namespace Mellow.Script.Operators
 
         public static IValue Modulo(IValue left, IValue right)
         {
+            left = ToNumeric(left);
+            right = ToNumeric(right);
+
             if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
                 return new IntegerValue(integerLeft.Value % integerRight.Value);
 
@@ -171,6 +185,9 @@ namespace Mellow.Script.Operators
 
         internal static int Compare(IValue left, IValue right)
         {
+            left = ToNumeric(left);
+            right = ToNumeric(right);
+
             if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
                 return integerLeft.Value.CompareTo(integerRight.Value);
 
@@ -186,8 +203,16 @@ namespace Mellow.Script.Operators
             throw new Exception($"Cannot compare {left} and {right}");
         }
 
+        /// <summary>
+        /// A date as its time value (milliseconds since 1970, or NaN), as JavaScript converts dates for arithmetic and
+        /// comparison. Other values are returned unchanged.
+        /// </summary>
+        internal static IValue ToNumeric(IValue value) => value is DateValue date ? date.TimeValue : value;
+
         public static long AsLong(this IValue value)
         {
+            if (value is DateValue date) return (long)date.Time;
+
             if (value is IntegerValue integerValue)
                 return integerValue.Value;
 
@@ -208,6 +233,8 @@ namespace Mellow.Script.Operators
 
         public static double AsDouble(this IValue value)
         {
+            if (value is DateValue date) return date.Time;
+
             if (value is IntegerValue integerValue)
                 return integerValue.Value;
 
@@ -269,6 +296,9 @@ namespace Mellow.Script.Operators
 
             if (value is CharacterValue characterValue)
                 return characterValue.Value.ToString();
+
+            if (value is DateValue dateValue)
+                return dateValue.ToString();
 
             throw new Exception();
         }

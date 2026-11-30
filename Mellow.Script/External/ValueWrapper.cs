@@ -27,6 +27,11 @@ namespace Mellow.Script.External
                 case float floatSource: return new NumberValue(floatSource);
                 case char charSource: return new CharacterValue(charSource);
                 case string stringSource: return new StringValue(stringSource);
+                // Dates become script dates. A DateTime's Kind says how to read it: UTC, or else the host's local time.
+                case DateTimeOffset offsetSource: return new DateValue(offsetSource.ToUnixTimeMilliseconds());
+                case DateTime dateSource: return new DateValue(dateSource.Kind == DateTimeKind.Utc
+                    ? new DateTimeOffset(dateSource).ToUnixTimeMilliseconds()
+                    : DateValue.FromLocal((dateSource - DateTime.UnixEpoch).TotalMilliseconds));
                 default: return new ObjectWrapper(UndefinedValue.Instance, source);
             }
         }
@@ -42,6 +47,9 @@ namespace Mellow.Script.External
                 case CharacterValue charSource: return charSource.Value;
                 case StringValue stringSource: return stringSource.Value;
                 case ObjectWrapper objectSource: return objectSource.Instance;
+                case DateValue dateSource: return dateSource.IsValid
+                    ? DateTime.UnixEpoch.AddMilliseconds(dateSource.Time)
+                    : throw new Exception("An invalid date can't be passed to .NET");
                 default: throw new Exception();
             }
         }

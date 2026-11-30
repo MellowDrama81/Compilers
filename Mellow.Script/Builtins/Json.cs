@@ -160,6 +160,8 @@ namespace Mellow.Script.Builtins
                     case ListValue list: return WriteList(list, indent);
                     // As in JavaScript, a regular expression has no enumerable properties.
                     case RegexValue: return "{}";
+                    // As in JavaScript, via toJSON: the ISO string, or null for an invalid date.
+                    case DateValue date: return date.IsValid ? Quote(DateValue.FormatIso(date.Time)) : "null";
                     case ObjectValue obj:
                         return WriteObject(obj, indent, obj.OwnProperties.Select(property => (KeyText(property.Key), property.Key)));
                     case ObjectWrapper wrapper:

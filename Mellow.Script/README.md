@@ -256,6 +256,7 @@ There are also built-in globals, available in every script:
 | `Object` | `keys`, `values`, `entries`, `fromEntries`, `assign`, `hasOwn` |
 | `JSON` | `parse`, `stringify` (see [JSON](#json)) |
 | `RegExp` | `RegExp(pattern, flags?)` builds a regular expression (see [Regular expressions](#regular-expressions)) |
+| `Date` | `Date(...)` builds a date. Also `Date.now`, `Date.parse` and `Date.UTC` (see [Dates](#dates)) |
 | Functions | `parseInt(text, radix?)`, `parseFloat(text)`, `isNaN(value)`, `isFinite(value)` |
 
 ```js
@@ -329,6 +330,51 @@ These follow JavaScript's semantics:
 - A few .NET-only constructs are accepted, such as `(?i)` inline flags and atomic groups `(?>...)`.
 - Each match is limited to 2 seconds. A pattern with catastrophic backtracking, such as `/(a+)+$/` against a long non-matching string, throws a `RegexMatchTimeoutException` (catchable) instead of hanging.
 
+### Dates
+
+```js
+var due = Date(2026, 10, 30, 17, 0);            // 30 Nov 2026, 5pm local time (months count from 0)
+due.setDate(due.getDate() + 7);                 // a week later: rolls over into December
+due.toISOString();                              // in UTC, e.g. "2026-12-07T06:00:00.000Z" in Sydney
+
+var start = Date("2026-11-30T09:00:00Z");
+(Date("2026-11-30T09:30:00Z") - start) / 60000; // 30 (minutes)
+JSON.stringify({ start: start });               // '{"start":"2026-11-30T09:00:00.000Z"}'
+```
+
+Dates work as in JavaScript. A date is a moment in time, stored as milliseconds since 1970-01-01 UTC, and read or changed in either the host's local time zone or UTC.
+
+**Creating dates.** `Date` is called as a function, because this language has no `new`. (In JavaScript, calling `Date()` without `new` returns a string instead.)
+
+| Call | Date |
+|---|---|
+| `Date()` | Now |
+| `Date(milliseconds)` | That many milliseconds after 1970-01-01 UTC |
+| `Date(text)` | Parsed as by `Date.parse` |
+| `Date(otherDate)` | A copy |
+| `Date(year, month, day?, hours?, minutes?, seconds?, ms?)` | In local time. `month` counts from 0, and years 0-99 mean 1900-1999 |
+
+`Date.now()` gives the current time in milliseconds, and `Date.UTC(year, month, ...)` gives the milliseconds for a UTC date.
+
+`Date.parse(text)` reads ISO 8601, then falls back to other common formats such as `"Nov 30 2026 10:00"`. In ISO, a date on its own (`"2026-11-30"`) is UTC, a date and time without a zone (`"2026-11-30T10:00"`) is local, and `Z` or `+05:30` gives the zone. Text that isn't a date gives `NaN`, and `Date(text)` gives an invalid date.
+
+**Methods**
+
+| Kind | Methods |
+|---|---|
+| Local time | `getFullYear`, `getMonth`, `getDate`, `getDay`, `getHours`, `getMinutes`, `getSeconds`, `getMilliseconds` and the matching `set...` methods |
+| UTC | `getUTCFullYear` ... `getUTCMilliseconds` and `setUTCFullYear` ... `setUTCMilliseconds` |
+| Time value | `getTime`, `valueOf`, `setTime`, `getTimezoneOffset` |
+| Text | `toString`, `toDateString`, `toTimeString`, `toISOString`, `toUTCString`, `toJSON`, `toLocaleString`, `toLocaleDateString`, `toLocaleTimeString` |
+
+- **Setters take the same optional extra fields as JavaScript's**, such as `setHours(h, m?, s?, ms?)`, and return the new time value.
+- **Values out of range roll over:** `setDate(0)` is the last day of the previous month, and `setMonth(12)` is January of the next year.
+- **In arithmetic and comparisons, a date is its time value:** `later - earlier` is a number of milliseconds, and `<` and `>` compare dates. `==` compares identity, as in JavaScript, so use `a.getTime() == b.getTime()` to compare values.
+- **`+` with a date joins its `toString()`,** as in JavaScript.
+- **An invalid date's** getters return `NaN`, and `toString()` is `"Invalid Date"`. `toISOString()` throws, and `JSON.stringify` writes `null`.
+- **The text formats** match JavaScript's: `toString()` is `"Mon Nov 30 2026 15:04:05 GMT+1100 (Australian Eastern Daylight Time)"`, and `toISOString()` is `"2026-11-30T04:04:05.000Z"`. The `toLocale...` methods use .NET's culture formatting, either the host's current culture or a culture name: `toLocaleDateString("en-US")`.
+- **.NET dates from the host become script dates.** A `DateTimeOffset` keeps its exact moment. A `DateTime` is read as UTC if its `Kind` is UTC, and as local time otherwise. A script date passed to a .NET method that takes a `DateTime` arrives as a UTC `DateTime`.
+
 ### JSON
 
 ```js
@@ -346,7 +392,8 @@ return data.tags.length;                     // 2
 - **`space`** indents the output: a number of spaces (up to 10), or a string (up to 10 characters).
 - **`replacer`** is either a function `(key, value)` returning the value to write (`undefined` leaves the property out), or a list of the property names to keep.
 - **A circular structure** throws `JSON.stringify can't convert a circular structure`. The same object appearing twice is fine.
-- **.NET objects** from the host are converted by `System.Text.Json`: collections become arrays, dictionaries become objects, dates become ISO strings, and other objects become their public properties.
+- **Dates** are written as ISO strings in UTC (`"2026-11-30T04:05:06.000Z"`), and invalid dates as `null`.
+- **.NET objects** from the host are converted by `System.Text.Json`: collections become arrays, dictionaries become objects, and other objects become their public properties.
 
 **`JSON.parse(text, reviver?)`** reads strict JSON, as JavaScript does: double quotes only, and no comments or trailing commas.
 - Whole numbers become integers. `1.0`, `1e2` and numbers too big for 64 bits become numbers.
@@ -380,6 +427,7 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 | `ObjectValue` | Key/value object with a prototype. Keeps properties in the order they were added. Prints as `{a: 1}` |
 | `NamespaceValue` | A read-only set of built-ins, such as `Math` |
 | `RegexValue` | A regular expression. Prints as `/ab+c/gi` |
+| `DateValue` | A date: milliseconds since 1970 UTC, or NaN when invalid. Prints like JavaScript's `toString()` |
 | `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`) |
 | `NativeFunction` | A function implemented in C#. Wrap a `Func<IValue, IReadOnlyList<IValue>, IValue>` (this, arguments) to give scripts your own functions |
 | `BaseValue` | Base class for values with a prototype chain. Missing keys are looked up on `Prototype` |
@@ -399,7 +447,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 // builder.ToString() == "hi 42", context.Return == 5
 ```
 
-- **`ValueWrapper.Wrap(object)` / `Unwrap(IValue)`** convert between .NET values and script values. Integral types become `IntegerValue`, `float`/`double` become `NumberValue`, and strings, chars and bools map directly. Anything else is wrapped in an `ObjectWrapper`.
+- **`ValueWrapper.Wrap(object)` / `Unwrap(IValue)`** convert between .NET values and script values. Integral types become `IntegerValue`, `float`/`double` become `NumberValue`, strings, chars and bools map directly, and `DateTime`/`DateTimeOffset` become `DateValue`. Anything else is wrapped in an `ObjectWrapper`.
 - **`ObjectWrapper`** exposes an object's public properties (read and write, with type checks and numeric conversion) and public methods. The members of each type are reflected once and cached.
 - **`MethodWrapper`** represents every overload of a method. When called, it:
   - picks the best overload, preferring ones that need fewer optional parameters filled in;
@@ -412,7 +460,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `Error` constructor (throw plain objects), `Date`, or `toPrecision`/`toExponential` on numbers.
+- No `Error` constructor (throw plain objects), and no `toPrecision`/`toExponential` on numbers.
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.
@@ -432,7 +480,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function, array and object literals |
 | `Values/` | Runtime value types, including `NativeFunction` for functions written in C# |
-| `Builtins/` | Built-in list, string, number and regular expression methods, and the `Math`, `Number`, `Object`, `JSON` and `RegExp` globals |
+| `Builtins/` | Built-in list, string, number, regular expression and date methods, and the `Math`, `Number`, `Object`, `JSON`, `RegExp` and `Date` globals |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
 | `Context.cs` | Variable scope and return state |
 | `Utility/` | Reflection helpers |

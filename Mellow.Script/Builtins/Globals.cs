@@ -23,6 +23,7 @@ namespace Mellow.Script.Builtins
             ["Object"] = CreateObject(),
             ["JSON"] = Json.Create(),
             ["RegExp"] = RegexMethods.Constructor,
+            ["Date"] = DateMethods.Constructor,
             ["parseInt"] = Function("parseInt", ParseInt),
             ["parseFloat"] = Function("parseFloat", ParseFloat),
             ["isNaN"] = Function("isNaN", args => BooleanValue.From(double.IsNaN(Coerce(Arguments.Get(args, 0))))),
