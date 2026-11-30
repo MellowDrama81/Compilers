@@ -46,11 +46,13 @@ Whitespace, including newlines, may appear between any two tokens.
 | If | `if (condition) statement`, optionally followed by `else statement` |
 | While | `while (condition) statement` |
 | For | `for (initialiser; condition; step) statement` |
+| Break / continue | `break;` leaves the innermost loop, and `continue;` skips to its next iteration (in a `for`, the step still runs) |
 | Empty | `;` |
 
 - In `if (a) if (b) x; else y;` the `else` belongs to the inner `if`, as in C and JavaScript. The grammar enforces this with `IClosedBlock`/`IOpenBlock`, so the parse isn't ambiguous.
 - All three parts of a `for` loop are required, and variables declared in the initialiser are scoped to the loop.
-- There's no `break` or `continue` yet. `return` exits loops.
+- `break` and `continue` affect only the innermost loop (there are no labels). Using either outside a loop throws `'break' outside a loop`. That includes inside a function called from a loop: a jump never crosses a function boundary.
+- `return` exits all enclosing loops.
 
 ### Expressions
 
@@ -96,7 +98,7 @@ This is the same order as C and JavaScript.
 
 ### Identifiers and keywords
 
-Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `for`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
+Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `for`, `break`, `continue`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
 
 `var`, `return` and named `function` declarations must be followed by whitespace, and so must `else` unless a `{` follows it. That's how `variable`, `returnValue` and `elsewhere` stay ordinary names rather than reading as `var iable` or `return Value`. A consequence is that `return(x)` must be written `return (x)`.
 
@@ -104,7 +106,7 @@ Identifiers start with a letter or `_`, followed by letters, digits or `_`. The 
 
 - Each `Block` creates a new `Context` whose parent is the enclosing one. Lookups walk up the chain, and looking up an unknown name gives `undefined`.
 - Assigning to an undeclared name throws `"<name> does not exist"`, and declaring a name twice in one scope throws `"<name> already declared"`.
-- `return` stops every enclosing block and loop, and stores the value in `Context.Return`.
+- `return` stops every enclosing block and loop, and stores the value in `Context.Return`. A pending `break` or `continue` is held in `Context.Jump` the same way, until a loop consumes it.
 - A function captures the scope it was defined in. When called, it binds its named parameters, plus an `args` list holding all the arguments, and returns the `return` value, or `null` if there isn't one.
 - In `obj.method(x)`, `obj` is passed as `this`, and its members can be read by name inside the function.
 
@@ -149,7 +151,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `break`/`continue`, `do`/`while`, `switch`, exceptions, or object and array literals (`{a: 1}`, `[1, 2]`). Lists and objects can only come from C#.
+- No `do`/`while`, `switch`, labelled `break`/`continue`, exceptions, or object and array literals (`{a: 1}`, `[1, 2]`). Lists and objects can only come from C#.
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.
@@ -161,7 +163,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`) and the keyword list |
 | `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IPostfix.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
 | `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
-| `ControlFlow/` | `if`/`else`, `while` and `for` |
+| `ControlFlow/` | `if`/`else`, `while`, `for`, `break` and `continue` |
 | `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |

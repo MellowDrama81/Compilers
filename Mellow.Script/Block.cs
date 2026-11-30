@@ -32,9 +32,13 @@ namespace Mellow.Script
             foreach (IBlock child in Children)
             {
                 child.Run(innerContext);
-                if (innerContext.Return is not null)
+                if (innerContext.Interrupted)
                 {
-                    context.Return = innerContext.Return;
+                    // The caller's root context has no parent, so a jump reaching it wasn't inside any loop.
+                    if (context.Parent is null && innerContext.Jump != Jump.None)
+                        throw new Exception($"'{innerContext.Jump.ToString().ToLowerInvariant()}' outside a loop");
+
+                    context.TakeInterruption(innerContext);
                     return;
                 }
             }

@@ -53,6 +53,20 @@ namespace Mellow.Script.Tests
             ("{ return 1 }","ERROR Not complete"),
             ("{ var = 1; }","ERROR Not complete"),
             ("{ return true + 1; }","2"),
+            // break and continue
+            ("{ var i = 0; while (true) { i += 1; if (i == 3) break; } return i; }","3"),
+            ("{ var s = 0; for (var i = 0; i < 10; i += 1) { if (i == 4) break; s += i; } return s; }","6"),
+            ("{ var s = 0; for (var i = 0; i < 6; i += 1) { if (i % 2 == 0) continue; s += i; } return s; }","9"),
+            ("{ var s = 0; var i = 0; while (i < 6) { i += 1; if (i % 2 == 0) continue; s += i; } return s; }","9"),
+            ("{ var s = 0; for (var i = 0; i < 5; i += 1) if (i == 2) continue; else s += i; return s; }","8"),
+            ("{ var s = 0; for (var i = 0; i < 3; i += 1) { for (var j = 0; j < 3; j += 1) { if (j == 1) break; s += 1; } } return s; }","3"),
+            ("{ var s = 0; for (var i = 0; i < 3; i += 1) { { { if (i == 1) continue; } } s += 10; } return s; }","20"),
+            ("{ for (var i = 0; i < 5; i += 1) { if (i == 2) return i; continue; } return -1; }","2"),
+            ("{ var n = 0; while (true) { n += 1; if (n < 3) { continue; } break; } return n; }","3"),
+            ("{ var breakfast = 1; var continued = 2; return breakfast + continued; }","3"),
+            ("{ break; }","ERROR 'break' outside a loop"),
+            ("{ var f = function() { continue; }; while (true) { f(); } }","ERROR 'continue' outside a loop"),
+            ("{ var break = 1; }","ERROR Not complete"),
         };
 
         public static IEnumerable<object[]> Expressions => expressions.Select(test => new object[] { test.Source, test.Expected });

@@ -20,8 +20,24 @@ namespace Mellow.Script.ControlFlow
             while (Condition.Resolve(context).AsBool())
             {
                 Body.Run(context);
-                if (context.Return is not null) return;
+                if (LoopControl.ShouldExit(context)) return;
             }
+        }
+    }
+
+    internal static class LoopControl
+    {
+        /// <summary>
+        /// Called after each iteration. Consumes a <c>break</c> or <c>continue</c> aimed at this loop, and returns
+        /// true if the loop should stop (<c>break</c>, or a <c>return</c>, which is left for the caller).
+        /// </summary>
+        public static bool ShouldExit(Context context)
+        {
+            if (context.Return is not null) return true;
+
+            Jump jump = context.Jump;
+            context.Jump = Jump.None;
+            return jump == Jump.Break;
         }
     }
 
@@ -63,9 +79,9 @@ namespace Mellow.Script.ControlFlow
             for (Initialiser.Resolve(loopContext); Condition.Resolve(loopContext).AsBool(); Step.Resolve(loopContext))
             {
                 Body.Run(loopContext);
-                if (loopContext.Return is not null)
+                if (LoopControl.ShouldExit(loopContext))
                 {
-                    context.Return = loopContext.Return;
+                    context.TakeInterruption(loopContext);
                     return;
                 }
             }

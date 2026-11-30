@@ -69,5 +69,18 @@ namespace Mellow.Script
         public bool Remove(string key) => variables.Remove(key);
 
         public IValue? Return { get; set; }
+
+        /// <summary>Set by <c>break</c> or <c>continue</c>. Blocks pass it outwards until a loop consumes it.</summary>
+        public Jump Jump { get; set; }
+
+        /// <summary>True when the rest of the current block should be skipped: after a <c>return</c>, <c>break</c> or <c>continue</c>.</summary>
+        public bool Interrupted => Return is not null || Jump != Jump.None;
+
+        /// <summary>Copies a pending <c>return</c>, <c>break</c> or <c>continue</c> from an inner scope to this one.</summary>
+        public void TakeInterruption(Context inner)
+        {
+            if (inner.Return is not null) Return = inner.Return;
+            if (inner.Jump != Jump.None) Jump = inner.Jump;
+        }
     }
 }
