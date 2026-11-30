@@ -62,12 +62,36 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 | Break / continue | `break;` leaves the innermost loop, and `continue;` skips to its next iteration (in a `for`, the step still runs) |
 | Throw | `throw value;` (see [Exceptions](#exceptions)) |
 | Try | `try { } catch (e) { }`, `try { } finally { }`, or `try { } catch (e) { } finally { }` |
+| Switch | `switch (value) { case 1: ... break; case 2: case 3: ... default: ... }` (see below) |
 | Empty | `;` |
 
 - In `if (a) if (b) x; else y;` the `else` belongs to the inner `if`, as in C and JavaScript. The grammar enforces this with `IClosedBlock`/`IOpenBlock`, so the parse isn't ambiguous.
 - All three parts of a `for` loop are required, and variables declared in the initialiser are scoped to the loop.
-- `break` and `continue` affect only the innermost loop (there are no labels). Using either outside a loop throws `'break' outside a loop`. That includes inside a function called from a loop: a jump never crosses a function boundary.
+- `break` and `continue` affect only the innermost loop or switch (there are no labels). `break` leaves a switch, while `continue` passes through it to the enclosing loop. Using either outside a loop throws `'break' outside a loop` (or `'continue'`). That includes inside a function called from a loop: a jump never crosses a function boundary.
 - `return` exits all enclosing loops.
+
+### Switch
+
+```js
+switch (command) {
+    case "start":
+    case "run":           // several cases can share statements
+        running = true;
+        break;
+    case "stop":
+        running = false;  // no break: falls through to the next clause
+    default:
+        log.push(command);
+}
+```
+
+Switches work as in JavaScript:
+- The value is evaluated once.
+- The `case` expressions, which can be any expressions, are evaluated in order until one equals it. Equality is the language's `==`, so `1` matches `1.0`.
+- If no case matches, execution starts at `default`, which can appear anywhere in the list (at most one per switch).
+- From the starting clause, execution falls through into later clauses until a `break`, which leaves the switch.
+- `continue` and `return` pass through to the enclosing loop or function.
+- The whole switch body is a single scope.
 
 ### Expressions
 
@@ -192,9 +216,9 @@ The methods are `NativeFunction`s defined in [Builtins/](Builtins/). To add one,
 
 ### Identifiers and keywords
 
-Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
+Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
 
-`var`, `return`, `throw` and named `function` declarations must be followed by whitespace or a comment, and so must `else` unless a `{` follows it. That's how `variable`, `returnValue` and `elsewhere` stay ordinary names rather than reading as `var iable` or `return Value`. A consequence is that `return(x)` must be written `return (x)`.
+`var`, `return`, `throw`, `case` and named `function` declarations must be followed by whitespace or a comment, and so must `else` unless a `{` follows it. That's how `variable`, `returnValue` and `elsewhere` stay ordinary names rather than reading as `var iable` or `return Value`. A consequence is that `return(x)` must be written `return (x)`.
 
 ### Scope and functions
 
@@ -246,7 +270,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `do`/`while`, `switch`, labelled `break`/`continue`, an `Error` constructor (throw plain objects), regular expressions, or built-in methods on numbers and objects (`toFixed`, `Object.keys` and so on).
+- No `do`/`while`, labelled `break`/`continue`, an `Error` constructor (throw plain objects), regular expressions, or built-in methods on numbers and objects (`toFixed`, `Object.keys` and so on).
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.
@@ -259,7 +283,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`), comments and the `Gap` skipped between tokens, and the keyword list |
 | `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IPostfix.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
 | `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
-| `ControlFlow/` | `if`/`else`, `while`, `for`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
+| `ControlFlow/` | `if`/`else`, `while`, `for`, `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
 | `ScriptException.cs` | The exception an uncaught `throw` raises, and the conversion of .NET exceptions to error objects |
 | `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
