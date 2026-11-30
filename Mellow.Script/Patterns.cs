@@ -15,7 +15,9 @@ namespace Mellow.Script
 
         public class String : SequencePattern
         {
-            public String() : base('"', Any(Not('"'), "\\\"").Repeat().Optional(), '"') { }
+            // A backslash always escapes the next character. (Allowing "any non-quote character, or \"" let a backslash
+            // count as an ordinary character, so "a\"b" could also end at the escaped quote.)
+            public String() : base('"', Any(Not('"', '\\'), Sequence('\\', Wildcard)).Repeat().Optional(), '"') { }
         }
 
         /// <summary>

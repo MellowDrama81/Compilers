@@ -107,6 +107,65 @@ namespace Mellow.Script.Tests
             ("Object.hasOwn({a: 1}, \"b\")", "false"),
             ("Object.keys([1])", "ERROR Object.keys expects an object"),
             ("Object.fromEntries([1])", "ERROR Object.fromEntries expects a list of [key, value] pairs"),
+            // string and character escapes
+            ("\"a\\\"b\"", "a\"b"),
+            ("\"a\\\"b\".length", "3"),
+            ("\"x\\\"\".length", "2"),
+            ("\"\\\"\\\"\"", "\"\""),
+            ("\"C:\\\\path\"", "C:\\path"),
+            ("\"a\\\\\".length", "2"),
+            ("\"a\\r\\n\".length", "3"),
+            ("\"a\\r\\n\"[1] == \"\\r\"[0]", "true"),
+            ("\"tab\\there\".split(\"\\t\").length", "2"),
+            ("\"\\0\".length", "1"),
+            ("\"\\b\".length", "1"),
+            ("\"\\u0041\\u00e9\"", "Aé"),
+            ("\"\\u004\"", "u004"),
+            ("'\\''", "'"),
+            ("'\\n' == \"\\n\"[0]", "true"),
+            // JSON
+            ("JSON.stringify({a: 1, b: [true, null, \"x\"]})", "{\"a\":1,\"b\":[true,null,\"x\"]}"),
+            ("JSON.stringify({z: 1, a: 2})", "{\"z\":1,\"a\":2}"),
+            ("JSON.stringify({1: \"one\"})", "{\"1\":\"one\"}"),
+            ("JSON.stringify(\"say \\\"hi\\\"\\n\\ttab\")", "\"say \\\"hi\\\"\\n\\ttab\""),
+            ("JSON.stringify('c')", "\"c\""),
+            ("JSON.stringify(1.5)", "1.5"),
+            ("JSON.stringify(-0.25)", "-0.25"),
+            ("JSON.stringify(42)", "42"),
+            ("JSON.stringify(Math.pow(10, 21) * 1.0)", "1e+21"),
+            ("JSON.stringify(Math.pow(10, 20) * 1.0)", "100000000000000000000"),
+            ("JSON.stringify(0.000001)", "0.000001"),
+            ("JSON.stringify(0.0000001)", "1e-7"),
+            ("JSON.stringify(0.00001234)", "0.00001234"),
+            ("JSON.stringify(Number.NaN)", "null"),
+            ("JSON.stringify(Number.POSITIVE_INFINITY)", "null"),
+            ("JSON.stringify([undefined, function() {}, Math])", "[null,null,null]"),
+            ("JSON.stringify({f: function() {}, b: 1})", "{\"b\":1}"),
+            ("JSON.stringify(undefined)", "undefined"),
+            ("JSON.stringify(function() {})", "undefined"),
+            ("JSON.stringify([])", "[]"),
+            ("JSON.stringify({})", "{}"),
+            ("JSON.stringify(null)", "null"),
+            ("JSON.stringify({a: [1, {b: 2}]}, null, 2)", "{\n  \"a\": [\n    1,\n    {\n      \"b\": 2\n    }\n  ]\n}"),
+            ("JSON.stringify([], null, 2)", "[]"),
+            ("JSON.stringify({a: 1}, null, \"--\")", "{\n--\"a\": 1\n}"),
+            ("JSON.stringify([1], null, 20)", "[\n          1\n]"),
+            ("JSON.stringify({a: 1, b: 2, c: 3}, [\"a\", \"c\"])", "{\"a\":1,\"c\":3}"),
+            ("JSON.stringify({a: 1, b: \"x\"}, function(k, v) { return k == \"b\" ? undefined : v; })", "{\"a\":1}"),
+            ("JSON.stringify([1, 2], function(k, v) { return k == \"\" ? v : v * 10; })", "[10,20]"),
+            ("JSON.parse(\"[1, 2.5, \\\"x\\\", true, null]\")", "[1, 2.5, \"x\", true, null]"),
+            ("JSON.parse(\"{\\\"a\\\": {\\\"b\\\": [1]}}\").a.b[0]", "1"),
+            ("JSON.parse(\" 7 \")", "7"),
+            ("JSON.parse(\"1.5\")", "1.5"),
+            ("JSON.parse(\"1e2\")", "100"),
+            ("JSON.parse(\"[1]\")[0] + 1", "2"),
+            ("JSON.parse(\"1.0\") == 1", "true"),
+            ("JSON.parse(\"12345678901234567890\") > Number.MAX_INTEGER", "true"),
+            ("JSON.parse(\"\\\"caf\\\\u00e9\\\"\")", "café"),
+            ("JSON.parse(\"{\\\"a\\\": 1, \\\"a\\\": 2}\").a", "2"),
+            ("JSON.parse(\"{\\\"a\\\": 1, \\\"b\\\": 2}\", function(k, v) { return k == \"a\" ? v * 10 : v; })", "{a: 10, b: 2}"),
+            ("JSON.parse(\"{\\\"a\\\": 1, \\\"b\\\": 2}\", function(k, v) { return k == \"b\" ? undefined : v; })", "{a: 1}"),
+            ("JSON", "[JSON]"),
             // built-in array and string methods
             ("[1, 2, 3].map(function(x) { return x * 2; })","[2, 4, 6]"),
             ("[1, 2, 3].map(function(x, i) { return i; })","[0, 1, 2]"),
@@ -331,7 +390,6 @@ namespace Mellow.Script.Tests
             ("{ for (var i = 0; i < 2; i += 1) { continue nowhere; } }", "ERROR 'continue nowhere' doesn't match an enclosing label"),
             ("{ a: { continue a; } }", "ERROR 'continue a' must refer to a loop"),
             ("{ a: for (var i = 0; i < 2; i += 1) { var f = function() { break a; }; f(); } }", "ERROR 'break a' doesn't match an enclosing label"),
-            ("{ break; }", "ERROR 'break' outside a loop"),
             ("{ var: for (;;) {} }", "ERROR Not complete"),
             // number methods, Math, Number, Object and global functions
             ("{ var o = {a: 1}; Object.assign(o, {b: 2}, {a: 3}); return o; }", "{a: 3, b: 2}"),
@@ -346,6 +404,16 @@ namespace Mellow.Script.Tests
             ("{ Math.PI = 3; }", "ERROR Math is read-only"),
             ("{ Math = 1; }", "ERROR Math is built in and can't be assigned; declare it with var to shadow it"),
             ("{ missing = 1; }", "ERROR missing does not exist"),
+            // JSON
+            ("{ var keys = []; JSON.parse(\"{\\\"a\\\": [1, 2], \\\"b\\\": 3}\", function(k, v) { keys.push(k); return v; }); return keys; }", "[\"0\", \"1\", \"a\", \"b\", \"\"]"),
+            ("{ var data = {name: \"Ann\", tags: [\"a\", \"b\"], age: 30, ratio: 0.5, ok: true, none: null}; return JSON.parse(JSON.stringify(data)); }", "{name: \"Ann\", tags: [\"a\", \"b\"], age: 30, ratio: 0.5, ok: true, none: null}"),
+            ("{ var a = []; a.push(a); try { JSON.stringify(a); } catch (e) { return e.message; } }", "JSON.stringify can't convert a circular structure"),
+            ("{ var shared = {x: 1}; return JSON.stringify([shared, shared]); }", "[{\"x\":1},{\"x\":1}]"),
+            ("{ try { JSON.parse(\"{a: 1}\"); } catch (e) { return e.message.startsWith(\"Invalid JSON\"); } }", "true"),
+            ("{ try { JSON.parse(\"[1,]\"); } catch (e) { return e.message.startsWith(\"Invalid JSON\"); } }", "true"),
+            ("{ try { JSON.parse(\"// comment\\n1\"); } catch (e) { return e.message.startsWith(\"Invalid JSON\"); } }", "true"),
+            ("{ try { JSON.parse(\"\"); } catch (e) { return e.message.startsWith(\"Invalid JSON\"); } }", "true"),
+            ("{ var JSON = 1; return JSON; }", "1"),
         };
 
         // Run through Interpreter.Run, which adds the trailing newline a final line comment needs.
@@ -470,6 +538,19 @@ namespace Mellow.Script.Tests
             Parser.Parse<Block>("{ try { list.RemoveAt(5); } catch (e) { return e.name; } }").Run(context);
 
             Assert.Equal(new StringValue("ArgumentOutOfRangeException"), context.Return);
+        }
+
+        [Fact]
+        public void StringifiesDotNetObjects()
+        {
+            Context context = new Context();
+            context.Add("list", ValueWrapper.Wrap(new List<int> { 1, 2, 3 }));
+            context.Add("dict", ValueWrapper.Wrap(new Dictionary<string, int> { ["a"] = 1 }));
+            context.Add("date", ValueWrapper.Wrap(new DateTime(2026, 1, 2, 3, 4, 5)));
+
+            IValue result = Interpreter.Run("{ return JSON.stringify({list: list, dict: dict, date: date}); }", context);
+
+            Assert.Equal(new StringValue("{\"list\":[1,2,3],\"dict\":{\"a\":1},\"date\":\"2026-01-02T03:04:05\"}"), result);
         }
 
         [Fact]

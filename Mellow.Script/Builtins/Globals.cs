@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace Mellow.Script.Builtins
 {
     /// <summary>
-    /// Built-in global names available to every script: the <c>Math</c>, <c>Number</c> and <c>Object</c> namespaces
+    /// Built-in global names available to every script: the <c>Math</c>, <c>Number</c>, <c>Object</c> and <c>JSON</c> namespaces
     /// and the functions <c>parseInt</c>, <c>parseFloat</c>, <c>isNaN</c> and <c>isFinite</c>. They follow JavaScript
     /// unless noted.
     /// </summary>
@@ -21,6 +21,7 @@ namespace Mellow.Script.Builtins
             ["Math"] = CreateMath(),
             ["Number"] = CreateNumber(),
             ["Object"] = CreateObject(),
+            ["JSON"] = Json.Create(),
             ["parseInt"] = Function("parseInt", ParseInt),
             ["parseFloat"] = Function("parseFloat", ParseFloat),
             ["isNaN"] = Function("isNaN", args => BooleanValue.From(double.IsNaN(Coerce(Arguments.Get(args, 0))))),

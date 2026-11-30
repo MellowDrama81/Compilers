@@ -150,8 +150,10 @@ This is the same order as C and JavaScript.
 |---|---|---|
 | Integer | `42` | `IntegerValue` (64-bit) |
 | Number | `2.5`, `.5` | `NumberValue` (double) |
-| String | `"hello"` (`\"` escapes a quote) | `StringValue` |
-| Character | `'a'` (backslash escapes allowed) | `CharacterValue` |
+| String | `"hello"`, `"say \"hi\"\n"` | `StringValue` |
+| Character | `'a'`, `'\n'` | `CharacterValue` |
+
+Strings and characters support the escapes `\n`, `\r`, `\t`, `\b`, `\f`, `\v`, `\0` and `\uXXXX`. A backslash before any other character stands for that character, so `\"`, `\'` and `\\` give a quote, an apostrophe and a backslash.
 | Boolean | `true`, `false` | `BooleanValue` |
 | Null / undefined | `null`, `undefined` | `NullValue`, `UndefinedValue` |
 | Array | `[1, "two", x + 3]`, `[]` | `ListValue` |
@@ -252,6 +254,7 @@ There are also built-in globals, available in every script:
 | `Math` | `PI`, `E`, `abs`, `sign`, `min`, `max`, `pow`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `cbrt`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `random` |
 | `Number` | `isInteger`, `isNaN`, `isFinite`, `parseInt`, `parseFloat`, `MAX_SAFE_INTEGER`, `MIN_SAFE_INTEGER`, `MAX_INTEGER`, `MIN_INTEGER`, `EPSILON`, `NaN`, `POSITIVE_INFINITY`, `NEGATIVE_INFINITY` |
 | `Object` | `keys`, `values`, `entries`, `fromEntries`, `assign`, `hasOwn` |
+| `JSON` | `parse`, `stringify` (see [JSON](#json)) |
 | Functions | `parseInt(text, radix?)`, `parseFloat(text)`, `isNaN(value)`, `isFinite(value)` |
 
 ```js
@@ -275,6 +278,31 @@ Where this language's separate integer and number types matter:
 - **Object keys** come back as they were written: `Object.keys({1: "one"})` is `[1]`, not `["1"]`.
 
 The globals are read-only and shared by every script. `Math.PI = 3` throws `Math is read-only`. Assigning `Math = 1` throws too, but a script can declare its own variable with the same name (`var Math = ...`), which shadows the built-in. Name lookups only fall back to the globals when no enclosing scope declares the name.
+
+### JSON
+
+```js
+var text = JSON.stringify({ name: "Ann", tags: ["a", "b"], age: 30 });
+// '{"name":"Ann","tags":["a","b"],"age":30}'
+
+var data = JSON.parse(text);
+return data.tags.length;                     // 2
+```
+
+**`JSON.stringify(value, replacer?, space?)`** produces the same text as JavaScript:
+- **Properties** are written in the order they were added. `undefined` and functions are left out of objects, and written as `null` in lists. Values with no JSON form at all (`undefined`, a function) make `stringify` return `undefined`.
+- **Numbers:** `NaN` and the infinities become `null`. Other numbers are formatted like JavaScript's: `1e+21`, `0.000001`, `1e-7`.
+- **Strings** escape `"`, `\` and control characters, and keep everything else as is.
+- **`space`** indents the output: a number of spaces (up to 10), or a string (up to 10 characters).
+- **`replacer`** is either a function `(key, value)` returning the value to write (`undefined` leaves the property out), or a list of the property names to keep.
+- **A circular structure** throws `JSON.stringify can't convert a circular structure`. The same object appearing twice is fine.
+- **.NET objects** from the host are converted by `System.Text.Json`: collections become arrays, dictionaries become objects, dates become ISO strings, and other objects become their public properties.
+
+**`JSON.parse(text, reviver?)`** reads strict JSON, as JavaScript does: double quotes only, and no comments or trailing commas.
+- Whole numbers become integers. `1.0`, `1e2` and numbers too big for 64 bits become numbers.
+- Objects become ordinary objects that keep their key order. If a key appears twice, the last one wins.
+- Invalid input throws an error whose message starts with `Invalid JSON:` and gives the position.
+- The **`reviver`** is called as `(key, value)` for every value, innermost first, with the root under the key `""`. Whatever it returns replaces the value, and `undefined` removes a property.
 
 ### Identifiers and keywords
 
@@ -333,7 +361,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `Error` constructor (throw plain objects), regular expressions, `JSON`, `Date`, or `toPrecision`/`toExponential` on numbers.
+- No `Error` constructor (throw plain objects), regular expressions, `Date`, or `toPrecision`/`toExponential` on numbers.
 - `for` needs all three clauses.
 - Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.
@@ -353,7 +381,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function, array and object literals |
 | `Values/` | Runtime value types, including `NativeFunction` for functions written in C# |
-| `Builtins/` | Built-in list, string and number methods, and the `Math`, `Number` and `Object` globals |
+| `Builtins/` | Built-in list, string and number methods, and the `Math`, `Number`, `Object` and `JSON` globals |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
 | `Context.cs` | Variable scope and return state |
 | `Utility/` | Reflection helpers |
