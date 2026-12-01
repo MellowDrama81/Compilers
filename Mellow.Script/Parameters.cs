@@ -33,6 +33,9 @@ namespace Mellow.Script
         internal static Parameters FromNames(IEnumerable<string> names, string? rest) =>
             new Parameters(names.Select(name => new BindingElement(new BindingName(name), null)), rest is null ? null : new BindingName(rest));
 
+        /// <summary>One parameter, as a setter has.</summary>
+        internal static Parameters Single(BindingElement element) => new Parameters(new[] { element }, null);
+
         /// <summary>No parameters: <c>()</c>.</summary>
         public static Parameters None { get; } = new Parameters(Array.Empty<BindingElement>(), null);
 

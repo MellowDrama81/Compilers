@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public class Brackets : IFactor
+    public class Brackets : IFactor, INewCallee
     {
         [Nonterminal]
         public Brackets([Literal("(")] Token leftBracket, IExpression child, [Literal(")")] Token rightBracket)

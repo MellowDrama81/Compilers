@@ -158,6 +158,26 @@ namespace Mellow.Script.Operators
             return obj[key] is not UndefinedValue;
         }
 
+        /// <summary><c>value instanceof type</c>: see <see cref="InstanceOf"/>.</summary>
+        public static bool InstanceOf(IValue value, IValue type)
+        {
+            switch (type)
+            {
+                case NativeFunction native:
+                    return native.InstanceTest?.Invoke(value) ?? false;
+                case FunctionValue function:
+                    if (function.PrototypeObject is not ObjectValue prototype)
+                        throw new ScriptException(new ErrorValue("TypeError", $"{function.Describe()} has no prototype, so it can't be used with instanceof"));
+                    for (IValue current = PropertyAccess.PrototypeOf(value); current is ObjectValue owner; current = owner.Prototype)
+                        if (ReferenceEquals(owner, prototype)) return true;
+                    return false;
+                case IFunction:
+                    return false;
+                default:
+                    throw new ScriptException(new ErrorValue("TypeError", $"Right-hand side of 'instanceof' is not callable: {ValueFormatter.FormatNested(type)}"));
+            }
+        }
+
         /// <summary>
         /// <c>delete obj[key]</c>. An object loses the property. A list element becomes <c>undefined</c>, as JavaScript
         /// leaves a hole, and the list keeps its length. Other values have no properties that can be removed, so it gives
@@ -169,8 +189,9 @@ namespace Mellow.Script.Operators
             {
                 case NullValue or UndefinedValue:
                     throw new ScriptException(new ErrorValue("TypeError", $"Cannot convert {obj} to object"));
-                case ObjectValue:
-                    obj[key] = UndefinedValue.Instance;
+                // Removed directly, so a getter or setter goes too, rather than the setter being called.
+                case IPropertyHolder holder:
+                    holder.DefineOwn(key, UndefinedValue.Instance);
                     return true;
                 case ListValue list when key is IntegerValue index:
                     if (index.Value >= 0 && index.Value < list.Length) list[(int)index.Value] = UndefinedValue.Instance;
@@ -482,6 +503,11 @@ namespace Mellow.Script.Operators
 
             if (value is DateValue dateValue)
                 return dateValue.ToString();
+
+            // An object, or an error made by a class, can say how it converts to text with a toString method.
+            if (value is ObjectValue or ErrorValue { Prototype: ObjectValue }
+                && value[new StringValue("toString")] is FunctionValue toString)
+                return toString.Call(value, Array.Empty<IValue>()).AsString();
 
             if (value is ErrorValue errorValue)
                 return errorValue.ToString();

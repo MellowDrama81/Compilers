@@ -58,14 +58,17 @@ namespace Mellow.Script
         public override string ToString() => $"{Kind.ToString().ToLowerInvariant()} {string.Join(", ", Declarators)}";
 
         /// <summary>
-        /// The <c>let</c> and <c>const</c> names declared directly in <paramref name="statements"/>, which a block hoists
+        /// The <c>let</c>, <c>const</c> and <c>class</c> names declared directly in <paramref name="statements"/>, which a block hoists
         /// into its scope before running them.
         /// </summary>
         internal static string[] LexicalNames(IEnumerable<IBlock> statements) => statements
-            .Select(statement => statement as Statement)
-            .Select(statement => statement?.Body as VariableDeclaration)
-            .Where(declaration => declaration is { IsLexical: true })
-            .SelectMany(declaration => declaration!.Names)
+            .SelectMany(statement => statement switch
+            {
+                Statement { Body: VariableDeclaration { IsLexical: true } declaration } => declaration.Names,
+                // A class declaration is like let: its name is in its temporal dead zone until the class is defined.
+                ClassDeclaration declaration => new[] { declaration.Name },
+                _ => Enumerable.Empty<string>(),
+            })
             .ToArray();
 
         /// <summary>Hoists <paramref name="names"/> into <paramref name="context"/> (see <see cref="Context.Hoist"/>).</summary>
@@ -130,7 +133,11 @@ namespace Mellow.Script
         /// </summary>
         public void Declare(Context context, DeclarationKind kind = DeclarationKind.Var)
         {
-            Target.Bind(context, Value?.Resolve(context) ?? UndefinedValue.Instance);
+            // An anonymous function or class takes the name it's declared with: const f = () => 1 gives f.name "f".
+            IValue value = Value is INamedDefinition definition && Target is BindingName binding
+                ? definition.Resolve(context, binding.Name)
+                : Value?.Resolve(context) ?? UndefinedValue.Instance;
+            Target.Bind(context, value);
             if (kind == DeclarationKind.Const)
                 foreach (string name in Target.Names) context.MakeConstant(name);
         }

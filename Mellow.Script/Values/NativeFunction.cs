@@ -18,6 +18,12 @@ namespace Mellow.Script.Values
 
         public string Name { get; }
 
+        /// <summary>
+        /// What <c>value instanceof</c> this function tests, for a built-in constructor such as <c>Map</c>. Without one,
+        /// <c>instanceof</c> is always false.
+        /// </summary>
+        public Func<IValue, bool>? InstanceTest { get; init; }
+
         public IValue this[IValue key]
         {
             get => members is not null && key is StringValue name && members.TryGetValue(name.Value, out IValue? member) ? member : UndefinedValue.Instance;

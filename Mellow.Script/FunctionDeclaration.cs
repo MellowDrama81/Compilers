@@ -27,7 +27,7 @@ namespace Mellow.Script
 
         public void Run(Context context)
         {
-            context.Add(Name.Value, new FunctionValue(context, Parameters, Body));
+            context.Add(Name.Value, new FunctionValue(context, Parameters, Body, FunctionKind.Normal, Name.Value));
         }
     }
 }

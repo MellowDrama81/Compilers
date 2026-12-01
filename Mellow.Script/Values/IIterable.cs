@@ -28,8 +28,9 @@
                 : throw new ScriptException(new ErrorValue("TypeError", $"{source} is not iterable, so it can't be {use}"));
 
         /// <summary>
-        /// The keys <c>for…in</c> visits, as strings: an object's or error's own properties in <c>Object.keys</c> order,
-        /// then its prototype's that it doesn't hide; a list's or string's indexes. Anything else, <c>null</c> and
+        /// The keys <c>for…in</c> visits, as strings: an object's or error's own enumerable properties in
+        /// <c>Object.keys</c> order, then its prototype's that it doesn't hide (so a constructor function's
+        /// <c>prototype</c> methods, but not a class's methods, which aren't enumerable); a list's or string's indexes. Anything else, <c>null</c> and
         /// <c>undefined</c> included, has none, so the loop doesn't run. As in JavaScript, a property deleted before its
         /// turn is skipped, and one added during the loop isn't visited.
         /// </summary>
@@ -58,8 +59,9 @@
             HashSet<string> seen = new HashSet<string>();
             for (IValue current = obj; current is ObjectValue owner; current = owner.Prototype)
             {
-                foreach (KeyValuePair<IValue, IValue> property in owner.OwnProperties)
-                    if (seen.Add(KeyString(property.Key).Value)) keys.Add((owner, property.Key));
+                // A hidden key (a class method, say) isn't visited, but still hides the prototype's key of that name.
+                foreach ((IValue key, bool enumerable) in owner.AllOwnKeys)
+                    if (seen.Add(KeyString(key).Value) && enumerable) keys.Add((owner, key));
             }
 
             foreach ((ObjectValue owner, IValue key) in keys)

@@ -83,7 +83,7 @@ namespace Mellow.Script.Builtins
             else if (value is ObjectValue obj)
             {
                 // Setting a property to undefined removes it, as returning undefined from a reviver should.
-                foreach (IValue propertyKey in obj.OwnProperties.Select(property => property.Key).ToArray())
+                foreach (IValue propertyKey in obj.OwnKeys.ToArray())
                     obj[propertyKey] = Revive(obj, propertyKey, reviver);
             }
 
@@ -167,7 +167,7 @@ namespace Mellow.Script.Builtins
                     // As in JavaScript, via toJSON: the ISO string, or null for an invalid date.
                     case DateValue date: return date.IsValid ? Quote(DateValue.FormatIso(date.Time)) : "null";
                     case ObjectValue obj:
-                        return WriteObject(obj, indent, obj.OwnProperties.Select(property => (KeyText(property.Key), property.Key)));
+                        return WriteObject(obj, indent, obj.OwnKeys.Select(key => (KeyText(key), key)));
                     // As in JavaScript, an error's name, message and cause aren't enumerable; only added properties are written.
                     case ErrorValue error:
                         return WriteObject(error, indent, error.OwnProperties.Select(property => (KeyText(property.Key), property.Key)));

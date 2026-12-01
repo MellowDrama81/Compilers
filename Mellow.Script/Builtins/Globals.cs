@@ -47,18 +47,7 @@ namespace Mellow.Script.Builtins
 
         public static IEnumerable<string> Names => globals.Keys;
 
-        /// <summary>
-        /// <c>Error(message?, options?)</c> and its subtypes. There's no <c>new</c> in this language; calling the
-        /// function creates the error. <c>options.cause</c>, if given, becomes the error's <c>cause</c>.
-        /// </summary>
-        private static NativeFunction ErrorConstructor(string name) => Function(name, args =>
-        {
-            IValue message = Arguments.Get(args, 0);
-            IValue cause = Arguments.Get(args, 1) is ObjectValue options && options.HasOwn(new StringValue("cause"))
-                ? options[new StringValue("cause")]
-                : UndefinedValue.Instance;
-            return new ErrorValue(name, message is UndefinedValue ? null : message.AsString(), cause is UndefinedValue ? null : cause);
-        });
+        private static NativeFunction ErrorConstructor(string name) => new ErrorConstructor(name);
 
         private static NativeFunction Function(string name, Func<IReadOnlyList<IValue>, IValue> implementation) =>
             new NativeFunction(name, (thisValue, args) => implementation(args));
@@ -325,6 +314,18 @@ namespace Mellow.Script.Builtins
                 ErrorValue error => error.HasOwn(Arguments.Get(args, 1)),
                 _ => false,
             })),
+            // Object.create(proto) makes an empty object whose prototype is proto (or none, for null).
+            Member("create", args => Arguments.Get(args, 0) switch
+            {
+                NullValue => new ObjectValue(UndefinedValue.Instance),
+                ObjectValue prototype => new ObjectValue(prototype),
+                IValue other => throw new ScriptException(new ErrorValue("TypeError", $"Object prototype may only be an Object or null: {ValueFormatter.FormatNested(other)}")),
+            }),
+            Member("getPrototypeOf", args =>
+            {
+                IValue prototype = PropertyAccess.PrototypeOf(Arguments.Get(args, 0));
+                return prototype is UndefinedValue ? NullValue.Instance : prototype;
+            }),
         });
 
         private static IEnumerable<KeyValuePair<IValue, IValue>> OwnProperties(IReadOnlyList<IValue> args, string method) =>
@@ -333,6 +334,8 @@ namespace Mellow.Script.Builtins
                 ObjectValue value => value.OwnProperties.ToArray(),
                 // As in JavaScript, an error's name, message and cause aren't enumerable.
                 ErrorValue error => error.OwnProperties.ToArray(),
+                // A function's own properties are its static fields and anything assigned to it.
+                FunctionValue function => function.OwnProperties.ToArray(),
                 // A Map's entries and a Set's values aren't properties, so, as in JavaScript, there are none to list.
                 MapValue or SetValue => Array.Empty<KeyValuePair<IValue, IValue>>(),
                 _ => throw new Exception($"Object.{method} expects an object"),

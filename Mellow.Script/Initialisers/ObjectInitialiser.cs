@@ -1,12 +1,13 @@
 using Mellow.Compilers;
 using Mellow.Script.Constants;
+using Mellow.Script.Operators;
 using Mellow.Script.Values;
 
 namespace Mellow.Script.Initialisers
 {
     /// <summary>
-    /// An object literal: <c>{ name: "Ann", "full name": x, 1: true, ...other }</c>, <c>{}</c>. A trailing comma is allowed.
-    /// Evaluates to a new <see cref="ObjectValue"/>.
+    /// An object literal: <c>{ name: "Ann", "full name": x, 1: true, [key]: v, age, greet() {}, get size() {}, ...other }</c>,
+    /// <c>{}</c>. A trailing comma is allowed. Evaluates to a new <see cref="ObjectValue"/>.
     /// </summary>
     /// <remarks>
     /// As in JavaScript, a statement that starts with <c>{</c> is a block, so <c>{};</c> is an empty block followed by an
@@ -15,13 +16,13 @@ namespace Mellow.Script.Initialisers
     public class ObjectInitialiser : IFactor
     {
         [Nonterminal]
-        public ObjectInitialiser([Literal("{")] Token leftBrace, [Separator(",")] IEnumerable<PropertyInitialiser> properties, [Literal("}")] Token rightBrace)
+        public ObjectInitialiser([Literal("{")] Token leftBrace, [Separator(",")] IEnumerable<PropertyDefinition> properties, [Literal("}")] Token rightBrace)
         {
             Properties = properties.ToArray();
         }
 
         [Nonterminal]
-        public ObjectInitialiser([Literal("{")] Token leftBrace, [Separator(",")] IEnumerable<PropertyInitialiser> properties, [Literal(",")] Token trailingComma, [Literal("}")] Token rightBrace)
+        public ObjectInitialiser([Literal("{")] Token leftBrace, [Separator(",")] IEnumerable<PropertyDefinition> properties, [Literal(",")] Token trailingComma, [Literal("}")] Token rightBrace)
         {
             Properties = properties.ToArray();
         }
@@ -29,27 +30,16 @@ namespace Mellow.Script.Initialisers
         [Nonterminal]
         public ObjectInitialiser([Literal("{")] Token leftBrace, [Literal("}")] Token rightBrace)
         {
-            Properties = Array.Empty<PropertyInitialiser>();
+            Properties = Array.Empty<PropertyDefinition>();
         }
 
-        public IReadOnlyList<PropertyInitialiser> Properties { get; }
+        public IReadOnlyList<PropertyDefinition> Properties { get; }
 
         public IValue Resolve(Context context)
         {
             ObjectValue result = new ObjectValue(UndefinedValue.Instance);
-            foreach (PropertyInitialiser property in Properties)
-            {
-                IValue value = property.Value.Resolve(context);
-                if (property.Key is null)
-                {
-                    foreach (KeyValuePair<IValue, IValue> copied in Spread.Properties(value))
-                        result[copied.Key] = copied.Value;
-                }
-                else
-                {
-                    result[property.Key] = value;
-                }
-            }
+            foreach (PropertyDefinition property in Properties)
+                property.Apply(context, result);
             return result;
         }
 
@@ -57,44 +47,203 @@ namespace Mellow.Script.Initialisers
     }
 
     /// <summary>
-    /// One <c>key: value</c> pair in an object literal, where the key is a name, a string or an integer; or a spread,
-    /// <c>...source</c>, which copies <c>source</c>'s own properties. Later properties replace earlier ones with the
-    /// same key, so <c>{...defaults, ...options}</c> lets <c>options</c> win.
+    /// A property's name where it's defined, in an object literal or a class: a name (keywords allowed), a string, an
+    /// integer, or a computed key in brackets, <c>[expression]</c>, evaluated when the object or class is created.
     /// </summary>
-    public class PropertyInitialiser : ISourceNode
+    public class PropertyName : ISourceNode
     {
         [Nonterminal]
-        public PropertyInitialiser(Token<Patterns.IdentifierName> name, [Literal(":")] Token colon, IResolvable value)
+        public PropertyName(Token<Patterns.IdentifierName> name)
         {
             Key = new StringValue(name.Value);
-            Value = value;
         }
 
         [Nonterminal]
-        public PropertyInitialiser(StringConstant name, [Literal(":")] Token colon, IResolvable value)
+        public PropertyName(StringConstant name)
         {
             Key = name.Value;
-            Value = value;
         }
 
         [Nonterminal]
-        public PropertyInitialiser(IntegerConstant name, [Literal(":")] Token colon, IResolvable value)
+        public PropertyName(IntegerConstant name)
         {
             Key = name.Value;
-            Value = value;
         }
 
         [Nonterminal]
-        public PropertyInitialiser([Literal("...")] Token dots, IResolvable value)
+        public PropertyName([Literal("[")] Token leftBracket, IResolvable key, [Literal("]")] Token rightBracket)
         {
-            Key = null;
-            Value = value;
+            Computed = key;
         }
 
-        /// <summary>The key, or <c>null</c> for a spread.</summary>
+        /// <summary>The key, or <c>null</c> if it's computed.</summary>
         public IValue? Key { get; }
+
+        /// <summary>The expression in brackets for a computed key, or <c>null</c>.</summary>
+        public IResolvable? Computed { get; }
+
+        public IValue Resolve(Context context) => Key ?? Computed!.Resolve(context);
+
+        /// <summary>Whether this is the plain name <paramref name="name"/>, not computed: as <c>constructor</c> must be.</summary>
+        public bool Is(string name) => Key is StringValue text && text.Value == name;
+
+        /// <summary>The name a function defined with this key gets.</summary>
+        internal static string FunctionName(IValue key) => key is StringValue text ? text.Value : key.AsString();
+
+        public override string ToString() => Computed is null ? ValueFormatter.FormatKey(Key!) : $"[{Computed}]";
+    }
+
+    /// <summary>One entry in an object literal. See the subclasses for each kind.</summary>
+    public abstract class PropertyDefinition : ISourceNode
+    {
+        /// <summary>Adds the property to the object being built.</summary>
+        internal abstract void Apply(Context context, ObjectValue target);
+    }
+
+    /// <summary><c>key: value</c>. A later property replaces an earlier one with the same key.</summary>
+    public class DataProperty : PropertyDefinition
+    {
+        [Nonterminal]
+        public DataProperty(PropertyName name, [Literal(":")] Token colon, IResolvable value)
+        {
+            Name = name;
+            Value = value;
+        }
+
+        public PropertyName Name { get; }
         public IResolvable Value { get; }
 
-        public override string ToString() => Key is null ? $"...{Value}" : $"{Key}: {Value}";
+        internal override void Apply(Context context, ObjectValue target)
+        {
+            IValue key = Name.Resolve(context);
+            // An anonymous function takes the property's name: {f: () => 1}.f.name is "f".
+            IValue value = Value is INamedDefinition definition
+                ? definition.Resolve(context, PropertyName.FunctionName(key))
+                : Value.Resolve(context);
+            target.DefineOwn(key, value);
+        }
+
+        public override string ToString() => $"{Name}: {Value}";
+    }
+
+    /// <summary><c>{ name }</c>: short for <c>{ name: name }</c>.</summary>
+    public class ShorthandProperty : PropertyDefinition
+    {
+        [Nonterminal]
+        public ShorthandProperty(Variable variable)
+        {
+            Variable = variable;
+        }
+
+        public Variable Variable { get; }
+
+        internal override void Apply(Context context, ObjectValue target) =>
+            target.DefineOwn(new StringValue(Variable.Key), Variable.Resolve(context));
+
+        public override string ToString() => Variable.Key;
+    }
+
+    /// <summary>
+    /// <c>...source</c>: copies <c>source</c>'s own enumerable properties (reading any getters). Later properties replace
+    /// earlier ones with the same key, so <c>{...defaults, ...options}</c> lets <c>options</c> win.
+    /// </summary>
+    public class SpreadProperty : PropertyDefinition
+    {
+        [Nonterminal]
+        public SpreadProperty([Literal("...")] Token dots, IResolvable value)
+        {
+            Value = value;
+        }
+
+        public IResolvable Value { get; }
+
+        internal override void Apply(Context context, ObjectValue target)
+        {
+            foreach (KeyValuePair<IValue, IValue> copied in Spread.Properties(Value.Resolve(context)))
+                target.DefineOwn(copied.Key, copied.Value);
+        }
+
+        public override string ToString() => $"...{Value}";
+    }
+
+    /// <summary>
+    /// A method, getter or setter: something an object literal and a class body can both define. In an object literal
+    /// it's enumerable, like any property; in a class it isn't, so instances don't list their class's methods.
+    /// </summary>
+    public abstract class MethodLikeDefinition : PropertyDefinition, IClassElement
+    {
+        protected MethodLikeDefinition(PropertyName name, Parameters parameters, Block body)
+        {
+            Name = name;
+            Parameters = parameters;
+            Body = body;
+        }
+
+        public PropertyName Name { get; }
+        public Parameters Parameters { get; }
+        public Block Body { get; }
+
+        internal override void Apply(Context context, ObjectValue target) => Define(context, target, enumerable: true);
+
+        /// <summary>
+        /// Defines the method on <paramref name="target"/>, which is also its home object: <c>super.name</c> in it reads
+        /// from <paramref name="target"/>'s prototype.
+        /// </summary>
+        internal abstract void Define(Context scope, IPropertyHolder target, bool enumerable);
+
+        protected FunctionValue CreateFunction(Context scope, IPropertyHolder home, string name) =>
+            new FunctionValue(scope, Parameters, Body, FunctionKind.Method, name, home);
+    }
+
+    /// <summary><c>name(a, b) { ... }</c>: short for <c>name: function(a, b) { ... }</c>, but it can use <c>super</c>, and can't be called with <c>new</c>.</summary>
+    public class MethodDefinition : MethodLikeDefinition
+    {
+        [Nonterminal]
+        public MethodDefinition(PropertyName name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(name, parameters, body) { }
+
+        [Nonterminal]
+        public MethodDefinition(PropertyName name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(name, Parameters.None, body) { }
+
+        internal override void Define(Context scope, IPropertyHolder target, bool enumerable)
+        {
+            IValue key = Name.Resolve(scope);
+            target.DefineOwn(key, CreateFunction(scope, target, PropertyName.FunctionName(key)), enumerable);
+        }
+
+        public override string ToString() => $"{Name}({Parameters}) {{ ... }}";
+    }
+
+    /// <summary><c>get name() { ... }</c>: reading the property calls the function, with the object as <c>this</c>.</summary>
+    public class GetterDefinition : MethodLikeDefinition
+    {
+        [Nonterminal]
+        public GetterDefinition([Keyword("get")] Token keyword, PropertyName name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(name, Parameters.None, body) { }
+
+        internal override void Define(Context scope, IPropertyHolder target, bool enumerable)
+        {
+            IValue key = Name.Resolve(scope);
+            target.DefineAccessor(key, CreateFunction(scope, target, "get " + PropertyName.FunctionName(key)), null, enumerable);
+        }
+
+        public override string ToString() => $"get {Name}() {{ ... }}";
+    }
+
+    /// <summary><c>set name(value) { ... }</c>: assigning to the property calls the function with the value.</summary>
+    public class SetterDefinition : MethodLikeDefinition
+    {
+        [Nonterminal]
+        public SetterDefinition([Keyword("set")] Token keyword, PropertyName name, [Literal("(")] Token leftBracket, BindingElement parameter, [Literal(")")] Token rightBracket, Block body)
+            : base(name, Parameters.Single(parameter), body) { }
+
+        internal override void Define(Context scope, IPropertyHolder target, bool enumerable)
+        {
+            IValue key = Name.Resolve(scope);
+            target.DefineAccessor(key, null, CreateFunction(scope, target, "set " + PropertyName.FunctionName(key)), enumerable);
+        }
+
+        public override string ToString() => $"set {Name}({Parameters}) {{ ... }}";
     }
 }

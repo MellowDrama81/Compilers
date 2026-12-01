@@ -61,6 +61,7 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 | Variable declaration | `var name;`, `let name = value;` or `const name = value;`, or a destructuring pattern: `let [a, b] = list;`, `const {x, y} = point;` (see [Destructuring](#destructuring)). Several at once are separated by commas, `let a = 1, b, [c, d] = pair;`, and each is declared in turn, so later initialisers can use earlier names. A `const` needs a value for every name, and can't be assigned again (see [Scope and functions](#scope-and-functions)) |
 | Return | `return value;` or `return;` |
 | Function declaration | `function name(a, b) { ... }` (no `;` needed). Hoisted: it can be called anywhere in its block. Parameters can have defaults and be patterns, and the last can be a rest parameter: `function name(a, b = 1, {c}, ...rest) { ... }` |
+| Class declaration | `class Name { ... }` or `class Name extends Parent { ... }` (no `;` needed). Like `let`, the name can't be used before the declaration has run (see [Classes](#classes)) |
 | If | `if (condition) statement`, optionally followed by `else statement` |
 | While | `while (condition) statement` |
 | Do-while | `do statement while (condition);`. The body runs at least once, and `continue` skips to the condition check |
@@ -131,22 +132,22 @@ From loosest to tightest binding. Each level is an interface deriving from the o
 | Level (interface) | Operators | Associativity |
 |---|---|---|
 | `IExpression` | `,` (the comma operator) | left |
-| `IResolvable` | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `\|=` `^=` `<<=` `>>=` `>>>=` `&&=` `\|\|=` `??=`, `? :` | right |
+| `IResolvable` | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `\|=` `^=` `<<=` `>>=` `>>>=` `&&=` `\|\|=` `??=`, `? :`, and [arrow functions](#arrow-functions) `x => ...` | right |
 | `ILogicalUnion`, or `NullishCoalescing` beside it (both `IShortCircuit`) | `\|\|`, or `??` | left |
 | `ILogicalIntersection` | `&&` | left |
 | `IBitwiseUnion` | `\|` | left |
 | `IBitwiseDifference` | `^` | left |
 | `IBitwiseIntersection` | `&` | left |
 | `IEquality` | `==` `!=` `===` `!==` | left |
-| `IRelational` | `<` `>` `<=` `>=` `in` | left |
+| `IRelational` | `<` `>` `<=` `>=` `in` `instanceof` | left |
 | `IShift` | `<<` `>>` `>>>` | left |
 | `ISum` | `+` `-` | left |
 | `IProduct` | `*` `/` `%` | left |
 | `IExponent` | `**` | right |
 | `IUnary` | prefix `-` `+` `!` `~` `typeof` `void` `delete` | right |
-| `IUpdate` | `++` `--`, prefix and postfix | |
-| `IPostfix` | calls `f(a, b)`, member access `a.b`, indexing `a[i]`, their optional forms `f?.(a)`, `a?.b`, `a?.[i]`, and tagged templates `` tag`text` `` | left |
-| `IFactor` | literals (including `[...]` and `{...}`), variables, `( expression )`, `function(a) { ... }` | |
+| `IUpdate` | `++` `--`, prefix and postfix, and `new Foo` without arguments | |
+| `IPostfix` | calls `f(a, b)`, member access `a.b`, indexing `a[i]`, their optional forms `f?.(a)`, `a?.b`, `a?.[i]`, tagged templates `` tag`text` ``, `new Foo(a, b)`, `super(a)` and `super.name` | left |
+| `IFactor` | literals (including `[...]` and `{...}`), variables, `( expression )`, `function(a) { ... }`, `class { ... }` | |
 
 This is the same order as JavaScript. Statements, conditions, brackets, indexes and `return` take an `IExpression`, so they can use the comma operator. Comma-separated lists (arguments, elements, properties, declarators and defaults) take an `IResolvable`, so their commas aren't read as the operator: `f(a, b)` passes two arguments, and `f((a, b))` passes one.
 
@@ -159,11 +160,12 @@ This is the same order as JavaScript. Statements, conditions, brackets, indexes 
 - **`void x`** evaluates `x` and gives `undefined`.
 - **`delete obj.name`** and **`delete obj[key]`** remove a property and give `true`. A list element becomes `undefined` and the list keeps its length, as JavaScript leaves a hole. Other values have no properties that can be removed, so `delete list.length` gives `false`. `delete name` leaves a variable alone and gives `false`, and deleting from `null` or `undefined` is a TypeError. Through an optional chain, `delete a?.b` gives `true` and removes nothing when `a` is `null` or `undefined`.
 - **`key in obj`** tells whether `obj` has the property, its own or its prototype's (`"push" in []` is true). For a list, it tells whether the index is in range. Using `in` on a number, string, boolean, `null` or `undefined` is a TypeError, as in JavaScript.
+- **`value instanceof Type`** tells whether `Type.prototype` is on `value`'s prototype chain, for a class or constructor function, so an instance of a subclass is an instance of its parent too. For the built-in constructors `Map`, `Set`, `Date`, `RegExp`, `Error` and its subtypes, it tells whether the value is one of their kind (`TypeError("x") instanceof Error` is true). Other built-in functions give `false`, and anything that isn't a function on the right is a TypeError. Unlike JavaScript, there are no `Object` or `Array` constructors to test against, so `x instanceof Object` is a TypeError.
 - **The comma operator**, `a, b`, evaluates both, left first, and gives `b`. It's mostly useful in `for` loops: `for (var i = 0, j = n; i < j; i++, j--)`.
 - **`a ?? b`** gives `a` unless it's `null` or `undefined`, in which case it evaluates and gives `b`. Unlike `||`, it keeps other falsy values: `0 ?? 5` is `0`. As in JavaScript, it can't be mixed with `&&` or `||` without brackets: `a || b ?? c` is a syntax error, but `(a || b) ?? c` is fine. Its operands bind like those of `|`, so `x ?? 1 + 2` is `x ?? (1 + 2)`.
 - **Optional chaining:** `a?.b`, `a?.[i]` and `f?.(x)` give `undefined` when `a` (or `f`) is `null` or `undefined`, instead of an error. They skip the rest of the chain too, so `user?.address.street.trim()` is `undefined` when `user` is null, and the keys and arguments in the skipped part aren't evaluated. Brackets end the chain: `(user?.address).street` is an error when `user` is null. Calling something other than a function, null or undefined is still an error, and an optional chain can't be assigned to. A `?` followed by a number is still the conditional operator: `x?.5:1` is `x ? .5 : 1`.
 - **Reading or setting a property of `null` or `undefined`** throws a `TypeError` worded as in JavaScript: `Cannot read properties of null (reading 'name')`.
-- **`this`:** calling a property, whether as `obj.f()`, `obj["f"]()` or `obj?.f()`, passes the object as `this`.
+- **`this`:** calling a property, whether as `obj.f()`, `obj["f"]()` or `obj?.f()`, passes the object as `this`. An arrow function has no `this` of its own: it uses the `this` of the code it was written in.
 - `a &&= b` evaluates and assigns `b` only when `a` is truthy, `a ||= b` only when `a` is falsy, and `a ??= b` only when `a` is `null` or `undefined`. `b` is assigned as it is, not converted to a boolean, so `count ||= 10` gives `10`.
 - **Integers and numbers:** integer with integer gives an integer, and a number on either side gives a number (`1 + 1.5` is `2.5`). Results match JavaScript's, which has a single number type:
   - **dividing integers** gives an integer when the result is exact (`6 / 2` is `3`), and a number otherwise (`7 / 2` is `3.5`);
@@ -175,7 +177,7 @@ This is the same order as JavaScript. Statements, conditions, brackets, indexes 
   - `undefined`, lists and objects are `NaN`.
 
   Arithmetic and bitwise operators never throw because of an operand's type. Bitwise operators truncate numbers to whole numbers (`7.9 | 0` is `7`).
-- **`+` concatenates** when either side is text, a character, a date, an error, a list, an object or a function. Lists and objects join using their printed form, so `"x" + [1, 2]` is `"x[1, 2]"`, where JavaScript gives `"x1,2"`.
+- **`+` concatenates** when either side is text, a character, a date, an error, a list, an object or a function. Lists and objects join using their printed form, so `"x" + [1, 2]` is `"x[1, 2]"`, where JavaScript gives `"x1,2"`. An object (or an error made by a class) with a `toString` method is converted by calling it, as in JavaScript, in `+` and template literals alike.
 - **Numbers print as JavaScript prints them**, whatever the host's culture: `2.5`, `Infinity`, `NaN`, `1e+21`, `0.30000000000000004`. Number literals are also read the same way in every culture.
 - **Equality works as in JavaScript.** `===` and `!==` are strict: no conversion, so `1 === "1"` is false, while `1 === 1.0` is true because integers and numbers are one kind.
 
@@ -202,14 +204,16 @@ This is the same order as JavaScript. Statements, conditions, brackets, indexes 
 | Boolean | `true`, `false` | `BooleanValue` |
 | Null / undefined | `null`, `undefined` | `NullValue`, `UndefinedValue` |
 | Array | `[1, "two", x + 3]`, `[]` | `ListValue` |
-| Object | `{ name: "Ann", "full name": x, 1: true }`, `{}` | `ObjectValue` |
+| Object | `{ name: "Ann", "full name": x, 1: true, [key]: v, age, greet() { ... }, get size() { ... } }`, `{}` | `ObjectValue` |
 | Regular expression | `/ab+c/gi` (see [Regular expressions](#regular-expressions)) | `RegexValue` |
 
 Strings, characters and templates support the escapes `\n`, `\r`, `\t`, `\b`, `\f`, `\v`, `\0` and `\uXXXX`. A backslash before any other character stands for that character, so `\"`, `\'` and `\\` give a quote, an apostrophe and a backslash. A backslash at the end of a line continues the literal on the next line, without a line break, as in JavaScript.
 
 Array and object literals:
 - Accept a trailing comma: `[1, 2,]`.
-- Take object keys as a name, a string or an integer. Keywords can be names here, as in JavaScript: `{ if: 1, default: 2 }`.
+- Take object keys as a name, a string, an integer, or a computed key in brackets, `{[prefix + "id"]: 1}`, evaluated in order with the values. Keywords can be names here, as in JavaScript: `{ if: 1, default: 2 }`.
+- Have the JavaScript shorthands: `{name, age}` is short for `{name: name, age: age}`; `{greet(x) { ... }}` defines a method (like `greet: function(x) { ... }`, but it can use `super` and can't be called with `new`); and `{get size() { ... }, set size(v) { ... }}` define a getter and setter (see [Getters and setters](#getters-and-setters)).
+- Name the anonymous functions they hold after their keys: `{f: () => 1}.f.name` is `"f"`.
 - Create a new value each time they're evaluated. Objects get no prototype, so they have only their own properties.
 - Read and write elements with `a[i]`, `o.name` and `o["name"]`. Writing past the end of an array grows it (filling the gap with `null`), and `a.length = n` truncates or extends it. Setting an object property to `undefined` removes it.
 - Can hold functions, and `this` refers to the object when a function is called as `o.method()`.
@@ -255,7 +259,7 @@ var defaults = {color: "red", size: 1};
 
 `...` spreads a value in place, as in JavaScript:
 - **In a list or a call's arguments**, it inserts the items of anything iterable, as `for…of` sees them: the items of a list, the characters of a string (as one-character strings, by whole code point), the values of a Set, or the `[key, value]` pairs of a Map. Spreading anything else is a `TypeError`: `5 is not iterable, so it can't be spread`.
-- **In an object literal**, it copies the own properties of an object or error, or the elements of a list or string under their indexes (`{...[7, 8]}` is `{0: 7, 1: 8}`). Anything else, including `null`, `undefined`, Maps and Sets, copies nothing. A later property with the same key replaces an earlier one, so `{...defaults, ...options}` lets `options` win.
+- **In an object literal**, it copies the own enumerable properties of an object or error (reading any getters), or the elements of a list or string under their indexes (`{...[7, 8]}` is `{0: 7, 1: 8}`). Anything else, including `null`, `undefined`, Maps and Sets, copies nothing. A later property with the same key replaces an earlier one, so `{...defaults, ...options}` lets `options` win.
 - Items are evaluated left to right, and the copy is shallow: `[...a]` is a new list, but objects inside it are shared.
 - Combined with a rest parameter, `function f(...args) { return g(...args); }` passes its arguments on.
 
@@ -282,7 +286,80 @@ Destructuring works as in JavaScript, in `var`, `let` and `const` declarations, 
 - **In assignments**, the targets can be variables, properties or elements: `[obj.x, list[0]] = pair`. The right side is evaluated first, so `[a, b] = [b, a]` swaps. Unlike JavaScript, an object pattern at the start of a statement needs no brackets: `{a, b} = obj;` works.
 - **Errors:** destructuring something that isn't iterable as an array is a `TypeError` (`5 is not iterable, so it can't be destructured`), and so is destructuring `null` or `undefined` as an object (`Cannot destructure null`).
 
-### Exceptions```js
+### Arrow functions
+
+```js
+var double = x => x * 2;
+var add = (a, b) => a + b;
+var greet = ({name}, greeting = "Hi") => { return greeting + ", " + name; };
+[3, 1, 2].sort((a, b) => a - b);         // [1, 2, 3]
+var make = () => ({ id: 1 });            // brackets to return an object literal
+```
+
+- The parameters are as for `function`: defaults, patterns and a rest parameter. A single plain name needs no brackets.
+- The body is a block, or an expression whose value is returned. `() => {}` is an empty block, as in JavaScript, so an object literal needs brackets.
+- **An arrow function has no `this`, `args` or `super` of its own.** It uses those of the code it was written in, so a callback inside a method still sees the method's `this`: `this.items.map(item => this.format(item))`. Calling it as a method doesn't change that.
+- It can't be called with `new`, and has no `prototype`.
+
+### Classes
+
+```js
+class Shape {
+    sides = 0;                                     // a field, set on each new object
+    static count = 0;                              // a static field, on the class
+    constructor(name) { this.name = name; Shape.count++; }
+    describe() { return this.name + " with " + this.sides + " sides"; }
+    get isPolygon() { return this.sides >= 3; }
+    static create(name) { return new Shape(name); }
+}
+
+class Square extends Shape {
+    sides = 4;
+    constructor(size) { super("square"); this.size = size; }
+    get area() { return this.size ** 2; }
+    describe() { return super.describe() + ", area " + this.area; }
+}
+
+var s = new Square(3);
+s.describe();                 // "square with 4 sides, area 9"
+s instanceof Shape;           // true
+s;                            // Square {sides: 4, name: "square", size: 3}
+```
+
+Classes work as in JavaScript:
+- **`new Name(...)`** makes an object whose prototype is the class's `prototype`, sets the instance fields on it in order, then runs `constructor`. If the constructor returns an object, that's the result instead. A class can only be called with `new`.
+- **Methods, getters and setters** go on the prototype, where every instance shares them. They aren't enumerable, so `Object.keys`, `for…in`, spread and `JSON.stringify` only see an instance's own properties. Their names can be strings, integers, keywords or computed (`[key]() { ... }`).
+- **Fields** (`name = value;` or `name;`) are evaluated for each new object, with `this` as that object, so `handler = () => this.run();` keeps its `this`. As for statements, the `;` is required.
+- **`static`** members belong to the class itself. Static fields are evaluated once the class is defined, with `this` as the class.
+- **`extends`** takes any expression up to a call or member access: `class B extends A`, `class C extends mixin(A)`. The subclass's prototype inherits from the parent's, and the subclass inherits the parent's static members.
+- **`super(...)`**, in a subclass's constructor, has the parent create the object, which then becomes `this`. Using `this` before it, calling it twice, or returning without calling it is a `ReferenceError`. A subclass with no constructor passes its arguments straight to the parent's. The subclass's fields are set when `super(...)` returns.
+- **`super.name`** in a method reads the parent's member, with the same `this`: `super.describe()`. In a static method it reads the parent class's static member.
+- **The class's name** is in scope inside it, read-only, so methods can refer to the class even if the variable holding it changes. A class declaration is scoped to its block, and, like `let`, can't be used before it has run.
+- **Class expressions** (`const Point = class { ... };`) are anonymous, and take their name from the variable. (A named class expression, `class Name { ... }` as a value, isn't supported, because as a statement it would read as a declaration.)
+- **A class can extend a constructor function**, or `Error` and its subtypes (see [Error objects](#error-objects)). Other built-ins, such as `Map`, can't be extended.
+- **Constructor functions** work with `new` as in JavaScript too: `function Point(x) { this.x = x; }`, with methods added to `Point.prototype`.
+- **`new` binds as in JavaScript:** `new Foo(1).bar()` calls `bar` on the new object, and `new a.b.Foo()` and `new Foo` (no argument list) work. To use a call's result as the constructor, add brackets: `new (factory())()`. The built-ins `Map`, `Set`, `Date`, `RegExp` and the error constructors work with or without `new`; using `new` on anything that isn't a function, or on an arrow function or method, is a `TypeError`.
+
+#### Getters and setters
+
+```js
+var temperature = {
+    celsius: 20,
+    get fahrenheit() { return this.celsius * 9 / 5 + 32; },
+    set fahrenheit(f) { this.celsius = (f - 32) * 5 / 9; },
+};
+temperature.fahrenheit = 212;
+temperature.celsius;                     // 100
+```
+
+- `get name() { ... }` runs when the property is read, and `set name(value) { ... }` when it's assigned, with the object as `this`. They work in object literals and classes, and are found through the prototype chain, so an instance uses its class's.
+- Assigning to a property that has a getter but no setter is a `TypeError`. Reading one that has only a setter gives `undefined`.
+- An object literal's getters and setters are enumerable, as in JavaScript: `Object.values`, spread and `JSON.stringify` read them. Printed, they show as `[Getter]`, `[Setter]` or `[Getter/Setter]`.
+- `delete` removes a getter or setter like any property.
+
+### Exceptions
+
+```js
 {
     var log = [];
 
@@ -326,16 +403,20 @@ try {
 }
 ```
 
-- `Error(message?, options?)` creates an error, as do the subtypes `TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`, `EvalError` and `URIError`. They're called as functions, because this language has no `new`.
+- `Error(message?, options?)` creates an error, as do the subtypes `TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`, `EvalError` and `URIError`. They can be called with or without `new`.
 - An error has `name`, `message` (`""` if none was given) and, if `options.cause` was given, `cause`. All three can be changed.
 - `toString()` gives `"Name: message"`, or just the name when there's no message. Errors print the same way, and `"x" + error` joins that text.
 - Other properties can be added (`e.code = 42`). As in JavaScript, only those are seen by `Object.keys` and `JSON.stringify`, because `name`, `message` and `cause` aren't enumerable.
-- There are no classes, so a custom error type is a function that sets `name`:
+- A custom error type is a class that extends `Error` (or a subtype). Its objects are errors, with the class's methods and getters, and `instanceof` tells them apart:
 
   ```js
-  function ValidationError(message) { var e = Error(message); e.name = "ValidationError"; return e; }
+  class ValidationError extends Error {
+      constructor(field) { super(field + " is invalid"); this.name = "ValidationError"; this.field = field; }
+  }
+  try { throw new ValidationError("email"); }
+  catch (e) { if (e instanceof ValidationError) report(e.field); else throw e; }
   ```
-- There's no `instanceof` or `stack`. Check `e.name` to tell errors apart.
+- `instanceof Error` is true for every error, and `instanceof TypeError` (and so on) for errors made by that constructor or a class extending it. There's no `stack`.
 - **Runaway recursion** throws a catchable `RangeError: Maximum call stack size exceeded` before the .NET stack overflows. (A .NET stack overflow can't be caught, and would end the host process.) The check measures the stack actually left, so it also protects hosts that run scripts on threads with small stacks.
 
 ### Built-in methods
@@ -411,6 +492,8 @@ Most of these behave as they do in JavaScript:
 - The global `isNaN` and `isFinite` convert their argument, so `isNaN("x")` is true. `Number.isNaN` and `Number.isFinite` don't.
 - `Object.keys`, `values` and `entries` list an object's own properties in the order they were added.
 - `Object.assign(target, ...sources)` copies properties into `target` and returns it.
+- `Object.create(proto)` makes an empty object whose prototype is `proto` (or none, for `null`), and `Object.getPrototypeOf(value)` gives a value's prototype, or `null`.
+- Only enumerable properties are listed: class methods and a prototype's `constructor` aren't, as in JavaScript. Getters are read for their values.
 
 Where this language's separate integer and number types matter:
 - **`Math.floor`, `ceil`, `round` and `trunc` return integers**, so the result can be used as an index: `list[Math.floor(i / 2)]`.
@@ -433,7 +516,7 @@ seen.has(3);                        // true
 seen.values();                      // [3, 1, 2]: duplicates dropped, first-seen order kept
 ```
 
-`Map` and `Set` work as in JavaScript, but are created by calling `Map(...)` and `Set(...)`, since there's no `new`.
+`Map` and `Set` work as in JavaScript. They're created with `new Map(...)` and `new Set(...)`, or by calling `Map(...)` and `Set(...)` without `new`.
 
 | Type | Created from | Methods |
 |---|---|---|
@@ -463,7 +546,7 @@ m.index;                                          // 4
 ```
 
 **Creating them**
-- A literal `/pattern/flags`, or `RegExp(pattern, flags)` to build one from a string. There's no `new` in this language, so `RegExp` is called as a function.
+- A literal `/pattern/flags`, or `RegExp(pattern, flags)` (with or without `new`) to build one from a string.
 - A `/` inside a character class needs no escape (`/[/]/`). Elsewhere, escape it (`/a\/b/`).
 - A literal can't be empty or start with `*`, so `//` and `/*` always begin comments.
 - Division and regex literals don't clash. A regex can only appear where an operand is expected, so `a / b / c` is still division.
@@ -510,7 +593,7 @@ JSON.stringify({ start: start });               // '{"start":"2026-11-30T09:00:0
 
 Dates work as in JavaScript. A date is a moment in time, stored as milliseconds since 1970-01-01 UTC, and read or changed in either the host's local time zone or UTC.
 
-**Creating dates.** `Date` is called as a function, because this language has no `new`. (In JavaScript, calling `Date()` without `new` returns a string instead.)
+**Creating dates.** `new Date(...)` and `Date(...)` both create a date. (In JavaScript, calling `Date()` without `new` returns a string instead.)
 
 | Call | Date |
 |---|---|
@@ -579,7 +662,7 @@ return data.tags.length;                     // 2
 
 ### Identifiers and keywords
 
-Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `let`, `const`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null`, `undefined`, `typeof`, `void`, `delete` and `in` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)). Property names are different: after `.`, and before `:` in an object literal or pattern, any word will do, as in JavaScript, so `map.delete(key)` and `{default: 1}` work.
+Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `let`, `const`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null`, `undefined`, `typeof`, `void`, `delete`, `in`, `instanceof`, `new`, `class`, `extends` and `super` can't be used as names. (`this` is a name the language gives a value; `of`, `get`, `set` and `static` are only keywords where they're expected, so they can be names too.) They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)). Property names are different: after `.`, and before `:` in an object literal or pattern, any word will do, as in JavaScript, so `map.delete(key)` and `{default: 1}` work.
 
 Keywords are only recognised as whole words, so names that start with one are fine: `variable`, `returnValue`, `elsewhere` and `breakout` are ordinary names, not `var iable` or `return Value`. A keyword needs no space before punctuation: `return(x)`, `if(x)`, `else{`, `case"a":` and `throw(e)` all work. Nor can a keyword start straight after a letter or digit, so `Math.asin(1)` isn't `Math.as in (1)`. (The grammar uses the library's `[Keyword]` attribute for this.)
 
@@ -591,7 +674,8 @@ Keywords are only recognised as whole words, so names that start with one are fi
 - **`let` and `const` have a temporal dead zone.** Their names exist from the start of the block, so a function in the block can use one declared further down once it has been declared. Using one before its declaration has run is a `ReferenceError`, `Cannot access 'x' before initialization`, even if an outer scope has a variable of the same name.
 - **`const` can't be assigned again**, by `=`, a compound assignment, `++`/`--` or destructuring: that's a `TypeError`, `Assignment to constant variable 'x'`. The value it holds can still change, so `const list = []; list.push(1)` is fine.
 - **Closures share variables, they don't copy them.** A function sees the variable's current value when it runs, not the one it had when the function was made. The exception is a loop with `let` or `const`, where [each iteration has its own variables](#statements).
-- **`this`** is the object a function was called on (`o.f()`). Calling a method on its own (`var g = o.f; g()`) leaves `this` as `undefined`.
+- **`this`** is the object a function was called on (`o.f()`), or the new object in a constructor called with `new`. Calling a method on its own (`var g = o.f; g()`) leaves `this` as `undefined`. An arrow function has no `this`, `args` or `super` of its own: it uses those of the code around it.
+- **Functions are objects:** they have a `name` (`""` for an anonymous one, unless it's assigned straight to a variable or property, which names it), can be given properties (`f.count = 0`), and, except for arrow functions and methods, have a `prototype` object for `new` to use.
 - Assigning to an undeclared name throws `"<name> does not exist"`, and declaring a name twice in one scope throws `"<name> already declared"`.
 - `return` stops every enclosing block and loop, and stores the value in `Context.Return`. A pending `break` or `continue` is held in `Context.Jump` the same way, until a loop consumes it.
 - A function captures the scope it was defined in. When called, it binds its parameters (`undefined` for any not passed), and returns the `return` value, or `null` if there isn't one.
@@ -611,14 +695,15 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 | `IntegerValue`, `NumberValue`, `StringValue`, `CharacterValue`, `BooleanValue` | Primitives. Strings support `.length`, `[index]` and the [built-in methods](#built-in-methods) |
 | `NullValue.Instance`, `UndefinedValue.Instance` | Singletons |
 | `ListValue` | Indexed list, with `length` and the [built-in methods](#built-in-methods). Prints as `[1, "a"]` |
-| `ObjectValue` | Key/value object with a prototype. Keeps properties in the order they were added. Prints as `{a: 1}` |
+| `ObjectValue` | Key/value object with a prototype. Keeps properties in the order they were added. A property can be a getter and setter, and can be hidden from listings (`DefineOwn` and `DefineAccessor`). Prints as `{a: 1}`, or `Point {x: 1}` for an instance of a class or constructor function |
 | `NamespaceValue` | A read-only set of built-ins, such as `Math` |
 | `RegexValue` | A regular expression. Prints as `/ab+c/gi` |
 | `DateValue` | A date: milliseconds since 1970 UTC, or NaN when invalid. Prints like JavaScript's `toString()` |
 | `ErrorValue` | An error object, from `Error(...)` or a caught runtime or .NET error. Prints as `Error: message` |
 | `MapValue`, `SetValue` | A Map or Set. Print as `Map(2) {"a" => 1, "b" => 2}` and `Set(2) {1, 2}` |
 | `IIterable` | The iterator protocol: `Iterate()` gives the items that `for…of`, spread and array destructuring step through. `ListValue`, `StringValue`, `CharacterValue`, `MapValue` and `SetValue` implement it; implement it on your own value type to make it iterable |
-| `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`) |
+| `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`). `Kind` says whether it's a normal function, an arrow function, a method or a class. Normal functions and classes are `IConstructor`s, which `new` uses (`Construct(arguments, newTarget)`) |
+| `ClassValue` | A class: a `FunctionValue` whose body is its constructor, with its `Parent` class, if any. Its methods live on its `prototype` |
 | `NativeFunction` | A function implemented in C#. Wrap a `Func<IValue, IReadOnlyList<IValue>, IValue>` (this, arguments) to give scripts your own functions |
 | `BaseValue` | Base class for values with a prototype chain. Missing keys are looked up on `Prototype` |
 
@@ -653,7 +738,8 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `instanceof`, `stack` traces, or `toPrecision`/`toExponential` on numbers.
+- No `stack` traces, or `toPrecision`/`toExponential` on numbers.
+- Classes have no private members (`#x`), static blocks or `new.target`, and only the error constructors among the built-ins can be extended.
 - Parse errors only report "Not complete", with no position.
 
 ## Source layout
@@ -664,14 +750,16 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`, and the pieces of a template literal), comments and the `Gap` skipped between tokens, and the keyword list |
 | `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IPostfix.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
 | `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
+| `Classes.cs` | Class declarations and expressions, class members, and how a class is made from them |
+| `New.cs` | `new`, `super(...)` and `super.name` |
 | `ControlFlow/` | `if`/`else`, `while`, `do`/`while`, `for`, `for…of`/`for…in` (`ForEach.cs`), `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
 | `ScriptException.cs` | The exception an uncaught `throw` raises, and the conversion of .NET exceptions to error objects |
 | `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs`, `TaggedTemplate.cs`, `Spread.cs`, `Parameters.cs`, `Destructuring.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
-| `Operators/` | Operator nodes, one folder per kind, plus `CommaOperation.cs`, `KeywordOperations.cs` (`typeof`, `void`, `delete`, `in`) and `Operations.cs` (runtime semantics) |
-| `Initialisers/` | Function, array, object, regular expression and template literals |
-| `Values/` | Runtime value types, including `NativeFunction` for functions written in C#, and `IIterable.cs`, the iterator protocol |
-| `Builtins/` | Built-in list, string, number, regular expression and date methods, Map and Set, and the `Math`, `Number`, `Object`, `JSON`, `RegExp` and `Date` globals |
+| `Operators/` | Operator nodes, one folder per kind, plus `CommaOperation.cs`, `KeywordOperations.cs` (`typeof`, `void`, `delete`, `in`, `instanceof`) and `Operations.cs` (runtime semantics) |
+| `Initialisers/` | Function, arrow function, array, object (with its methods, getters and setters), regular expression and template literals |
+| `Values/` | Runtime value types, including `NativeFunction` for functions written in C#, `ClassValue`, and `IIterable.cs`, the iterator protocol |
+| `Builtins/` | Built-in list, string, number, regular expression and date methods, Map and Set, the error constructors, and the `Math`, `Number`, `Object`, `JSON`, `RegExp` and `Date` globals |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
 | `Context.cs` | Variable scope and return state |
 | `Utility/` | Reflection helpers |

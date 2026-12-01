@@ -19,12 +19,22 @@ namespace Mellow.Script.Values
         public ErrorValue(string name, string? message, IValue? cause = null, Exception? hostException = null)
         {
             Name = name;
+            Type = name;
             Message = message;
             Cause = cause;
             HostException = hostException;
         }
 
         public string Name { get; set; }
+
+        /// <summary>Which error constructor made it (<c>TypeError</c> and so on), for <c>instanceof</c>. Unlike <see cref="Name"/>, it doesn't change.</summary>
+        public string Type { get; }
+
+        /// <summary>
+        /// For an error made by a class that extends <c>Error</c>, that class's prototype, where its methods and getters
+        /// are found. Otherwise <c>undefined</c>.
+        /// </summary>
+        public IValue Prototype { get; internal set; } = UndefinedValue.Instance;
 
         /// <summary>The message, or null if none was given (it then reads as <c>""</c>).</summary>
         public string? Message { get; set; }
@@ -55,6 +65,11 @@ namespace Mellow.Script.Values
                     case StringValue { Value: "cause" }: return Cause ?? UndefinedValue.Instance;
                 }
                 if (properties.TryGetValue(key, out IValue? value)) return value;
+                if (Prototype is ObjectValue prototype)
+                {
+                    IValue inherited = prototype.Get(key, this);
+                    if (inherited is not UndefinedValue) return inherited;
+                }
                 return key is StringValue { Value: "toString" } ? toStringMethod : UndefinedValue.Instance;
             }
             set

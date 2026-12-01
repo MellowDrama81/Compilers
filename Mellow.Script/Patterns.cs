@@ -122,7 +122,7 @@ namespace Mellow.Script
             "var", "let", "const", "function", "return", "if", "else", "while", "do", "for", "break", "continue",
             "try", "catch", "finally", "throw", "switch", "case", "default",
             "true", "false", "null", "undefined",
-            "typeof", "void", "delete", "in",
+            "typeof", "void", "delete", "in", "instanceof", "new", "class", "extends", "super",
         };
 
         private static Pattern Word() => Pattern.Sequence(Pattern.Any('_', Pattern.Letter), Pattern.Repeat(Pattern.Any('_', Pattern.Letter, Pattern.Digit)).Optional());

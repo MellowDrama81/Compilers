@@ -22,8 +22,8 @@ namespace Mellow.Script.Builtins
         /// <summary>
         /// <c>Date()</c> is now; <c>Date(milliseconds)</c>, <c>Date(text)</c> or <c>Date(otherDate)</c> a given time;
         /// <c>Date(year, monthIndex, day?, hours?, minutes?, seconds?, ms?)</c> a local date (years 0-99 mean 1900-1999).
-        /// There's no <c>new</c> in this language, so calling <c>Date</c> creates a date; in JavaScript, calling it
-        /// without <c>new</c> returns a string instead.
+        /// Calling <c>Date</c> creates a date, with or without <c>new</c>; in JavaScript, calling it without <c>new</c>
+        /// returns a string instead.
         /// </summary>
         internal static NativeFunction Constructor { get; } = new NativeFunction("Date", (thisValue, args) =>
         {
@@ -44,7 +44,7 @@ namespace Mellow.Script.Builtins
             Member("now", args => new IntegerValue(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())),
             Member("parse", args => TimeResult(DateValue.Parse(Arguments.Text(args, 0, "")))),
             Member("UTC", args => TimeResult(DateValue.TimeClip(FromComponents(args)))),
-        });
+        }) { InstanceTest = value => value is DateValue };
 
         private static IEnumerable<NativeFunction> BuildMethods()
         {

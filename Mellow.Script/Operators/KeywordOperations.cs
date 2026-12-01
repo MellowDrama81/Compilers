@@ -91,4 +91,17 @@ namespace Mellow.Script.Operators
 
         public override IValue Apply(IValue left, IValue right) => BooleanValue.From(Operations.In(left, right));
     }
+
+    /// <summary>
+    /// <c>value instanceof Type</c>: whether <c>Type.prototype</c> is on <c>value</c>'s prototype chain, for a class or
+    /// constructor function. For a built-in constructor (<c>Map</c>, <c>Date</c>, <c>Error</c> and so on), whether the
+    /// value is one of its kind. Throws a TypeError if <c>Type</c> isn't a function.
+    /// </summary>
+    public class InstanceOf : BinaryOperation, IRelational
+    {
+        [Nonterminal]
+        public InstanceOf(IRelational left, [Keyword("instanceof")] Token op, IShift right) : base(left, op, right) { }
+
+        public override IValue Apply(IValue left, IValue right) => BooleanValue.From(Operations.InstanceOf(left, right));
+    }
 }

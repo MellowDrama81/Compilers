@@ -26,7 +26,7 @@ namespace Mellow.Script.Builtins
 
         /// <summary>
         /// <c>RegExp(pattern, flags?)</c>. The pattern can be a string or another regular expression (whose flags are
-        /// used unless new ones are given). There's no <c>new</c> in this language; calling it creates the regex.
+        /// used unless new ones are given). It can be called with or without <c>new</c>.
         /// </summary>
         internal static NativeFunction Constructor { get; } = new NativeFunction("RegExp", (thisValue, args) =>
         {
@@ -34,7 +34,7 @@ namespace Mellow.Script.Builtins
             if (pattern is RegexValue existing)
                 return new RegexValue(existing.Source, Arguments.IsMissing(args, 1) ? existing.Flags : Arguments.Text(args, 1, ""));
             return new RegexValue(pattern is UndefinedValue ? "(?:)" : pattern.AsString(), Arguments.Text(args, 1, ""));
-        });
+        }) { InstanceTest = value => value is RegexValue };
 
         private static string Input(IReadOnlyList<IValue> args) => Arguments.Text(args, 0, "undefined");
 

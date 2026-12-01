@@ -20,13 +20,36 @@ namespace Mellow.Script
         }
 
         public Context? Parent { get; }
-        public IValue ThisValue { get; }
+
+        /// <summary>
+        /// The <c>this</c> of a function's scope, or <c>undefined</c> for a scope that takes it from its parent. In a
+        /// derived class's constructor it's set by <c>super(...)</c>.
+        /// </summary>
+        public IValue ThisValue { get; internal set; }
+
+        /// <summary>The function whose body this scope is (not an arrow function's), so <c>super</c> can find its home object.</summary>
+        internal FunctionValue? Function { get; set; }
+
+        /// <summary>In a scope made by <c>new</c>, the function it was applied to, which <c>super(...)</c> passes on.</summary>
+        internal IFunction? NewTarget { get; set; }
+
+        /// <summary>The nearest enclosing scope that belongs to a function other than an arrow function, or <c>null</c>.</summary>
+        internal Context? FunctionScope
+        {
+            get
+            {
+                for (Context? scope = this; scope is not null; scope = scope.Parent)
+                    if (scope.Function is not null) return scope;
+                return null;
+            }
+        }
 
         public IValue this[string key] 
         { 
             get
             {
-                if (key == "this" && ThisValue is not UndefinedValue) return ThisValue;
+                if (key == "this" && ThisValue is not UndefinedValue)
+                    return ThisValue is UninitialisedThis ? throw UninitialisedThis.Error() : ThisValue;
 
                 if (variables.TryGetValue(key, out IValue? value))
                 {
@@ -34,7 +57,7 @@ namespace Mellow.Script
                     return value;
                 }
 
-                if (ThisValue is not UndefinedValue)
+                if (ThisValue is not (UndefinedValue or UninitialisedThis))
                 {
                     value = ThisValue[new StringValue(key)];
                     if(value is not UndefinedValue) return value;

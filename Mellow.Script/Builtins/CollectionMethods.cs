@@ -45,7 +45,7 @@ namespace Mellow.Script.Builtins
 
         /// <summary>
         /// <c>Map()</c>, or <c>Map(entries)</c> from a list of <c>[key, value]</c> pairs, another Map (a copy) or an
-        /// object (its properties). There's no <c>new</c> in this language; calling it creates the Map.
+        /// object (its properties). It can be called with or without <c>new</c>.
         /// </summary>
         internal static NativeFunction MapConstructor { get; } = new NativeFunction("Map", (thisValue, args) => Arguments.Get(args, 0) switch
         {
@@ -55,7 +55,7 @@ namespace Mellow.Script.Builtins
             // Any other iterable of [key, value] pairs, such as a list or a Set.
             IIterable pairs and not StringValue and not CharacterValue => new MapValue(pairs.Iterate().Select(ToEntry)),
             IValue other => throw new Exception($"Map expects a list of [key, value] pairs, not {other}"),
-        });
+        }) { InstanceTest = value => value is MapValue };
 
         private static KeyValuePair<IValue, IValue> ToEntry(IValue item) => item is ListValue pair && pair.Items.Count >= 1
             ? new KeyValuePair<IValue, IValue>(pair.Items[0], pair.Items.Count > 1 ? pair.Items[1] : UndefinedValue.Instance)
@@ -113,7 +113,7 @@ namespace Mellow.Script.Builtins
             UndefinedValue or NullValue => new SetValue(),
             IIterable items => new SetValue(items.Iterate()),
             IValue other => throw new Exception($"Set expects a list, not {other}"),
-        });
+        }) { InstanceTest = value => value is SetValue };
 
         private static NativeFunction SetMethod(string name, Func<SetValue, IReadOnlyList<IValue>, IValue> implementation) =>
             new NativeFunction(name, (thisValue, args) =>
