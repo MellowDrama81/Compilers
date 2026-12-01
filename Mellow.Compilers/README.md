@@ -318,7 +318,7 @@ A rough picture, useful when debugging:
 - **Lists need at least one item**, and separated lists don't accept trailing separators (see [Lists](#lists)).
 - **Open generic rules** are supported: a generic class that implements a generic interface is closed over the requested type's arguments.
 - **Constructors run during parsing.** A node is built each time its sub-parse completes, which can be several times for different prefixes of the input. Keep constructors cheap and free of side effects, and don't change the nodes they're given: one node can be handed to several alternatives that are still being tried. Do validation and evaluation later, on the finished tree.
-- **Performance** is linear in input length for the grammars tested, but the constant is large: Mellow.Script parses about 12,000 characters per second, with roughly 260 parser steps per character.
+- **Performance** is linear in input length for the grammars tested, but the constant is large: Mellow.Script parses about 20,000 characters per second, with roughly 260 parser steps per character.
 - Parsing is thread-safe in the sense that separate `Parser<T>` instances can run concurrently. A single `Parser<T>` isn't thread-safe.
 
 ## Source layout

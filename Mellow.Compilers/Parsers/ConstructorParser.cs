@@ -86,20 +86,14 @@ namespace Mellow.Compilers.Parsers
         {
             if (parsers == null)
             {
-                parsers = GetInitialParsers(context).ToArray();
+                parsers = GetInitialParsers(context);
                 children = ChildrenOf(parsers);
             }
             // While every path is still part-way through its parameter, none ends or branches, so the paths (already
             // distinct) stay as they are. That's most paths for most characters, so it's worth not rebuilding them.
             else if (!AllValid(parsers))
             {
-                // Paths that reach the same child parser (cached per type and position) at the same parameter have
-                // identical futures, e.g. when whitespace could belong to this rule or to its parent. Keep only the
-                // first; otherwise the number of paths grows exponentially with the input.
-                // A path with a condition (Guard) isn't interchangeable with one without, so the guard is part of the key.
-                parsers = GetParsers(parsers, context)
-                    .DistinctBy(parser => (parser.Parser, parser.Index, parser.Ignore, parser.Guard))
-                    .ToArray();
+                parsers = GetParsers(parsers, context);
                 children = ChildrenOf(parsers);
             }
 
@@ -121,50 +115,97 @@ namespace Mellow.Compilers.Parsers
             return result;
         }
 
-        private IEnumerable<IndexedParser> GetInitialParsers(ParserContext context)
+        // Only paths that can take this, the rule's first character (see FirstCharacters).
+        private IndexedParser[] GetInitialParsers(ParserContext context)
         {
-            if (ignore.Count > 0)
-                yield return new IndexedParser(EmptyChain<object>.Instance, 0, context.GetIgnoreParser(ignore), true);
+            bool startsWithIgnore = ignore.Count > 0 && info.IgnoreStarts.Get(context.Character);
+            bool startsWithParameter = info.ParameterStarts[0].Get(context.Character);
 
-            yield return new IndexedParser(EmptyChain<object>.Instance, 0, context.GetParser(parameters[0], ignore), false);
+            IndexedParser[] result = new IndexedParser[(startsWithIgnore ? 1 : 0) + (startsWithParameter ? 1 : 0)];
+            int index = 0;
+            if (startsWithIgnore)
+                result[index++] = new IndexedParser(EmptyChain<object>.Instance, 0, context.GetIgnoreParser(ignore), true);
+            if (startsWithParameter)
+                result[index++] = new IndexedParser(EmptyChain<object>.Instance, 0, context.GetParser(parameters[0], ignore), false);
+            return result;
         }
 
-        private IEnumerable<IndexedParser> GetParsers(IEnumerable<IndexedParser> parsers, ParserContext context)
+        /// <summary>
+        /// The paths for the next character: the live ones, plus the continuations of those that completed.
+        /// </summary>
+        /// <remarks>
+        /// Paths that reach the same child parser (cached per type and position) at the same parameter have identical
+        /// futures, e.g. when whitespace could belong to this rule or to its parent. Only the first is kept; otherwise
+        /// the number of paths grows exponentially with the input. A path with a condition (Guard) isn't
+        /// interchangeable with one without, so the guard is part of what has to match.
+        /// </remarks>
+        private IndexedParser[] GetParsers(IndexedParser[] parsers, ParserContext context)
         {
-            //Console.WriteLine($"{INDENT}{this} ({ID}): GetParsers");
+            Paths next = new Paths(parsers.Length + 2);
 
             foreach (IndexedParser parser in parsers)
             {
-                if (parser.Status != ParserStatus.Invalid)
-                {
-                    yield return parser;
+                if (parser.Status == ParserStatus.Invalid) continue;
 
-                    if (parser.Status == ParserStatus.Complete)
-                    {
-                        int nextIndex = parser.NextIndex;
-                        // If the completion depends on the next character (a keyword), so do the paths that follow it.
-                        Rule? guard = parser.Parser.Lookahead;
+                next.Add(parser);
 
-                        // Only continuations that can take this character: the rest would die on it (see FirstCharacters).
-                        bool continuesWithIgnore = !parser.Ignore && ignore.Count > 0 && info.IgnoreStarts.Get(context.Character);
-                        bool continuesWithParameter = nextIndex < parameters.Length && info.ParameterStarts[nextIndex].Get(context.Character);
-                        if (!continuesWithIgnore && !continuesWithParameter) continue;
+                if (parser.Status != ParserStatus.Complete) continue;
 
-                        // Both continuations carry the same values so far, so they're read once.
-                        IChain<object> values = parser.ReadAll();
+                int nextIndex = parser.NextIndex;
+                // If the completion depends on the next character (a keyword), so do the paths that follow it.
+                Rule? guard = parser.Parser.Lookahead;
 
-                        if (continuesWithIgnore)
-                            yield return new IndexedParser(values, nextIndex, context.GetIgnoreParser(ignore), true) { Guard = guard };
+                // Only continuations that can take this character: the rest would die on it (see FirstCharacters).
+                bool continuesWithIgnore = !parser.Ignore && ignore.Count > 0 && info.IgnoreStarts.Get(context.Character);
+                bool continuesWithParameter = nextIndex < parameters.Length && info.ParameterStarts[nextIndex].Get(context.Character);
+                if (!continuesWithIgnore && !continuesWithParameter) continue;
 
-                        if (continuesWithParameter)
-                            yield return new IndexedParser(values, nextIndex, context.GetParser(parameters[nextIndex],ignore), false) { Guard = guard };
-                    }
-                }
+                // Both continuations carry the same values so far, so they're read once.
+                IChain<object> values = parser.ReadAll();
+
+                if (continuesWithIgnore)
+                    next.Add(new IndexedParser(values, nextIndex, context.GetIgnoreParser(ignore), true) { Guard = guard });
+
+                if (continuesWithParameter)
+                    next.Add(new IndexedParser(values, nextIndex, context.GetParser(parameters[nextIndex], ignore), false) { Guard = guard });
             }
 
-            //Console.WriteLine($"{INDENT}{this} ({ID}): /GetParsers");
+            return next.ToArray();
         }
-                
+
+        /// <summary>
+        /// Paths without duplicates (see <see cref="GetParsers"/>). There are usually only a few, so a duplicate is
+        /// looked for one by one; past a handful, a hash set takes over.
+        /// </summary>
+        private struct Paths
+        {
+            private const int Few = 8;
+            private readonly List<IndexedParser> list;
+            private HashSet<(BaseParser, int, bool, Rule?)>? keys;
+
+            public Paths(int capacity) => list = new List<IndexedParser>(capacity);
+
+            public void Add(IndexedParser path)
+            {
+                if (keys is not null)
+                {
+                    if (keys.Add(Key(path))) list.Add(path);
+                    return;
+                }
+
+                foreach (IndexedParser existing in list)
+                    if (existing.Parser == path.Parser && existing.Index == path.Index && existing.Ignore == path.Ignore && Equals(existing.Guard, path.Guard))
+                        return;
+
+                list.Add(path);
+                if (list.Count > Few)
+                    keys = new HashSet<(BaseParser, int, bool, Rule?)>(list.Select(Key));
+            }
+
+            private static (BaseParser, int, bool, Rule?) Key(IndexedParser path) => (path.Parser, path.Index, path.Ignore, path.Guard);
+
+            public IndexedParser[] ToArray() => list.ToArray();
+        }
         protected override void Write(char character)
         {
             // Paths started this character after a conditional completion: drop them if the condition fails.

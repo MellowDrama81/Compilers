@@ -78,9 +78,15 @@ namespace Mellow.Compilers.Parsers
             {
                 parsers = GetInitialParsers(context).ToArray();
             }
-            else
+            // While every path is still part-way through its item or separator, none ends or branches (see ConstructorParser).
+            else if (parsers.Any(parser => parser.Status != ParserStatus.Valid))
             {
                 parsers = GetParsers(parsers, context).ToArray();
+            }
+            else
+            {
+                context.Paths += parsers.Length;
+                return;
             }
 
             children = ChildrenOf(parsers!);
@@ -259,9 +265,15 @@ namespace Mellow.Compilers.Parsers
             {
                 parsers = GetInitialParsers(context).ToArray();
             }
-            else
+            // While every path is still part-way through its item or separator, none ends or branches (see ConstructorParser).
+            else if (parsers.Any(parser => parser.Status != ParserStatus.Valid))
             {
                 parsers = GetParsers(parsers, context).ToArray();
+            }
+            else
+            {
+                context.Paths += parsers.Length;
+                return;
             }
 
             children = ChildrenOf(parsers!);

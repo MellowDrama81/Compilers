@@ -109,7 +109,7 @@ namespace Mellow.Compilers.Parsers
             BaseParser[] children = Children;
             for (int i = 0; i < children.Length; i++)
                 children[i].Write(context);
-            Status = DetermineStatus();
+            // The status isn't worked out here: SettleStatuses resets and works out every written parser's once they're all written.
             context.Written.Add(this);
             //indent--;
             //Console.WriteLine($"{INDENT}{this} ({ID}): {context.Index} '{context.Character}' - After: Status:{Status}");
