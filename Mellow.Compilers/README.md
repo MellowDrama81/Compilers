@@ -170,7 +170,7 @@ Parser.Parse<NumberList>("[1, 2, 3]");  // Numbers = 1, 2, 3
 
 Separated lists don't accept a trailing separator: `[1, 2,]` doesn't match.
 
-`Multiple<T>` is the concrete type you receive, and it implements `IEnumerable<T>`. Declare the parameter as `IEnumerable<T>` unless you need the concrete type.
+`Multiple<T>` is the concrete type you receive, and it implements `IEnumerable<T>`. Declare the parameter as `IEnumerable<T>` unless you need the concrete type. A `Multiple<T, TSeparator>` also has `Separators`, the separators between the items, in order. That's useful when they carry meaning, like the `+` and `-` between terms.
 
 ## Ignoring whitespace
 

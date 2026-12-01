@@ -17,6 +17,9 @@ namespace Mellow.Compilers
         {
             this.separators = separators.ToArray();
         }
+
+        /// <summary>The separators between the items, in order: one fewer than there are items.</summary>
+        public IReadOnlyList<Separator> Separators => separators;
     }
 
     public class Multiple<Item> : IEnumerable<Item>

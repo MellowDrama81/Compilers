@@ -71,6 +71,8 @@ namespace Mellow.Compilers.Parsers
             {
                 parsers = GetParsers(parsers, context).ToArray();
             }
+
+            context.Paths += parsers!.Length;
         }
 
         private IEnumerable<PrefixedParser> GetInitialParsers(ParserContext context)
@@ -231,6 +233,8 @@ namespace Mellow.Compilers.Parsers
             {
                 parsers = GetParsers(parsers, context).ToArray();
             }
+
+            context.Paths += parsers!.Length;
         }
 
         private IEnumerable<PrefixedParser> GetInitialParsers(ParserContext context)

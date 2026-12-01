@@ -32,6 +32,12 @@ namespace Mellow.Compilers.Parsers
         public List<BaseParser> Written { get; } = new List<BaseParser>();
 
         /// <summary>
+        /// How many parse paths (routes through a rule or list, which share the parsers they point at) were live for
+        /// this character. A diagnostic for tests: paths, not parsers, are what multiply when ambiguity isn't merged.
+        /// </summary>
+        internal int Paths { get; set; }
+
+        /// <summary>
         /// Recomputes the status of every parser written for this character, as a least fixpoint.
         /// </summary>
         /// <remarks>

@@ -17,6 +17,16 @@ namespace Mellow.Compilers
     public class Parser<T>
     {
         private int count = 0;
+
+        /// <summary>
+        /// How many parser steps (one parser handling one character) the input so far has taken. For tests that check
+        /// the work per character stays constant as input grows, which is steadier than timing.
+        /// </summary>
+        internal long Steps { get; private set; }
+
+        /// <summary>How many parse paths the input so far has kept alive, summed over its characters (see <see cref="ParserContext.Paths"/>).</summary>
+        internal long Paths { get; private set; }
+
         private readonly MatcherSource matcherSource = new MatcherSource();
 
         BaseParser? parser = null;
@@ -30,6 +40,8 @@ namespace Mellow.Compilers
             parser.Prepare(context);
             parser.Write(context);
             context.SettleStatuses();
+            Steps += context.Written.Count;
+            Paths += context.Paths;
             
             count++;
         }

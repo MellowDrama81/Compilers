@@ -6,4 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Lets the tests read internal diagnostics such as Parser<T>.Steps. -->
+    <InternalsVisibleTo Include="Mellow.Compilers.Tests" />
+  </ItemGroup>
+
 </Project>

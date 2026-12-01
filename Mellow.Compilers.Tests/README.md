@@ -6,7 +6,14 @@ xUnit test project for [Mellow.Compilers](../Mellow.Compilers/README.md), the gr
 |---|---|
 | `GrammarTests.cs` | A self-contained calculator grammar: precedence, chains of left-recursive rules, incremental parsing, incomplete input, long input (regression test for exponential and quadratic slowdowns), separated lists (including the empty-list constructor and trailing separators), and `Except` patterns |
 | `KeywordTests.cs` | `[Keyword]` word boundaries, using a grammar that's ambiguous without them (`letter` as `let ter`): keywords followed by punctuation, at the end of a rule and of the input, extra word characters |
-| `ChainTests`, `MatchersTests`, `ParsersTests`, `PatternsTests`, `RulesTests`, `UtilityTests` | Empty placeholders that mirror the library's folders |
+| `ParsersTests.cs` | The parser's features and failure modes:<ul><li>`[Pattern(typeof(...))]` tokens and token positions (`Index`)</li><li>lists with nonterminal and literal separators, and lists of literals</li><li>generic rules (`Wrapped<T> : IWrapped<T>`)</li><li>ignored patterns declared on a constructor or base class, or several at once</li><li>incremental parsing, reading incomplete input, grammar mistakes</li><li>parallel parsing and deep nesting</li><li>guards that the work per character stays constant</li></ul> |
+| `MatchersTests.cs` | Matchers driven character by character: literals, optional, repeat, sequences, alternatives, `Except`; how the factories normalise; structural equality and hashing (matchers are dictionary keys); `MatcherSource` caching |
+| `PatternsTests.cs` | The built-in patterns (`IntegerPattern`, `DecimalPattern`, `NumberPattern`, `WhitespacePattern`), the building blocks and implicit conversions, `Pattern.Create` |
+| `RulesTests.cs` | The single-character rules, `Not`/`Any`, and their structural equality and hashing |
+| `ChainTests.cs` | The immutable chains that accumulate parsed values, including prefixes shared between parse paths |
+| `UtilityTests.cs` | Finding a type's rules (including generic ones), `GenericArgumentResolver`, `TypeExtensions`, `Caster` |
+
+The two work-per-character guards count parser steps and parse paths through internal diagnostics (`Parser<T>.Steps` and `Paths`, visible to this project). Both were checked by undoing the fixes they protect: without merging of equivalent paths, paths per character jump to about 200 on a 10-item list; without settling statuses from scratch, steps per character reach about 4,000 on a long expression.
 
 The larger Mellow.Script grammar in [Mellow.Script.Tests](../Mellow.Script.Tests/README.md) exercises the library too.
 

@@ -70,6 +70,8 @@ namespace Mellow.Compilers.Parsers
                     .DistinctBy(parser => (parser.Parser, parser.Index, parser.Ignore, parser.Guard))
                     .ToArray();
             }
+
+            context.Paths += parsers!.Length;
         }
 
         private IEnumerable<IndexedParser> GetInitialParsers(ParserContext context)
