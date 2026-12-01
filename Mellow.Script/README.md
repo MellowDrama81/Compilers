@@ -32,6 +32,11 @@ Interpreter.Run("{ return limit * 2; }", context);     // IntegerValue 20
 
 To keep a parsed program and run it several times, use `Interpreter.Parse` (or `Parser.Parse<Block>` directly) and call `Run(context)` on the result. Prefer the `Interpreter` methods to `Parser.Parse`: they add a trailing newline, which a `//` comment on the last line needs (see [Comments](#comments)).
 
+Some things to know when hosting scripts:
+- **A parsed program can be reused and shared.** The syntax tree holds no state from a run, so one `Block` can run many times, including on many threads at once, each with its own `Context`.
+- **Only variables you add to the `Context` are shared.** After a run you can read them back (`context["result"]`). Variables the script declares with `var` belong to the program's block and aren't visible afterwards.
+- **Scripts can be given their own time zone** with `DateValue.UseTimeZone` (see [Dates](#dates)).
+
 ## Language
 
 ### Comments
@@ -418,6 +423,15 @@ Dates work as in JavaScript. A date is a moment in time, stored as milliseconds 
 - **`+` with a date joins its `toString()`,** as in JavaScript.
 - **An invalid date's** getters return `NaN`, and `toString()` is `"Invalid Date"`. `toISOString()` throws, and `JSON.stringify` writes `null`.
 - **The text formats** match JavaScript's: `toString()` is `"Mon Nov 30 2026 15:04:05 GMT+1100 (Australian Eastern Daylight Time)"`, and `toISOString()` is `"2026-11-30T04:04:05.000Z"`. The `toLocale...` methods use .NET's culture formatting, either the host's current culture or a culture name: `toLocaleDateString("en-US")`.
+- **Daylight saving changes are handled as in JavaScript.** A local time skipped when clocks go forward moves on by the skipped amount (2:30 becomes 3:30), and a local time that happens twice when clocks go back means the earlier one. Adding a day with `setDate(getDate() + 1)` keeps the local time of day, so that day is 23 or 25 hours long.
+- **The local time zone is the host's**, unless the host sets another for a script:
+
+  ```csharp
+  using (DateValue.UseTimeZone(TimeZoneInfo.FindSystemTimeZoneById("Australia/Sydney")))
+      Interpreter.Run(source, context);
+  ```
+
+  The setting applies to the current thread and its async continuations only, so scripts running in parallel can use different zones.
 - **.NET dates from the host become script dates.** A `DateTimeOffset` keeps its exact moment. A `DateTime` is read as UTC if its `Kind` is UTC, and as local time otherwise. A script date passed to a .NET method that takes a `DateTime` arrives as a UTC `DateTime`.
 
 ### JSON
@@ -504,7 +518,10 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
   - breaks ties by specificity: `long` over `int` over `double` over `float` for integer arguments, more derived types over base types, `T` over `T?`;
   - converts the arguments, invokes the method and wraps the result (`void` methods return `undefined`);
   - throws if no overload fits or the call is ambiguous. If the method itself throws, that exception is rethrown as is;
-  - doesn't yet support `params` arrays, `ref`/`out` parameters or generic methods.
+  - doesn't yet support `params` arrays (neither separate arguments nor a list match them), `ref`/`out` parameters or generic methods.
+- **A .NET method or property returning `null`** gives the script `null`.
+- **Structs are copied when wrapped.** The script reads and changes its own copy, and the host's original isn't changed.
+- **Calling with the wrong number or types of arguments** throws `No overload of 'Name' accepts N argument(s) of the given types`, which the script can catch.
 
 `Prototypes` holds the wrapped prototype objects for each primitive kind (`Prototypes.String`, `Prototypes.Integer` and so on).
 

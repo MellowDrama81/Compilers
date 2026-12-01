@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Mellow.Script.Values
@@ -80,10 +80,45 @@ namespace Mellow.Script.Values
                 (int)(msInDay / 3600000), (int)(msInDay / 60000 % 60), (int)(msInDay / 1000 % 60), (int)(msInDay % 1000), weekday);
         }
 
+        private static readonly AsyncLocal<TimeZoneInfo?> timeZoneOverride = new AsyncLocal<TimeZoneInfo?>();
+
+        /// <summary>
+        /// The time zone dates treat as local: the host's, unless <see cref="UseTimeZone"/> has set another for the
+        /// current flow of execution.
+        /// </summary>
+        public static TimeZoneInfo LocalTimeZone => timeZoneOverride.Value ?? TimeZoneInfo.Local;
+
+        /// <summary>
+        /// Makes dates use <paramref name="zone"/> as local time until the result is disposed, e.g. to run a user's
+        /// script in the user's time zone rather than the server's. The setting follows the current thread and its
+        /// async continuations, so scripts running elsewhere at the same time aren't affected.
+        /// </summary>
+        public static IDisposable UseTimeZone(TimeZoneInfo zone)
+        {
+            TimeZoneInfo? previous = timeZoneOverride.Value;
+            timeZoneOverride.Value = zone;
+            return new TimeZoneScope(previous);
+        }
+
+        private sealed class TimeZoneScope : IDisposable
+        {
+            private readonly TimeZoneInfo? previous;
+            private bool disposed;
+
+            public TimeZoneScope(TimeZoneInfo? previous) => this.previous = previous;
+
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                timeZoneOverride.Value = previous;
+            }
+        }
+
         /// <summary>The local time zone's offset from UTC at <paramref name="utc"/>, in milliseconds.</summary>
         public static double LocalOffset(double utc)
         {
-            TimeZoneInfo zone = TimeZoneInfo.Local;
+            TimeZoneInfo zone = LocalTimeZone;
             if (!IsInDateTimeRange(utc)) return zone.BaseUtcOffset.TotalMilliseconds;
             return zone.GetUtcOffset(DateTimeOffset.FromUnixTimeMilliseconds((long)utc)).TotalMilliseconds;
         }
@@ -91,16 +126,25 @@ namespace Mellow.Script.Values
         public static double ToLocal(double utc) => utc + LocalOffset(utc);
 
         /// <summary>
-        /// The UTC time for a local time. For a local time that's skipped by a daylight saving change, the standard
-        /// offset is used, so 2:30 on the morning clocks go forward still produces a date.
+        /// The UTC time for a local time, resolving daylight saving changes as JavaScript does:
+        /// <list type="bullet">
+        /// <item>A local time that's skipped when clocks go forward uses the offset from before the change, so 2:30
+        /// becomes 3:30.</item>
+        /// <item>A local time that happens twice when clocks go back is the earlier of the two (still daylight time).
+        /// .NET's GetUtcOffset would give the later one.</item>
+        /// </list>
         /// </summary>
         public static double FromLocal(double local)
         {
             if (!double.IsFinite(local)) return double.NaN;
-            if (!IsInDateTimeRange(local)) return local - TimeZoneInfo.Local.BaseUtcOffset.TotalMilliseconds;
+            TimeZoneInfo zone = LocalTimeZone;
+            if (!IsInDateTimeRange(local)) return local - zone.BaseUtcOffset.TotalMilliseconds;
 
             DateTime localTime = new DateTime(DateTime.UnixEpoch.Ticks + (long)local * TimeSpan.TicksPerMillisecond, DateTimeKind.Unspecified);
-            return local - TimeZoneInfo.Local.GetUtcOffset(localTime).TotalMilliseconds;
+            TimeSpan offset = zone.IsAmbiguousTime(localTime)
+                ? zone.GetAmbiguousTimeOffsets(localTime).Max()
+                : zone.GetUtcOffset(localTime);
+            return local - offset.TotalMilliseconds;
         }
 
         private static bool IsInDateTimeRange(double time) =>
@@ -249,7 +293,7 @@ namespace Mellow.Script.Values
 
         private static string ZoneName(double time)
         {
-            TimeZoneInfo zone = TimeZoneInfo.Local;
+            TimeZoneInfo zone = LocalTimeZone;
             bool daylight = IsInDateTimeRange(time) && zone.IsDaylightSavingTime(DateTimeOffset.FromUnixTimeMilliseconds((long)time));
             return daylight ? zone.DaylightName : zone.StandardName;
         }
