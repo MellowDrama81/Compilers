@@ -1,4 +1,4 @@
-using Mellow.Compilers;
+﻿using Mellow.Compilers;
 using Mellow.Compilers.Patterns;
 using Mellow.Script.Values;
 

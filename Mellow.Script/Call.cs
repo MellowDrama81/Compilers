@@ -7,20 +7,21 @@ namespace Mellow.Script
     /// <summary>
     /// A function call: <c>f(a, b)</c>. Calling a property (<c>obj.method(x)</c> or <c>obj["method"](x)</c>) passes
     /// <c>obj</c> as <c>this</c>. An optional call, <c>f?.(a)</c>, gives <c>undefined</c> (skipping the rest of the
-    /// chain, and without evaluating the arguments) when <c>f</c> is null or undefined.
+    /// chain, and without evaluating the arguments) when <c>f</c> is null or undefined. An argument can be a spread,
+    /// <c>f(...list)</c>, which passes the list's items as separate arguments.
     /// </summary>
     public class Call : IPostfix, IChainLink
     {
         [Nonterminal]
-        public Call(IPostfix target, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<IResolvable> arguments, [Literal(")")] Token rightBracket)
+        public Call(IPostfix target, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<Element> arguments, [Literal(")")] Token rightBracket)
             : this(target, null, leftBracket, arguments, rightBracket) { }
 
         [Nonterminal]
         public Call(IPostfix target, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket)
-            : this(target, null, leftBracket, Array.Empty<IResolvable>(), rightBracket) { }
+            : this(target, null, leftBracket, Array.Empty<Element>(), rightBracket) { }
 
         [Nonterminal]
-        public Call(IPostfix target, [Literal("?.")] Token? optional, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<IResolvable> arguments, [Literal(")")] Token rightBracket)
+        public Call(IPostfix target, [Literal("?.")] Token? optional, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<Element> arguments, [Literal(")")] Token rightBracket)
         {
             Target = target;
             Optional = optional;
@@ -31,13 +32,13 @@ namespace Mellow.Script
 
         [Nonterminal]
         public Call(IPostfix target, [Literal("?.")] Token optional, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket)
-            : this(target, optional, leftBracket, Array.Empty<IResolvable>(), rightBracket) { }
+            : this(target, optional, leftBracket, Array.Empty<Element>(), rightBracket) { }
 
         public IPostfix Target { get; }
         /// <summary>The <c>?.</c> of an optional call, or <c>null</c>.</summary>
         public Token? Optional { get; }
         public Token LeftBracket { get; }
-        public IReadOnlyList<IResolvable> Arguments { get; }
+        public IReadOnlyList<Element> Arguments { get; }
         public Token RightBracket { get; }
 
         public IValue Resolve(Context context) => Chain.End(ResolveLink(context));
@@ -57,7 +58,7 @@ namespace Mellow.Script
             if (function is not IFunction callable)
                 throw new Exception($"{Target} is not a function");
 
-            IValue[] arguments = Arguments.Select(argument => argument.Resolve(context)).ToArray();
+            IValue[] arguments = Element.ResolveAll(Arguments, context);
             return callable.Call(thisValue, arguments);
         }
 

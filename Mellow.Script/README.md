@@ -225,8 +225,23 @@ Template literals work as in JavaScript:
 
   A tag that takes any number of substitutions uses a rest parameter: `function tag(strings, ...values) { ... }`. Unlike JavaScript, each call gets new `strings` lists rather than one frozen list per template.
 
-### Exceptions
+### Spread
 
+```js
+var a = [1, 2];
+[...a, 3, ...a];                     // [1, 2, 3, 1, 2]
+Math.max(...a);                      // 2
+var defaults = {color: "red", size: 1};
+({...defaults, size: 3});            // {color: "red", size: 3}
+```
+
+`...` spreads a value in place, as in JavaScript:
+- **In a list or a call's arguments**, it inserts the items of a list, the characters of a string (as one-character strings), the values of a Set, or the `[key, value]` pairs of a Map. Spreading anything else is a `TypeError`: `5 is not iterable, so it can't be spread`.
+- **In an object literal**, it copies the own properties of an object or error, or the elements of a list or string under their indexes (`{...[7, 8]}` is `{0: 7, 1: 8}`). Anything else, including `null`, `undefined`, Maps and Sets, copies nothing. A later property with the same key replaces an earlier one, so `{...defaults, ...options}` lets `options` win.
+- Items are evaluated left to right, and the copy is shallow: `[...a]` is a new list, but objects inside it are shared.
+- Combined with a rest parameter, `function f(...args) { return g(...args); }` passes its arguments on.
+
+### Exceptions
 ```js
 {
     var log = [];
@@ -607,7 +622,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
 | `ControlFlow/` | `if`/`else`, `while`, `do`/`while`, `for`, `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
 | `ScriptException.cs` | The exception an uncaught `throw` raises, and the conversion of .NET exceptions to error objects |
-| `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs`, `TaggedTemplate.cs` | Basic and postfix expressions |
+| `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs`, `TaggedTemplate.cs`, `Spread.cs`, `Parameters.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function, array, object, regular expression and template literals |

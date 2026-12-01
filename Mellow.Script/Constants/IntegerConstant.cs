@@ -23,6 +23,9 @@ namespace Mellow.Script.Constants
 
         public Token Source { get; }
 
+        /// <summary>The literal as written, as error messages show it.</summary>
+        public override string ToString() => Source.Value;
+
         /// <summary>An integer, or a number if the literal doesn't fit in 64 bits.</summary>
         public IValue Value { get; }
 

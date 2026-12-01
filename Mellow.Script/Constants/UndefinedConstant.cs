@@ -18,6 +18,9 @@ namespace Mellow.Script.Constants
 
         public Token Source { get; }
 
+        /// <summary>The literal as written, as error messages show it.</summary>
+        public override string ToString() => Source.Value;
+
         public IValue Resolve(Context context) => UndefinedValue.Instance;
     }
 }
