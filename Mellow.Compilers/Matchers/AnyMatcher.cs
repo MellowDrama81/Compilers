@@ -75,17 +75,25 @@ namespace Mellow.Compilers.Matchers
             return result;
         }
 
-        public bool Equals(AnyMatcher? other) => other is not null && matchers.SetEquals(other.matchers);
+        public bool Equals(AnyMatcher? other) =>
+            ReferenceEquals(this, other) ||
+            other is not null && GetHashCode() == other.GetHashCode() && matchers.SetEquals(other.matchers);
 
         public override bool Equals(object? obj) => Equals(obj as AnyMatcher);
 
+        // Matchers are immutable, and parser lookups hash the same ones over and over, so the hash is worked out once.
+        private int? hashCode;
+
+        // Order-independent, since the matchers are a set: a sum of each one's hash, mixed so that it isn't just a sum.
         public override int GetHashCode()
         {
-            IEnumerable<int> hashCodes = matchers.Select(matcher => matcher.GetHashCode()).Order();
-            HashCode result = new HashCode();
-            foreach(int hashCode in hashCodes)
-                result.Add(hashCode);
-            return result.ToHashCode();
+            if (hashCode is int cached) return cached;
+
+            int sum = 0;
+            foreach (IMatcher matcher in matchers)
+                sum += HashCode.Combine(matcher.GetHashCode());
+            hashCode = HashCode.Combine(7, sum);
+            return hashCode.Value;
         }
 
         public bool Equals(IMatcher? other) => Equals(other as AnyMatcher);

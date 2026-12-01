@@ -62,11 +62,16 @@ namespace Mellow.Compilers.Matchers
             }
         }
 
-        public bool Equals(SequenceMatcher? other) => other is not null && Head.Equals(other.Head) && Tail.Equals(other.Tail);
+        public bool Equals(SequenceMatcher? other) =>
+            ReferenceEquals(this, other) ||
+            other is not null && GetHashCode() == other.GetHashCode() && Head.Equals(other.Head) && Tail.Equals(other.Tail);
 
         public override bool Equals(object? obj) => Equals(obj as SequenceMatcher);
 
-        public override int GetHashCode() => HashCode.Combine(Head, Tail);
+        // Worked out once: a literal is a chain of sequences, so the hash would otherwise walk the whole chain each time.
+        private int? hashCode;
+
+        public override int GetHashCode() => hashCode ??= HashCode.Combine(Head, Tail);
 
         public bool Equals(IMatcher? other) => Equals(other as SequenceMatcher);
     }

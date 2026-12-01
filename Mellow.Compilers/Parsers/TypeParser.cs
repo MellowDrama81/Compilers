@@ -48,7 +48,7 @@ namespace Mellow.Compilers.Parsers
         {
         }
 
-        public override object Read()
+        protected override object ReadValue()
         {
             //Console.WriteLine($"{INDENT}{this} ({ID}): READ");
 
@@ -63,10 +63,22 @@ namespace Mellow.Compilers.Parsers
         /// The complete alternative to read: one with no condition on what follows if there is one, so the value read
         /// is never one whose condition fails while another alternative's holds.
         /// </summary>
-        private BaseParser? Chosen =>
-            parsers?.Where(parser => parser.Status == ParserStatus.Complete)
-                .OrderBy(parser => parser.Lookahead is null ? 0 : 1)
-                .FirstOrDefault();
+        private BaseParser? Chosen
+        {
+            get
+            {
+                if (parsers is null) return null;
+
+                BaseParser? conditional = null;
+                foreach (BaseParser parser in parsers)
+                {
+                    if (parser.Status != ParserStatus.Complete) continue;
+                    if (parser.Lookahead is null) return parser;
+                    conditional ??= parser;
+                }
+                return conditional;
+            }
+        }
 
         protected override Rule? DetermineLookahead() => Chosen?.Lookahead;
 

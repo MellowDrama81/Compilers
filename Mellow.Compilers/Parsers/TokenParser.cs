@@ -33,7 +33,7 @@ namespace Mellow.Compilers.Parsers
             stringBuilder.Append(character);
         }
 
-        public override object Read()
+        protected override object ReadValue()
         {
             //Console.WriteLine($"{INDENT}{this} ({ID}): READ: '{stringBuilder.ToString()}'");
 

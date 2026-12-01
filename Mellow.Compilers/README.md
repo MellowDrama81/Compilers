@@ -307,7 +307,7 @@ A rough picture, useful when debugging:
 - When two paths through a rule reach the same cached child parser at the same point, only the first is kept. For example, whitespace after a statement could belong to the statement or to the enclosing block. This is how Earley-style parsers merge states, and it keeps the number of live parsers constant instead of doubling with each ambiguity.
 - Reflection results (implementations of each type, constructors, parameter attributes) are cached in thread-safe caches. Loading an assembly clears the implementation cache.
 - Patterns compile to immutable **matchers** (`Mellow.Compilers.Matchers`). Each character produces a new matcher state, much like stepping a non-deterministic automaton.
-- `Read()` takes the first complete alternative and calls the constructors bottom-up with the parsed values.
+- `Read()` takes the first complete alternative and calls the constructors bottom-up with the parsed values. Each parser remembers the value it read until the next character, because every rule that could continue from a completed child reads that child.
 
 ## Limitations and gotchas
 
@@ -316,8 +316,8 @@ A rough picture, useful when debugging:
 - **No error reporting yet.** A failed parse only reports "Not complete".
 - **Lists need at least one item**, and separated lists don't accept trailing separators (see [Lists](#lists)).
 - **Open generic rules** are supported: a generic class that implements a generic interface is closed over the requested type's arguments.
-- **Constructors run during parsing.** A node is built each time its sub-parse completes, which can be several times for different prefixes of the input. Keep constructors cheap and free of side effects. Do validation and evaluation later, on the finished tree.
-- **Performance** is linear in input length for the grammars tested, but the constant is large: Mellow.Script parses about 2,000 characters per second, with roughly 200 parser steps per character.
+- **Constructors run during parsing.** A node is built each time its sub-parse completes, which can be several times for different prefixes of the input. Keep constructors cheap and free of side effects, and don't change the nodes they're given: one node can be handed to several alternatives that are still being tried. Do validation and evaluation later, on the finished tree.
+- **Performance** is linear in input length for the grammars tested, but the constant is large: Mellow.Script parses about 4,000 characters per second, with roughly 430 parser steps per character.
 - Parsing is thread-safe in the sense that separate `Parser<T>` instances can run concurrently. A single `Parser<T>` isn't thread-safe.
 
 ## Source layout

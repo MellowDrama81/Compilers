@@ -11,7 +11,10 @@ namespace Mellow.Compilers.Parsers
 {
     public abstract class BaseParser
     {
-        public readonly Guid ID = Guid.NewGuid();
+        // A number rather than a Guid: parsers are created for every rule at every position, and a Guid is slow to make.
+        private static int lastID;
+        /// <summary>Tells parsers apart when debugging.</summary>
+        public readonly int ID = Interlocked.Increment(ref lastID);
         private static int indent = 0;
         public static string INDENT => String.Join("", Enumerable.Repeat(" ", indent));
 
@@ -57,7 +60,25 @@ namespace Mellow.Compilers.Parsers
             //Console.WriteLine($"{INDENT}{this} ({ID}): {context.Index} '{context.Character}' - After: Status:{Status}");
         }
 
-        public abstract object Read();
+        private int readIndex = -1;
+        private object? readValue;
+
+        /// <summary>
+        /// The value parsed so far. It's remembered until the next character is written: every rule that could continue
+        /// from a completed child reads it, and reading builds the node, so without this the same node would be built
+        /// many times over (once per operator that could follow an expression, for instance).
+        /// </summary>
+        public object Read()
+        {
+            if (readIndex == writeIndex && readValue is not null) return readValue;
+
+            readValue = ReadValue();
+            readIndex = writeIndex;
+            return readValue;
+        }
+
+        /// <summary>Builds the value parsed so far, for <see cref="Read"/>.</summary>
+        protected abstract object ReadValue();
 
         private int lookaheadIndex = -1;
         private Rule? lookahead;

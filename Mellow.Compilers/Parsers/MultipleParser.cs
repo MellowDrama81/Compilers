@@ -77,7 +77,7 @@ namespace Mellow.Compilers.Parsers
 
         private IEnumerable<PrefixedParser> GetInitialParsers(ParserContext context)
         {
-            if (Ignore.Count() > 0)
+            if (Ignore.Count > 0)
                 yield return new IgnoreParser(this, EmptyChain<Item>.Instance, context);
 
             yield return new ItemParser(this, EmptyChain<Item>.Instance, context);
@@ -110,7 +110,7 @@ namespace Mellow.Compilers.Parsers
             return ParserStatus.Invalid;
         }
 
-        public override object Read()
+        protected override object ReadValue()
         {
             PrefixedParser? completeParser = Chosen;
 
@@ -195,7 +195,7 @@ namespace Mellow.Compilers.Parsers
             protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
             {
                 IChain<Item> nextPrefix = Read();
-                if (Parent.Ignore.Count() > 0) yield return new IgnoreParser(Parent, nextPrefix, context);
+                if (Parent.Ignore.Count > 0) yield return new IgnoreParser(Parent, nextPrefix, context);
                 yield return new ItemParser(Parent, nextPrefix, context);
             }
         }
@@ -239,7 +239,7 @@ namespace Mellow.Compilers.Parsers
 
         private IEnumerable<PrefixedParser> GetInitialParsers(ParserContext context)
         {
-            if (Ignore.Count() > 0)
+            if (Ignore.Count > 0)
                 yield return new BeforeItemParser(this, EmptyChain<Item>.Instance, EmptyChain<Separator>.Instance, context, true);
 
             yield return new ItemParser(this, EmptyChain<Item>.Instance, EmptyChain<Separator>.Instance, context);
@@ -271,7 +271,7 @@ namespace Mellow.Compilers.Parsers
             return ParserStatus.Invalid;
         }
 
-        public override object Read()
+        protected override object ReadValue()
         {
             PrefixedParser? completeParser = Chosen;
 
@@ -387,7 +387,7 @@ namespace Mellow.Compilers.Parsers
 
             protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
             {
-                if (Parent.Ignore.Count() > 0) yield return new BeforeItemParser(Parent, ReadItems(), ReadSeparators(), context, false);
+                if (Parent.Ignore.Count > 0) yield return new BeforeItemParser(Parent, ReadItems(), ReadSeparators(), context, false);
                 yield return new ItemParser(Parent, ReadItems(), ReadSeparators(), context);
             }
         }
@@ -404,7 +404,7 @@ namespace Mellow.Compilers.Parsers
 
             protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
             {
-                if (Parent.Ignore.Count() > 0) yield return new BeforeSeparatorParser(Parent, ReadItems(), ReadSeparators(), context);
+                if (Parent.Ignore.Count > 0) yield return new BeforeSeparatorParser(Parent, ReadItems(), ReadSeparators(), context);
                 yield return new SeparatorParser(Parent, ReadItems(), ReadSeparators(), context);
             }
         }

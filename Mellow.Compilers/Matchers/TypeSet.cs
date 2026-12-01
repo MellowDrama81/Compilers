@@ -16,16 +16,27 @@ namespace Mellow.Compilers.Matchers
         }
         public IEnumerable<Type> Types => types.OrderBy(type => type.GetHashCode());
 
-        public bool Equals(TypeSet? other) => other is not null && types.SetEquals(other.types);
+        /// <summary>How many types are in the set. (Without this, LINQ's Count() would enumerate them.)</summary>
+        public int Count => types.Count;
+
+        public bool Equals(TypeSet? other) =>
+            ReferenceEquals(this, other) ||
+            other is not null && GetHashCode() == other.GetHashCode() && types.SetEquals(other.types);
         public override bool Equals(object? obj) => Equals(obj as TypeSet);
 
+        // The set is immutable and is looked up for every parse path, so the hash is worked out once.
+        private int? hashCode;
+
+        // Order-independent, since it's a set.
         public override int GetHashCode()
         {
-            IEnumerable<int> hashCodes = types.Select(type => type.GetHashCode()).Order();
-            HashCode result = new HashCode();
-            foreach (int hashCode in hashCodes)
-                result.Add(hashCode);
-            return result.ToHashCode();
+            if (hashCode is int cached) return cached;
+
+            int sum = 0;
+            foreach (Type type in types)
+                sum += HashCode.Combine(type.GetHashCode());
+            hashCode = HashCode.Combine(13, sum);
+            return hashCode.Value;
         }
 
         public IEnumerator<Type> GetEnumerator()

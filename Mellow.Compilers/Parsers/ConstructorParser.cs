@@ -60,7 +60,9 @@ namespace Mellow.Compilers.Parsers
             {
                 parsers = GetInitialParsers(context).ToArray();
             }
-            else
+            // While every path is still part-way through its parameter, none ends or branches, so the paths (already
+            // distinct) stay as they are. That's most paths for most characters, so it's worth not rebuilding them.
+            else if (parsers.Any(parser => parser.Status != ParserStatus.Valid))
             {
                 // Paths that reach the same child parser (cached per type and position) at the same parameter have
                 // identical futures, e.g. when whitespace could belong to this rule or to its parent. Keep only the
@@ -76,7 +78,7 @@ namespace Mellow.Compilers.Parsers
 
         private IEnumerable<IndexedParser> GetInitialParsers(ParserContext context)
         {
-            if (ignore.Count() > 0)
+            if (ignore.Count > 0)
                 yield return new IndexedParser(EmptyChain<object>.Instance, 0, context.GetIgnoreParser(ignore), true);
 
             yield return new IndexedParser(EmptyChain<object>.Instance, 0, context.GetParser(parameters[0], ignore), false);
@@ -98,11 +100,18 @@ namespace Mellow.Compilers.Parsers
                         // If the completion depends on the next character (a keyword), so do the paths that follow it.
                         Rule? guard = parser.Parser.Lookahead;
 
-                        if (!parser.Ignore && ignore.Count() > 0)
-                            yield return new IndexedParser(parser.ReadAll(), nextIndex, context.GetIgnoreParser(ignore), true) { Guard = guard };
+                        bool continuesWithIgnore = !parser.Ignore && ignore.Count > 0;
+                        bool continuesWithParameter = nextIndex < parameters.Length;
+                        if (!continuesWithIgnore && !continuesWithParameter) continue;
 
-                        if (nextIndex < parameters.Length)
-                            yield return new IndexedParser(parser.ReadAll(), nextIndex, context.GetParser(parameters[nextIndex],ignore), false) { Guard = guard };
+                        // Both continuations carry the same values so far, so they're read once.
+                        IChain<object> values = parser.ReadAll();
+
+                        if (continuesWithIgnore)
+                            yield return new IndexedParser(values, nextIndex, context.GetIgnoreParser(ignore), true) { Guard = guard };
+
+                        if (continuesWithParameter)
+                            yield return new IndexedParser(values, nextIndex, context.GetParser(parameters[nextIndex],ignore), false) { Guard = guard };
                     }
                 }
             }
@@ -130,7 +139,7 @@ namespace Mellow.Compilers.Parsers
             return ParserStatus.Invalid;
         }
 
-        public override object Read()
+        protected override object ReadValue()
         {
             //Console.WriteLine($"{INDENT}{this} ({ID}): READ");
 
@@ -144,10 +153,22 @@ namespace Mellow.Compilers.Parsers
         }
                 
         /// <summary>The complete path to read, preferring one with no condition on what follows (see <see cref="ClassParser"/>).</summary>
-        private IndexedParser? Chosen =>
-            parsers?.Where(parser => parser.Status == ParserStatus.Complete && parser.NextIndex == parameters.Length)
-                .OrderBy(parser => parser.Parser.Lookahead is null ? 0 : 1)
-                .FirstOrDefault();
+        private IndexedParser? Chosen
+        {
+            get
+            {
+                if (parsers is null) return null;
+
+                IndexedParser? conditional = null;
+                foreach (IndexedParser parser in parsers)
+                {
+                    if (parser.Status != ParserStatus.Complete || parser.NextIndex != parameters.Length) continue;
+                    if (parser.Parser.Lookahead is null) return parser;
+                    conditional ??= parser;
+                }
+                return conditional;
+            }
+        }
 
         protected override Rule? DetermineLookahead() => Chosen?.Parser.Lookahead;
 

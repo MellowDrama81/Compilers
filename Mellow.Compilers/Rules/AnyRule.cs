@@ -23,19 +23,27 @@ namespace Mellow.Compilers.Rules
 
         public override bool Matches(char value) => rules.Any(rule => rule.Matches(value));
 
-        public bool Equals(AnyRule? other) => other is not null && rules.SetEquals(other.rules);
+        public bool Equals(AnyRule? other) =>
+            ReferenceEquals(this, other) ||
+            other is not null && GetHashCode() == other.GetHashCode() && rules.SetEquals(other.rules);
 
         public override bool Equals(Rule? other) => Equals(other as AnyRule);
 
         public override bool Equals(object? obj) => Equals(obj as AnyRule);
 
+        // Rules are immutable, and keyword lookaheads are hashed for every parse path, so the hash is worked out once.
+        private int? hashCode;
+
+        // Order-independent, since the rules are a set.
         public override int GetHashCode()
         {
-            IEnumerable<int> hashCodes = rules.Select(rule => rule.GetHashCode()).Order();
-            HashCode result = new HashCode();
-            foreach (int hashCode in hashCodes)
-                result.Add(hashCode);
-            return result.ToHashCode();
+            if (hashCode is int cached) return cached;
+
+            int sum = 0;
+            foreach (Rule rule in rules)
+                sum += HashCode.Combine(rule.GetHashCode());
+            hashCode = HashCode.Combine(11, sum);
+            return hashCode.Value;
         }
     }
 }
