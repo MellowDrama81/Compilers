@@ -4,8 +4,17 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 
 | File | Covers |
 |---|---|
-| `ArithmeticTests.cs` | Parsing and evaluating an arithmetic expression (`ISum`) with whitespace |
-| `ScriptTests.cs` | Table-driven tests for the language: every operator and precedence level, compound and logical assignment, division and overflow, `==` with JavaScript's conversions and strict `===`, hoisting, closures in loops, number conversion and formatting (including division by zero and a non-English host culture), the recursion limit (including on a small-stack thread), statements, `if`/`else` (including dangling `else`), loops with `break`/`continue` (including labels), array and object literals, built-in list, string and number methods, the `Math`/`Number`/`Object` globals (including shadowing and read-only checks), `JSON.parse`/`stringify` (formatting, replacers, revivers, cycles, .NET objects), string escape sequences, dates (UTC and local components, parsing, rollover in setters, arithmetic, formats checked against the host time zone, .NET conversion), regular expressions (literals beside division, group numbering, flags and `lastIndex`, replacement patterns, `split`, the match timeout), exceptions (`throw`, `try`/`catch`/`finally` and their interaction with `return` and loops, `Error` and its subtypes, `cause`, rethrown .NET exceptions), `do`/`while` (body runs first, `continue` goes to the condition), `switch` (fall-through, `default` placement, case evaluation order, `break`/`continue`/`return` inside loops), comments (including commented-out code never running, and look-alikes such as `"http://..."` and `6 / 3`), functions and recursion, keyword-like identifiers (`variable`, `returnValue`, `elsewhere`) and keywords followed directly by punctuation (`return(x)`, `case"a":`), syntax errors, calling .NET objects from script, and a long program |
+| `ExpressionTests.cs` | Operators and precedence, number conversion and formatting (division by zero, overflow, a non-English host culture), `==` and `===`, compound and logical assignment |
+| `StatementTests.cs` | Blocks, variables, `if`/`else` (including dangling `else`), loops, function declarations, keyword-like names (`variable`, `returnValue`), syntax errors, a long program |
+| `ControlFlowTests.cs` | `break`/`continue` (including labels), `switch` (fall-through, `default` placement, strict matching) and `do`/`while` |
+| `FunctionTests.cs` | The recursion limit (including on a small-stack thread), hoisting, closures in loops, `this` |
+| `LiteralTests.cs` | Array and object literals, and string and character escapes |
+| `BuiltinTests.cs` | Built-in list, string and number methods, and the `Math`, `Number` and `Object` globals |
+| `RegexTests.cs` | Regular expressions: literals beside division, group numbering, flags and `lastIndex`, replacement patterns, `split`, the match timeout |
+| `DateTests.cs` | Dates: UTC and local components, parsing, rollover in setters, arithmetic, formats checked against the host time zone, .NET conversion |
+| `JsonTests.cs` | `JSON.parse` and `JSON.stringify`: formatting, replacers, revivers, cycles, .NET objects |
+| `ErrorTests.cs` | `throw`, `try`/`catch`/`finally` and their interaction with `return` and loops, `Error` and its subtypes, rethrown .NET exceptions |
+| `CommentTests.cs` | Comments in every kind of position, commented-out code never running, look-alikes, the trailing newline a final line comment needs |
 | `HostTests.cs` | Hosting: running a parsed program many times and on many threads at once, sharing variables with the host, `Evaluate` with a context, and interop edge cases (wrong argument counts, `params`, `null` results, structs) |
 | `TimeZoneTests.cs` | Dates across daylight saving changes in New York and Sydney (skipped and repeated hours, 23- and 25-hour days, offsets and zone names), using `DateValue.UseTimeZone`, plus how that setting is scoped |
 | `PrecedenceFuzzTests.cs` | 400 random expressions over all 14 precedence levels, printed with as few brackets as precedence allows, checked against evaluating their trees directly. Checked by making `-` right-associative, which it catches |
@@ -21,15 +30,16 @@ dotnet test Mellow.Script.Tests
 
 ## Writing tests
 
-The usual pattern is to parse, then run or resolve against a fresh `Context`:
+Most language tests are rows in a table: a source string and the expected result as text. Add a row to the table in the file for that feature:
 
 ```csharp
-[Fact]
-public void ReturnsFromBlock()
-{
-    Block block = Parser.Parse<Block>("{ var a = 1; a += 2; return a; }");
-    Context context = new Context();
-    block.Run(context);
-    Assert.Equal(new IntegerValue(3), context.Return);
-}
+("{ var a = 1; a += 2; return a; }", "3"),
 ```
+
+Each file has an `expressions` table (run through `Evaluate`, which parses an expression) and/or a `programs` table (run through `Run`, which parses a `{ ... }` program and shows what it returns). Both live in `ScriptRunner`, and both show values as the script would print them. An exception shows as `ERROR` followed by its message, so failures can be tested the same way:
+
+```csharp
+("{ break; }", "ERROR 'break' outside a loop"),
+```
+
+Use a `[Fact]` for anything a table can't express, such as checking a `ScriptException` reaches the host, or running with a particular time zone or culture.

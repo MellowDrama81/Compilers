@@ -1,6 +1,7 @@
-using Mellow.Compilers;
+﻿using Mellow.Compilers;
 using Mellow.Script.External;
 using Mellow.Script.Values;
+using System.Text;
 
 namespace Mellow.Script.Tests
 {
@@ -120,6 +121,20 @@ namespace Mellow.Script.Tests
             Assert.Equal(NullValue.Instance, RunWith("{ return calc.NothingObject(); }", "calc", new Calculator()));
             Assert.Equal(NullValue.Instance, RunWith("{ return calc.Missing; }", "calc", new Calculator()));
             Assert.Equal(BooleanValue.True, RunWith("{ return calc.Nothing() == null; }", "calc", new Calculator()));
+        }
+
+        [Fact]
+        public void CallsDotNetMethodsAndProperties()
+        {
+            StringBuilder builder = new StringBuilder();
+            Context context = new Context();
+            context.Add("sb", ValueWrapper.Wrap(builder));
+
+            Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); sb.Capacity = 64; return sb.Length; }").Run(context);
+
+            Assert.Equal("hi 42", builder.ToString());
+            Assert.Equal(64, builder.Capacity);
+            Assert.Equal(new IntegerValue(5), context.Return);
         }
 
         [Fact]
