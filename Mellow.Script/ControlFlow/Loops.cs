@@ -123,21 +123,35 @@ namespace Mellow.Script.ControlFlow
         {
             // Variables declared in the initialiser are scoped to the loop.
             Context loopContext = new Context(context);
+            string[] perIteration = Array.Empty<string>();
             switch (Initialiser)
             {
-                case VariableDeclaration declaration: declaration.Execute(loopContext); break;
-                case IExpression expression: expression.Resolve(loopContext); break;
+                case VariableDeclaration declaration:
+                    if (declaration.IsLexical)
+                    {
+                        perIteration = declaration.Names.ToArray();
+                        VariableDeclaration.Hoist(loopContext, perIteration);
+                    }
+                    declaration.Execute(loopContext);
+                    break;
+                case IExpression expression:
+                    expression.Resolve(loopContext);
+                    break;
             }
 
-            while (Condition is null || Condition.Resolve(loopContext).AsBool())
+            // As in JavaScript, each iteration of a let or const loop gets its own copy of the loop's variables, made
+            // before the step runs, so a closure created in the body keeps that iteration's values. var's are shared.
+            Context iteration = perIteration.Length > 0 ? loopContext.CopyForIteration(perIteration) : loopContext;
+            while (Condition is null || Condition.Resolve(iteration).AsBool())
             {
-                Body.Run(loopContext);
-                if (LoopControl.ShouldExit(loopContext, labels))
+                Body.Run(iteration);
+                if (LoopControl.ShouldExit(iteration, labels))
                 {
-                    context.TakeInterruption(loopContext);
+                    context.TakeInterruption(iteration);
                     return;
                 }
-                Step?.Resolve(loopContext);
+                if (perIteration.Length > 0) iteration = iteration.CopyForIteration(perIteration);
+                Step?.Resolve(iteration);
             }
         }
     }

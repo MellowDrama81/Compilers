@@ -14,6 +14,8 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 | `SpreadTests.cs` | Spread in lists, calls and object literals: what can be spread, shallow copies, evaluation order, the `TypeError` for non-iterables, and literals in error messages |
 | `OperatorTests.cs` | `**` and `**=` (associativity, `-2 ** 2` rejected), `>>>` and `>>>=`, `++` and `--` (prefix, postfix, conversions, targets evaluated once, `a+++b`), `typeof`, `void`, `delete` (including through optional chains), `in`, the comma operator, and keywords as property names |
 | `DeclarationTests.cs` | `var` with several declarators (names and patterns), and `for` loops with any part left out |
+| `ScopeTests.cs` | `let` and `const`: block scope, the temporal dead zone, assigning to a constant by every operator, redeclaration, a fresh binding per iteration of `for (let ...)` (closures, labels, `continue`), and scope in `switch` |
+| `IterationTests.cs` | `for…of` over lists, strings (by code point), Maps and Sets, with declarations, existing targets and patterns, live lists, jumps and labels; `for…in` over objects, lists, strings and non-objects, with keys deleted or added during the loop; and the iterator protocol as spread, destructuring and the Map and Set constructors use it |
 | `DestructuringTests.cs` | Array and object patterns in declarations, assignments, parameters and catch clauses: holes, rest, nesting, defaults, iterables and primitives, errors; and default parameters |
 | `BuiltinTests.cs` | Built-in list, string and number methods, and the `Math`, `Number` and `Object` globals |
 | `RegexTests.cs` | Regular expressions: literals beside division, group numbering, flags and `lastIndex`, replacement patterns, `split`, the match timeout |

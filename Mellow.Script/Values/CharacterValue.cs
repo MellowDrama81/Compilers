@@ -6,8 +6,11 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Values
 {
-    public class CharacterValue : IValue, IEquatable<CharacterValue>
+    public class CharacterValue : IIterable, IEquatable<CharacterValue>
     {
+        /// <summary>Itself, as a one-character string.</summary>
+        public IEnumerable<IValue> Iterate() => new IValue[] { new StringValue(Value.ToString()) };
+
         public CharacterValue(char value)
         {
             Value = value;

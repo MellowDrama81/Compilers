@@ -6,8 +6,22 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Values
 {
-    public class StringValue : IValue, IEquatable<StringValue>
+    public class StringValue : IIterable, IEquatable<StringValue>
     {
+        /// <summary>
+        /// The characters as one-character strings. As in JavaScript, it steps through whole code points, so an emoji
+        /// stored as two UTF-16 halves is one item.
+        /// </summary>
+        public IEnumerable<IValue> Iterate()
+        {
+            for (int index = 0; index < Value.Length; index++)
+            {
+                int size = char.IsHighSurrogate(Value[index]) && index + 1 < Value.Length && char.IsLowSurrogate(Value[index + 1]) ? 2 : 1;
+                yield return new StringValue(Value.Substring(index, size));
+                index += size - 1;
+            }
+        }
+
         public StringValue(string value)
         {
             Value = value;

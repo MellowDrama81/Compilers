@@ -34,7 +34,7 @@ To keep a parsed program and run it several times, use `Interpreter.Parse` (or `
 
 Some things to know when hosting scripts:
 - **A parsed program can be reused and shared.** The syntax tree holds no state from a run, so one `Block` can run many times, including on many threads at once, each with its own `Context`.
-- **Only variables you add to the `Context` are shared.** After a run you can read them back (`context["result"]`). Variables the script declares with `var` belong to the program's block and aren't visible afterwards.
+- **Only variables you add to the `Context` are shared.** After a run you can read them back (`context["result"]`). Variables the script declares with `var`, `let` or `const` belong to the program's block and aren't visible afterwards.
 - **Scripts can be given their own time zone** with `DateValue.UseTimeZone` (see [Dates](#dates)).
 
 ## Language
@@ -58,13 +58,15 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 |---|---|
 | Block | `{ statements }` (may be empty). Each block is a new scope |
 | Expression | `expression;`, for example `a = 1;`, `f(x);` or `i++, j--;` |
-| Variable declaration | `var name;` or `var name = value;`, or a destructuring pattern: `var [a, b] = list;`, `var {x, y} = point;` (see [Destructuring](#destructuring)). Several at once are separated by commas, `var a = 1, b, [c, d] = pair;`, and each is declared in turn, so later initialisers can use earlier names |
+| Variable declaration | `var name;`, `let name = value;` or `const name = value;`, or a destructuring pattern: `let [a, b] = list;`, `const {x, y} = point;` (see [Destructuring](#destructuring)). Several at once are separated by commas, `let a = 1, b, [c, d] = pair;`, and each is declared in turn, so later initialisers can use earlier names. A `const` needs a value for every name, and can't be assigned again (see [Scope and functions](#scope-and-functions)) |
 | Return | `return value;` or `return;` |
 | Function declaration | `function name(a, b) { ... }` (no `;` needed). Hoisted: it can be called anywhere in its block. Parameters can have defaults and be patterns, and the last can be a rest parameter: `function name(a, b = 1, {c}, ...rest) { ... }` |
 | If | `if (condition) statement`, optionally followed by `else statement` |
 | While | `while (condition) statement` |
 | Do-while | `do statement while (condition);`. The body runs at least once, and `continue` skips to the condition check |
 | For | `for (initialiser; condition; step) statement`. Any of the three parts can be left out: `for (;;)` loops until a `break` or `return` |
+| For-of | `for (const item of items) statement`: once for each item of a list, string, Set or Map (see below) |
+| For-in | `for (const key in obj) statement`: once for each key of an object, or index of a list or string (see below) |
 | Break / continue | `break;` leaves the innermost loop or switch, and `continue;` skips to the next iteration of the innermost loop (in a `for`, the step still runs) |
 | Labels | `label: statement`, with `break label;` and `continue label;` (see below) |
 | Throw | `throw value;` (see [Exceptions](#exceptions)) |
@@ -73,7 +75,11 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 | Empty | `;` |
 
 - In `if (a) if (b) x; else y;` the `else` belongs to the inner `if`, as in C and JavaScript. The grammar enforces this with `IClosedBlock`/`IOpenBlock`, so the parse isn't ambiguous.
-- A `for` loop's initialiser is a `var` declaration (`var i = 0, n = list.length`) or any expression. Variables declared in it are scoped to the loop. Without a condition, the loop runs until a `break` or `return`.
+- A `for` loop's initialiser is a declaration (`let i = 0, n = list.length`) or any expression. Variables declared in it are scoped to the loop. Without a condition, the loop runs until a `break` or `return`.
+- **With `let` or `const`, each iteration of a `for` loop gets its own copy of the loop variables**, as in JavaScript, so closures made in the body keep that iteration's values: `for (let i = 0; i < 3; i++) fs.push(function() { return i; })` gives functions returning 0, 1 and 2. The copy is made after the body and before the step, so changes made in the body carry over. With `var`, the iterations share one variable, so the same functions would all return 3.
+- **`for…of`** steps through anything iterable: a list's elements, a string's characters (whole code points, so an emoji is one), a Set's values, or a Map's `[key, value]` pairs, so `for (const [key, value] of map)` works. A list is read live, as in JavaScript: items the body pushes are visited too. Anything else is a `TypeError`: `o is not iterable, so it can't be looped over with for…of`.
+- **`for…in`** visits an object's keys, its own in the order they were added and then its prototype's, or a list's or string's indexes. Keys are always strings, so `for (const i in [7, 8])` gives `"0"` and `"1"`. A key deleted before its turn is skipped, one added during the loop isn't visited, and `null`, `undefined`, numbers, Maps and Sets have no keys, so the loop doesn't run.
+- **The left side of `for…of` and `for…in`** is a declaration without a value (`const x`, `let [a, b]`, `var {name}`), which declares new names for each iteration, or an existing variable, property, element or pattern (`x`, `obj.last`, `[a, b]`), which is assigned each item. `of` is only a keyword here, so it can still be used as a name.
 - Unlabelled `break` and `continue` affect the innermost loop. `break` also leaves a switch, while `continue` passes through it to the enclosing loop. Using either outside a loop throws `'break' outside a loop` (or `'continue'`). That includes inside a function called from a loop: a jump never crosses a function boundary.
 - `return` exits all enclosing loops.
 
@@ -248,7 +254,7 @@ var defaults = {color: "red", size: 1};
 ```
 
 `...` spreads a value in place, as in JavaScript:
-- **In a list or a call's arguments**, it inserts the items of a list, the characters of a string (as one-character strings), the values of a Set, or the `[key, value]` pairs of a Map. Spreading anything else is a `TypeError`: `5 is not iterable, so it can't be spread`.
+- **In a list or a call's arguments**, it inserts the items of anything iterable, as `for…of` sees them: the items of a list, the characters of a string (as one-character strings, by whole code point), the values of a Set, or the `[key, value]` pairs of a Map. Spreading anything else is a `TypeError`: `5 is not iterable, so it can't be spread`.
 - **In an object literal**, it copies the own properties of an object or error, or the elements of a list or string under their indexes (`{...[7, 8]}` is `{0: 7, 1: 8}`). Anything else, including `null`, `undefined`, Maps and Sets, copies nothing. A later property with the same key replaces an earlier one, so `{...defaults, ...options}` lets `options` win.
 - Items are evaluated left to right, and the copy is shallow: `[...a]` is a new list, but objects inside it are shared.
 - Combined with a rest parameter, `function f(...args) { return g(...args); }` passes its arguments on.
@@ -267,8 +273,8 @@ function area({width, height = width}) { return width * height; }
 try { risky(); } catch ({message}) { log.push(message); }
 ```
 
-Destructuring works as in JavaScript, in `var` declarations, assignments, function parameters and catch clauses:
-- **Array patterns** take a list's elements in order, or the items of a string, Set or Map, as for [spread](#spread). Missing items are `undefined`. Leave a gap to skip one (`[, b]`), and end with `...rest` for the remaining items as a list.
+Destructuring works as in JavaScript, in `var`, `let` and `const` declarations, assignments, `for…of` and `for…in` loops, function parameters and catch clauses:
+- **Array patterns** take a list's elements in order, or the items of a string, Set or Map, as for [spread](#spread). Items are taken one at a time, and only as many as the pattern needs. Missing items are `undefined`. Leave a gap to skip one (`[, b]`), and end with `...rest` for the remaining items as a list.
 - **Object patterns** take properties by name: `{a}` is short for `{a: a}`, and `{a: x}` puts property `a` in `x`. Keys can be names, strings or integers. `...rest` collects the own properties that weren't named into a new object. Any value but `null` and `undefined` can be destructured, so `var {length} = "abc"` works.
 - **Defaults** (`= value`) are used when the value is `undefined`, and are only evaluated then.
 - **Patterns nest:** `var {a: [x, {y}]} = ...`.
@@ -431,13 +437,13 @@ seen.values();                      // [3, 1, 2]: duplicates dropped, first-seen
 
 | Type | Created from | Methods |
 |---|---|---|
-| `Map` | Nothing, a list of `[key, value]` pairs, another Map, or an object's properties | `get`, `set` (returns the map, so calls chain), `has`, `delete`, `clear`, `forEach`, `keys`, `values`, `entries`, and `size` |
-| `Set` | Nothing, a list, another Set, a Map (its pairs), or text (its characters) | `add` (returns the set), `has`, `delete`, `clear`, `forEach`, `values`, `keys`, `entries`, and `size` |
+| `Map` | Nothing, anything iterable that gives `[key, value]` pairs (a list or a Set of them, or another Map), or an object's properties | `get`, `set` (returns the map, so calls chain), `has`, `delete`, `clear`, `forEach`, `keys`, `values`, `entries`, and `size` |
+| `Set` | Nothing, or anything iterable: a list, another Set, a Map (its pairs), or text (its characters) | `add` (returns the set), `has`, `delete`, `clear`, `forEach`, `values`, `keys`, `entries`, and `size` |
 
 - **Order:** entries and values keep the order they were added. Setting an existing key keeps its place.
 - **Keys** compare like `===`, except that `NaN` equals `NaN`. So `1` and `1.0` are one key, `"1"` is another, and objects are only equal to themselves. A character is the same key as the one-letter string.
 - **Callbacks:** `forEach` calls back with `(value, key, collection)`. A Set passes each value as both value and key.
-- **`keys()`, `values()` and `entries()`** return lists rather than iterators, since the language has no iterators.
+- **`keys()`, `values()` and `entries()`** return lists rather than iterators. A Map or Set can be looped over directly with `for…of`.
 - **Entries aren't properties.** `map.x = 1` is an error (use `set`), and `Object.keys(map)` is `[]`. `Object.fromEntries(map)` turns a Map into an object.
 - **JSON** writes them in their natural shapes rather than as JavaScript's `{}` (see [JSON](#json)).
 
@@ -573,7 +579,7 @@ return data.tags.length;                     // 2
 
 ### Identifiers and keywords
 
-Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null`, `undefined`, `typeof`, `void`, `delete` and `in` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)). Property names are different: after `.`, and before `:` in an object literal or pattern, any word will do, as in JavaScript, so `map.delete(key)` and `{default: 1}` work.
+Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `let`, `const`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null`, `undefined`, `typeof`, `void`, `delete` and `in` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)). Property names are different: after `.`, and before `:` in an object literal or pattern, any word will do, as in JavaScript, so `map.delete(key)` and `{default: 1}` work.
 
 Keywords are only recognised as whole words, so names that start with one are fine: `variable`, `returnValue`, `elsewhere` and `breakout` are ordinary names, not `var iable` or `return Value`. A keyword needs no space before punctuation: `return(x)`, `if(x)`, `else{`, `case"a":` and `throw(e)` all work. Nor can a keyword start straight after a letter or digit, so `Math.asin(1)` isn't `Math.as in (1)`. (The grammar uses the library's `[Keyword]` attribute for this.)
 
@@ -581,7 +587,10 @@ Keywords are only recognised as whole words, so names that start with one are fi
 
 - Each `Block` creates a new `Context` whose parent is the enclosing one. Lookups walk up the chain, then fall back to the [built-in globals](#numbers-math-and-object). Looking up an unknown name gives `undefined`.
 - **Function declarations are hoisted** to the start of their block, as in JavaScript. Code can call a function declared further down, and functions can call each other (mutual recursion). They're scoped to their block, and declaring the same name twice in one block is an error.
-- **Closures share variables, they don't copy them.** Functions created in a loop all see the loop variable's final value, as with JavaScript's `var`. To capture each value, pass it through a function: `(function(j) { return function() { return j; }; })(i)`.
+- **`var`, `let` and `const` are all scoped to their block.** Unlike JavaScript, `var` isn't hoisted to the enclosing function: it behaves like `let`, except that it has no temporal dead zone and a `for (var ...)` loop's iterations share it.
+- **`let` and `const` have a temporal dead zone.** Their names exist from the start of the block, so a function in the block can use one declared further down once it has been declared. Using one before its declaration has run is a `ReferenceError`, `Cannot access 'x' before initialization`, even if an outer scope has a variable of the same name.
+- **`const` can't be assigned again**, by `=`, a compound assignment, `++`/`--` or destructuring: that's a `TypeError`, `Assignment to constant variable 'x'`. The value it holds can still change, so `const list = []; list.push(1)` is fine.
+- **Closures share variables, they don't copy them.** A function sees the variable's current value when it runs, not the one it had when the function was made. The exception is a loop with `let` or `const`, where [each iteration has its own variables](#statements).
 - **`this`** is the object a function was called on (`o.f()`). Calling a method on its own (`var g = o.f; g()`) leaves `this` as `undefined`.
 - Assigning to an undeclared name throws `"<name> does not exist"`, and declaring a name twice in one scope throws `"<name> already declared"`.
 - `return` stops every enclosing block and loop, and stores the value in `Context.Return`. A pending `break` or `continue` is held in `Context.Jump` the same way, until a loop consumes it.
@@ -608,11 +617,12 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 | `DateValue` | A date: milliseconds since 1970 UTC, or NaN when invalid. Prints like JavaScript's `toString()` |
 | `ErrorValue` | An error object, from `Error(...)` or a caught runtime or .NET error. Prints as `Error: message` |
 | `MapValue`, `SetValue` | A Map or Set. Print as `Map(2) {"a" => 1, "b" => 2}` and `Set(2) {1, 2}` |
+| `IIterable` | The iterator protocol: `Iterate()` gives the items that `for…of`, spread and array destructuring step through. `ListValue`, `StringValue`, `CharacterValue`, `MapValue` and `SetValue` implement it; implement it on your own value type to make it iterable |
 | `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`) |
 | `NativeFunction` | A function implemented in C#. Wrap a `Func<IValue, IReadOnlyList<IValue>, IValue>` (this, arguments) to give scripts your own functions |
 | `BaseValue` | Base class for values with a prototype chain. Missing keys are looked up on `Prototype` |
 
-`Context` holds variables (`context["name"]`, `context.Add(name, value)`), the parent scope, the current `this` value and the `Return` value.
+`Context` holds variables (`context["name"]`, `context.Add(name, value)`), the parent scope, the current `this` value and the `Return` value. `MakeConstant(name)` makes a variable read-only, as `const` does, so a host can give scripts values they can't reassign.
 
 ## Calling C# from scripts (`External`)
 
@@ -654,13 +664,13 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`, and the pieces of a template literal), comments and the `Gap` skipped between tokens, and the keyword list |
 | `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IPostfix.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
 | `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
-| `ControlFlow/` | `if`/`else`, `while`, `do`/`while`, `for`, `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
+| `ControlFlow/` | `if`/`else`, `while`, `do`/`while`, `for`, `for…of`/`for…in` (`ForEach.cs`), `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
 | `ScriptException.cs` | The exception an uncaught `throw` raises, and the conversion of .NET exceptions to error objects |
 | `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs`, `TaggedTemplate.cs`, `Spread.cs`, `Parameters.cs`, `Destructuring.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
 | `Operators/` | Operator nodes, one folder per kind, plus `CommaOperation.cs`, `KeywordOperations.cs` (`typeof`, `void`, `delete`, `in`) and `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function, array, object, regular expression and template literals |
-| `Values/` | Runtime value types, including `NativeFunction` for functions written in C# |
+| `Values/` | Runtime value types, including `NativeFunction` for functions written in C#, and `IIterable.cs`, the iterator protocol |
 | `Builtins/` | Built-in list, string, number, regular expression and date methods, Map and Set, and the `Math`, `Number`, `Object`, `JSON`, `RegExp` and `Date` globals |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
 | `Context.cs` | Variable scope and return state |

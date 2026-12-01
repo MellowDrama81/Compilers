@@ -26,9 +26,15 @@ namespace Mellow.Script
         public Token Right { get; }
         public IReadOnlyCollection<IBlock> Children { get; }
 
+        /// <summary>The <c>let</c> and <c>const</c> names declared directly in this block, worked out on first use.</summary>
+        private string[]? lexicalNames;
+
         public void Run(Context context)
         {
             Context innerContext = new Context(context);
+
+            // let and const names exist, uninitialised, from the start of the block (their temporal dead zone).
+            VariableDeclaration.Hoist(innerContext, lexicalNames ??= VariableDeclaration.LexicalNames(Children));
 
             // Function declarations are hoisted, as in JavaScript: they're created when the block starts, so code can
             // call a function declared further down, and two functions can call each other.

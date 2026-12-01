@@ -36,9 +36,12 @@ namespace Mellow.Script.Values
     /// A JavaScript-style <c>Map</c>: entries keyed by any value, kept in the order they were added. Created by
     /// <c>Map()</c>; its methods are in <see cref="Builtins.CollectionMethods"/>.
     /// </summary>
-    public class MapValue : IValue
+    public class MapValue : IIterable
     {
         public MapValue() { }
+
+        /// <summary>The <c>[key, value]</c> pairs, from a snapshot taken when iteration starts.</summary>
+        public IEnumerable<IValue> Iterate() => Entries.ToArray().Select(entry => (IValue)new ListValue(new[] { entry.Key, entry.Value }));
 
         public MapValue(IEnumerable<KeyValuePair<IValue, IValue>> entries)
         {
@@ -69,9 +72,12 @@ namespace Mellow.Script.Values
     /// A JavaScript-style <c>Set</c>: distinct values, kept in the order they were added. Created by <c>Set()</c>; its
     /// methods are in <see cref="Builtins.CollectionMethods"/>.
     /// </summary>
-    public class SetValue : IValue
+    public class SetValue : IIterable
     {
         public SetValue() { }
+
+        /// <summary>The values, from a snapshot taken when iteration starts.</summary>
+        public IEnumerable<IValue> Iterate() => items.Keys.ToArray();
 
         public SetValue(IEnumerable<IValue> items)
         {

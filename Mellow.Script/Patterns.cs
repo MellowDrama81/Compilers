@@ -119,7 +119,7 @@ namespace Mellow.Script
         /// </summary>
         public static readonly string[] Keywords =
         {
-            "var", "function", "return", "if", "else", "while", "do", "for", "break", "continue",
+            "var", "let", "const", "function", "return", "if", "else", "while", "do", "for", "break", "continue",
             "try", "catch", "finally", "throw", "switch", "case", "default",
             "true", "false", "null", "undefined",
             "typeof", "void", "delete", "in",

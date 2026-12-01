@@ -37,12 +37,24 @@ namespace Mellow.Script
         /// Map's pairs, as for spread) in order, with <c>undefined</c> for any missing. A <c>null</c> element is a hole,
         /// which skips an item.
         /// </summary>
+        /// <remarks>
+        /// As in JavaScript, items are taken one at a time through the iterator protocol, each just before its element
+        /// receives it, and only as many as the pattern needs: without a rest element, the others are never produced.
+        /// </remarks>
         public static void Array(Context context, IValue value, IReadOnlyList<PatternElement?> elements, PatternElement? rest)
         {
-            IValue[] items = Spread.Items(value, ValueFormatter.FormatNested(value), "destructured").ToArray();
-            for (int index = 0; index < elements.Count; index++)
-                elements[index]?.Receive(context, index < items.Length ? items[index] : UndefinedValue.Instance);
-            rest?.Receive(context, new ListValue(items.Skip(elements.Count)));
+            using IEnumerator<IValue> items = Iteration.Values(value, ValueFormatter.FormatNested(value), "destructured").GetEnumerator();
+            bool more = true;
+            foreach (PatternElement? element in elements)
+            {
+                more = more && items.MoveNext();
+                element?.Receive(context, more ? items.Current : UndefinedValue.Instance);
+            }
+
+            if (rest is null) return;
+            List<IValue> remaining = new List<IValue>();
+            while (more && items.MoveNext()) remaining.Add(items.Current);
+            rest.Receive(context, new ListValue(remaining));
         }
 
         /// <summary>

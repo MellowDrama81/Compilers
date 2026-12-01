@@ -47,19 +47,11 @@ namespace Mellow.Script
     public static class Spread
     {
         /// <summary>
-        /// The items a spread in a call or array literal inserts: a list's elements, a string's characters (as
-        /// one-character strings), a Set's values, or a Map's <c>[key, value]</c> pairs. Anything else isn't iterable,
-        /// which is a <c>TypeError</c>.
+        /// The items a spread in a call or array literal inserts, through the iterator protocol (<see cref="IIterable"/>):
+        /// a list's elements, a string's characters (as one-character strings), a Set's values, or a Map's
+        /// <c>[key, value]</c> pairs. Anything else isn't iterable, which is a <c>TypeError</c>.
         /// </summary>
-        public static IEnumerable<IValue> Items(IValue value, object source, string use = "spread") => value switch
-        {
-            ListValue list => list.Items.ToArray(),
-            StringValue text => text.Value.Select(character => (IValue)new StringValue(character.ToString())).ToArray(),
-            CharacterValue character => new IValue[] { new StringValue(character.Value.ToString()) },
-            SetValue set => set.Items.ToArray(),
-            MapValue map => map.Entries.Select(entry => (IValue)new ListValue(new[] { entry.Key, entry.Value })).ToArray(),
-            _ => throw new ScriptException(new ErrorValue("TypeError", $"{source} is not iterable, so it can't be {use}")),
-        };
+        public static IEnumerable<IValue> Items(IValue value, object source, string use = "spread") => Iteration.Values(value, source, use);
 
         /// <summary>
         /// The properties a spread in an object literal copies: an object's or error's own properties, or a list's or

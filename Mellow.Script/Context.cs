@@ -28,8 +28,12 @@ namespace Mellow.Script
             {
                 if (key == "this" && ThisValue is not UndefinedValue) return ThisValue;
 
-                if(variables.TryGetValue(key, out IValue? value)) return value;
-                
+                if (variables.TryGetValue(key, out IValue? value))
+                {
+                    if (uninitialised is not null && uninitialised.Contains(key)) throw NotInitialised(key);
+                    return value;
+                }
+
                 if (ThisValue is not UndefinedValue)
                 {
                     value = ThisValue[new StringValue(key)];
@@ -46,6 +50,9 @@ namespace Mellow.Script
             {
                 if (variables.ContainsKey(key))
                 {
+                    if (uninitialised is not null && uninitialised.Contains(key)) throw NotInitialised(key);
+                    if (constants is not null && constants.Contains(key))
+                        throw new ScriptException(new ErrorValue("TypeError", $"Assignment to constant variable '{key}'"));
                     variables[key] = value;
                 }
                 else if (Parent is null)
@@ -63,11 +70,61 @@ namespace Mellow.Script
 
         public ICollection<string> Keys => variables.Keys;
 
+        /// <summary>Names declared by <c>let</c> or <c>const</c> whose declaration hasn't run yet (see <see cref="Hoist"/>).</summary>
+        private HashSet<string>? uninitialised;
+
+        /// <summary>Names declared by <c>const</c>, which can't be assigned.</summary>
+        private HashSet<string>? constants;
+
+        /// <summary>
+        /// Declares a name, or initialises one that <see cref="Hoist"/> declared. A name already declared and initialised
+        /// in this scope is an error.
+        /// </summary>
         public void Add(string key, IValue value)
         {
-            if (variables.ContainsKey(key)) throw new Exception($"{key} already declared");
+            if (variables.ContainsKey(key))
+            {
+                if (uninitialised is null || !uninitialised.Remove(key)) throw new Exception($"{key} already declared");
+                variables[key] = value;
+                return;
+            }
             variables.Add(key, value);
         }
+
+        /// <summary>
+        /// Declares a <c>let</c> or <c>const</c> name at the start of its block, before its declaration runs: the temporal
+        /// dead zone. Until <see cref="Add"/> initialises it, using it is a <c>ReferenceError</c>, so it hides any outer
+        /// name of the same name for the whole block, as in JavaScript.
+        /// </summary>
+        public void Hoist(string key)
+        {
+            if (variables.ContainsKey(key)) throw new Exception($"{key} already declared");
+            variables.Add(key, UndefinedValue.Instance);
+            (uninitialised ??= new HashSet<string>()).Add(key);
+        }
+
+        /// <summary>Makes a name declared in this scope read-only, as <c>const</c> does.</summary>
+        public void MakeConstant(string key) => (constants ??= new HashSet<string>()).Add(key);
+
+        /// <summary>
+        /// A new scope beside this one (with the same parent) holding copies of <paramref name="names"/>: the fresh
+        /// bindings a <c>for (let ...)</c> loop gives each iteration, so closures made in different iterations don't
+        /// share a variable.
+        /// </summary>
+        public Context CopyForIteration(IReadOnlyCollection<string> names)
+        {
+            Context copy = new Context(Parent, ThisValue);
+            foreach (string name in names)
+            {
+                copy.variables.Add(name, variables[name]);
+                if (uninitialised is not null && uninitialised.Contains(name)) (copy.uninitialised ??= new HashSet<string>()).Add(name);
+                if (constants is not null && constants.Contains(name)) copy.MakeConstant(name);
+            }
+            return copy;
+        }
+
+        private static ScriptException NotInitialised(string key) =>
+            new ScriptException(new ErrorValue("ReferenceError", $"Cannot access '{key}' before initialization"));
                 
         public bool Remove(string key) => variables.Remove(key);
 

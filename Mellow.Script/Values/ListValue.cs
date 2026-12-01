@@ -6,8 +6,17 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script.Values
 {
-    public class ListValue : IValue
+    public class ListValue : IIterable
     {
+        /// <summary>
+        /// The elements, read live by index as in JavaScript: elements added during a <c>for…of</c> are visited, and
+        /// removing elements ends the loop sooner.
+        /// </summary>
+        public IEnumerable<IValue> Iterate()
+        {
+            for (int index = 0; index < values.Count; index++) yield return values[index];
+        }
+
         private readonly List<IValue> values = new List<IValue>();
 
         /// <summary>

@@ -52,7 +52,8 @@ namespace Mellow.Script.Builtins
             UndefinedValue or NullValue => new MapValue(),
             MapValue other => new MapValue(other.Entries),
             ObjectValue obj => new MapValue(obj.OwnProperties),
-            ListValue list => new MapValue(list.Items.Select(ToEntry)),
+            // Any other iterable of [key, value] pairs, such as a list or a Set.
+            IIterable pairs and not StringValue and not CharacterValue => new MapValue(pairs.Iterate().Select(ToEntry)),
             IValue other => throw new Exception($"Map expects a list of [key, value] pairs, not {other}"),
         });
 
@@ -104,16 +105,13 @@ namespace Mellow.Script.Builtins
         public static IEnumerable<string> SetMethodNames => setMethods.Keys;
 
         /// <summary>
-        /// <c>Set()</c>, or <c>Set(items)</c> from a list, another Set (a copy), a Map (its [key, value] pairs) or text
-        /// (its characters, as one-character strings). Duplicates are dropped.
+        /// <c>Set()</c>, or <c>Set(items)</c> from anything iterable: a list, another Set (a copy), a Map (its [key, value]
+        /// pairs) or text (its characters, as one-character strings). Duplicates are dropped.
         /// </summary>
         internal static NativeFunction SetConstructor { get; } = new NativeFunction("Set", (thisValue, args) => Arguments.Get(args, 0) switch
         {
             UndefinedValue or NullValue => new SetValue(),
-            SetValue other => new SetValue(other.Items),
-            MapValue map => new SetValue(map.Entries.Select(Pair)),
-            ListValue list => new SetValue(list.Items),
-            StringValue text => new SetValue(text.Value.Select(character => (IValue)new StringValue(character.ToString()))),
+            IIterable items => new SetValue(items.Iterate()),
             IValue other => throw new Exception($"Set expects a list, not {other}"),
         });
 
