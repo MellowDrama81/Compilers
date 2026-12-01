@@ -62,6 +62,10 @@ namespace Mellow.Script.Tests
             ("{ var returnx = 5; returnx; return returnx; }", "5"),
             ("{ var x = 1; if (x) {} elsex = 2; }", "ERROR elsex does not exist"),
             ("{ var breakout = 1; for (var i = 0; i < 2; i += 1) { breakout; } return breakout; }", "1"),
+            // declaring without a value
+            ("{ var x; return x; }", "undefined"),
+            ("{ var x; x = 3; return x; }", "3"),
+            ("{ var x; var x; }", "ERROR x already declared"),
         };
 
         public static IEnumerable<object[]> Programs => Cases(programs);

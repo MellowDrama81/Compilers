@@ -135,6 +135,19 @@ namespace Mellow.Script.Tests
             ("[NaN].indexOf(NaN)", "-1"),
             ("[NaN].includes(NaN)", "true"),
             ("[\"1\"].includes(1)", "false"),
+            // characters compare as one-character strings; objects on either side of ==; joining lists and objects
+            ("'a' < 'b'", "true"),
+            ("'b' < 'a'", "false"),
+            ("'a' < \"b\"", "true"),
+            ("\"abc\"[0] < \"abc\"[1]", "true"),
+            ("'a' >= \"a\"", "true"),
+            ("\"1,2\" == [1, 2]", "true"),
+            ("1 == [1]", "true"),
+            ("null == {}", "false"),
+            ("\"[object Object]\" == {}", "true"),
+            ("[1] + 1", "[1]1"),
+            ("{a: 1} + 1", "{a: 1}1"),
+            ("1 + [2]", "1[2]"),
         };
 
         private static readonly (string Source, string Expected)[] programs =

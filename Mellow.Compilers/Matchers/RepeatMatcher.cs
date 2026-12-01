@@ -20,11 +20,6 @@ namespace Mellow.Compilers.Matchers
         public bool Complete => false;
         public bool Valid => true;
 
-        private IEnumerable<IMatcher> ExpandResult(IMatcher matcher)
-        {
-            yield return matcher;
-            yield return SequenceMatcher.Create(matcher, this);
-        } 
 
         public IMatcher Write(char character)
         {

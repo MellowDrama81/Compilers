@@ -148,5 +148,68 @@ namespace Mellow.Script.Tests
             Assert.Equal("[3, 10]", result.ToString());
             Assert.Equal(1, original.X);
         }
+
+        private class Values
+        {
+            public double Double => 1.5;
+            public float Float => 0.5f;
+            public bool Bool => true;
+            public char Char => 'c';
+            public byte Byte => 200;
+            public sbyte SByte => -5;
+            public short Short => -300;
+            public ushort UShort => 60000;
+            public uint UInt => 4000000000;
+            public int Int => 7;
+
+            // What .NET receives for each script value passed as an object.
+            public string Describe(object? value) => value?.GetType().Name ?? "null";
+
+            public override string ToString() => "the values";
+        }
+
+        [Fact]
+        public void DotNetPrimitivesBecomeScriptValues()
+        {
+            IValue result = RunWith(
+                "{ return [v.Double + 1, v.Float, v.Bool && true, v.Char, v.Byte + v.SByte, v.Short, v.UShort, v.UInt, v.Int * 2]; }",
+                "v", new Values());
+            Assert.Equal("[2.5, 0.5, true, 'c', 195, -300, 60000, 4000000000, 14]", result.ToString());
+        }
+
+        [Fact]
+        public void ScriptValuesBecomeDotNetValues()
+        {
+            IValue result = RunWith(
+                "{ return [v.Describe(1), v.Describe(1.5), v.Describe(\"abc\"[0]), v.Describe(true), v.Describe(\"s\"), v.Describe(null), v.Describe(v)]; }",
+                "v", new Values());
+            Assert.Equal("[\"Int64\", \"Double\", \"Char\", \"Boolean\", \"String\", \"null\", \"Values\"]", result.ToString());
+        }
+
+        [Fact]
+        public void DotNetObjectsCompareAndIndexLikeObjects()
+        {
+            // == converts a .NET object to its ToString() when compared with text; indexing by number finds nothing.
+            Assert.Equal(BooleanValue.True, RunWith("{ return v == \"the values\"; }", "v", new Values()));
+            Assert.Equal(UndefinedValue.Instance, RunWith("{ return v[0]; }", "v", new Values()));
+            Exception unsettable = Assert.ThrowsAny<Exception>(() => RunWith("{ v[0] = 1; }", "v", new Values()));
+            Assert.Equal("Can't set index 0 on ObjectWrapper", unsettable.Message);
+            Exception missing = Assert.ThrowsAny<Exception>(() => RunWith("{ v.Nope = 1; }", "v", new Values()));
+            Assert.Equal("'Values' has no property 'Nope'", missing.Message);
+        }
+
+        [Fact]
+        public void HostsCanBuildValuesAndListTheBuiltIns()
+        {
+            Context context = ContextWith(("items", new ListValue()));
+            Assert.Equal(new IntegerValue(2), Interpreter.Run("{ items.push(1, 2); return items.length; }", context));
+
+            Assert.Contains("Math", Mellow.Script.Builtins.Globals.Names);
+            Assert.Contains("push", Mellow.Script.Builtins.ArrayMethods.Names);
+            Assert.Contains("padStart", Mellow.Script.Builtins.StringMethods.Names);
+            Assert.Contains("toFixed", Mellow.Script.Builtins.NumberMethods.Names);
+            Assert.Contains("exec", Mellow.Script.Builtins.RegexMethods.Names);
+            Assert.Contains("toISOString", Mellow.Script.Builtins.DateMethods.Names);
+        }
     }
 }

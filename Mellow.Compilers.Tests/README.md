@@ -23,6 +23,25 @@ The larger Mellow.Script grammar in [Mellow.Script.Tests](../Mellow.Script.Tests
 dotnet test Mellow.Compilers.Tests
 ```
 
+## Measuring coverage
+
+Both test projects collect coverage with coverlet:
+
+```powershell
+dotnet test Mellow.Compilers.sln --collect:"XPlat Code Coverage" --results-directory coverage
+```
+
+This writes one `coverage.cobertura.xml` per test project. Mellow.Compilers is exercised by both, so merge the two reports before reading the library's figures. Note that their file paths are relative to different source folders (each report's `<source>`).
+
+At the last measurement (December 2026), with the reports merged:
+
+| Assembly | Lines | Branches |
+|---|---|---|
+| Mellow.Compilers | 94.4% | 88.2% |
+| Mellow.Script | 94.6% | 87.6% |
+
+What's left uncovered is mostly small `Equals` overloads, indexers on primitive values, and defensive fallbacks. Coverage only shows code was run, not that every combination of inputs is right; the fuzz tests help with that.
+
 ## Adding tests
 
 Grammar classes can be declared right in the test file. The parser finds `[Nonterminal]` types in any loaded assembly, including this one:

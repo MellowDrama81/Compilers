@@ -143,5 +143,33 @@ namespace Mellow.Script.Tests
             public string Describe(DateTime date) => date.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
             public int Year(DateTimeOffset date) => date.Year;
         }
+
+        [Fact]
+        public void FormatsWithACulture()
+        {
+            // The toLocale... methods use a .NET culture: one named in the call, or the host's current one.
+            // (Newer ICU versions put a narrow no-break space before AM/PM, so spaces are normalised.)
+            string Format(string expression)
+            {
+                using (DateValue.UseTimeZone(TimeZoneInfo.Utc))
+                    return (Interpreter.Evaluate(expression).ToString() ?? "").Replace('\u202F', ' ');
+            }
+
+            Assert.Equal("1/2/2026", Format("Date(Date.UTC(2026, 0, 2, 3, 4, 5)).toLocaleDateString(\"en-US\")"));
+            Assert.Equal("3:04:05 AM", Format("Date(Date.UTC(2026, 0, 2, 3, 4, 5)).toLocaleTimeString(\"en-US\")"));
+            Assert.Equal("1/2/2026 3:04:05 AM", Format("Date(Date.UTC(2026, 0, 2, 3, 4, 5)).toLocaleString(\"en-US\")"));
+            Assert.Equal("Invalid Date", Format("Date(\"bad\").toLocaleString()"));
+
+            System.Globalization.CultureInfo original = System.Globalization.CultureInfo.CurrentCulture;
+            try
+            {
+                System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+                Assert.Equal("02.01.2026", Format("Date(Date.UTC(2026, 0, 2)).toLocaleDateString()"));
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = original;
+            }
+        }
     }
 }

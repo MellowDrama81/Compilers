@@ -15,7 +15,7 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 | `JsonTests.cs` | `JSON.parse` and `JSON.stringify`: formatting, replacers, revivers, cycles, .NET objects |
 | `ErrorTests.cs` | `throw`, `try`/`catch`/`finally` and their interaction with `return` and loops, `Error` and its subtypes, rethrown .NET exceptions |
 | `CommentTests.cs` | Comments in every kind of position, commented-out code never running, look-alikes, the trailing newline a final line comment needs |
-| `HostTests.cs` | Hosting: running a parsed program many times and on many threads at once, sharing variables with the host, `Evaluate` with a context, and interop edge cases (wrong argument counts, `params`, `null` results, structs) |
+| `HostTests.cs` | Hosting: running a parsed program many times and on many threads at once, sharing variables with the host, `Evaluate` with a context, building values and listing the built-ins, and interop edge cases (wrong argument counts, `params`, `null` results, structs, every .NET primitive type in both directions) |
 | `TimeZoneTests.cs` | Dates across daylight saving changes in New York and Sydney (skipped and repeated hours, 23- and 25-hour days, offsets and zone names), using `DateValue.UseTimeZone`, plus how that setting is scoped |
 | `PrecedenceFuzzTests.cs` | 400 random expressions over all 14 precedence levels, printed with as few brackets as precedence allows, checked against evaluating their trees directly. Checked by making `-` right-associative, which it catches |
 | `JsonFuzzTests.cs` | 300 random nested values (awkward strings, any finite double) round-tripped through `JSON.stringify` and `JSON.parse`, validated by .NET's JSON parser and checked for stable output; and 20,000 random doubles formatted and read back exactly. Checked by formatting with too few digits, which it catches |
@@ -27,6 +27,25 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 ```powershell
 dotnet test Mellow.Script.Tests
 ```
+
+## Measuring coverage
+
+Both test projects collect coverage with coverlet:
+
+```powershell
+dotnet test Mellow.Compilers.sln --collect:"XPlat Code Coverage" --results-directory coverage
+```
+
+This writes one `coverage.cobertura.xml` per test project. Mellow.Compilers is exercised by both, so merge the two reports before reading the library's figures. Note that their file paths are relative to different source folders (each report's `<source>`).
+
+At the last measurement (December 2026), with the reports merged:
+
+| Assembly | Lines | Branches |
+|---|---|---|
+| Mellow.Compilers | 94.4% | 88.2% |
+| Mellow.Script | 94.6% | 87.6% |
+
+What's left uncovered is mostly small `Equals` overloads, indexers on primitive values, and defensive fallbacks. Coverage only shows code was run, not that every combination of inputs is right; the fuzz tests help with that.
 
 ## Writing tests
 

@@ -163,7 +163,7 @@ This is the same order as C and JavaScript.
   - `true == 1` is true: booleans compare as 1/0;
   - `[1, 2] == "1,2"` is true: an object compared with text or a number is first converted to text.
 
-  `NaN` equals nothing, not even itself. Objects, lists, functions and dates are only equal to themselves, so compare dates with `getTime()`. A character compares as a one-letter string (`"abc"[0] === "a"`).
+  `NaN` equals nothing, not even itself. Objects, lists, functions and dates are only equal to themselves, so compare dates with `getTime()`. A character compares as a one-letter string, in equality and in `<` and `>` (`"abc"[0] === "a"`, `'a' < "b"`).
 - `<`, `>`, `<=` and `>=` work on numbers, strings (ordinal) and characters.
 - Truthiness: `false`, `0`, `NaN`, `""`, `null` and `undefined` are falsy. Everything else is truthy.
 - The runtime rules live in [Operators/Operations.cs](Operators/Operations.cs).

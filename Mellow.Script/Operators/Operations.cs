@@ -211,6 +211,9 @@ namespace Mellow.Script.Operators
 
         internal static int Compare(IValue left, IValue right)
         {
+            // Characters compare as one-character strings, so 'a' < "b", as they do for ==.
+            left = Normalise(left);
+            right = Normalise(right);
             left = ToNumeric(left);
             right = ToNumeric(right);
 
@@ -223,8 +226,6 @@ namespace Mellow.Script.Operators
             if (left is StringValue stringLeft && right is StringValue stringRight)
                 return string.CompareOrdinal(stringLeft.Value, stringRight.Value);
 
-            if (left is CharacterValue characterLeft && right is CharacterValue characterRight)
-                return characterLeft.Value.CompareTo(characterRight.Value);
 
             throw new Exception($"Cannot compare {left} and {right}");
         }

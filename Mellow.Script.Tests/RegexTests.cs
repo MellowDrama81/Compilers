@@ -84,6 +84,15 @@ namespace Mellow.Script.Tests
             ("RegExp(/x/g, \"i\").flags", "i"),
             ("RegExp(\"a.c\").test(\"abc\")", "true"),
             ("JSON.stringify({r: /x/})", "{\"r\":{}}"),
+            // flag properties and two-digit group references
+            ("/a/m.multiline", "true"),
+            ("/a/.multiline", "false"),
+            ("/a/s.dotAll", "true"),
+            ("/a/y.sticky", "true"),
+            ("/a/u.unicode", "true"),
+            ("/a/gimsuy.flags", "gimsuy"),
+            ("\"abcdefghijk\".replace(/(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)/, \"$11-$10-$1\")", "k-j-a"),
+            ("\"ab\".replace(/(a)/, \"$10\")", "a0b"),
         };
 
         private static readonly (string Source, string Expected)[] programs =

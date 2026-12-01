@@ -19,7 +19,7 @@ namespace Mellow.Script.Operators.Logical
         {
             IValue left = Left.Resolve(context);
             if (left.AsBool()) return BooleanValue.True;
-            return BooleanValue.From(Right.Resolve(context).AsBool());
+            return Apply(left, Right.Resolve(context));
         }
     }
 }

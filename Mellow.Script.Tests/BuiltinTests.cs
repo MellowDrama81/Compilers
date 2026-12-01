@@ -146,6 +146,17 @@ namespace Mellow.Script.Tests
             ("Object.hasOwn({a: 1}, \"b\")", "false"),
             ("Object.keys([1])", "ERROR Object.keys expects an object"),
             ("Object.fromEntries([1])", "ERROR Object.fromEntries expects a list of [key, value] pairs"),
+            // the rest of Math and Number
+            ("Math.exp(0)", "1"),
+            ("Math.log(Math.E)", "1"),
+            ("Math.sin(0)", "0"),
+            ("Math.tan(0)", "0"),
+            ("Math.asin(1) * 2 == Math.PI", "true"),
+            ("Math.acos(1)", "0"),
+            ("Math.atan(1) * 4 == Math.PI", "true"),
+            ("Number.isFinite(5)", "true"),
+            ("Number.isFinite(5.5)", "true"),
+            ("Number.isFinite(1 / 0)", "false"),
         };
 
         private static readonly (string Source, string Expected)[] programs =

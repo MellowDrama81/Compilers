@@ -48,13 +48,13 @@ namespace Mellow.Script.Values
                 return;
             }
 
-            throw new Exception();
+            throw new Exception($"Can't set a property named {key} on {GetType().Name}");
         }
 
         public virtual IValue Get(string key) => UndefinedValue.Instance;
-        public virtual void Set(string key, IValue value) { throw new Exception(); }
+        public virtual void Set(string key, IValue value) => throw new Exception($"Can't set property '{key}' on {GetType().Name}");
         public virtual IValue Get(long key) => UndefinedValue.Instance;
-        public virtual void Set(long key, IValue value) { throw new Exception(); }
+        public virtual void Set(long key, IValue value) => throw new Exception($"Can't set index {key} on {GetType().Name}");
 
         public IValue Prototype { get; }
 
