@@ -18,7 +18,7 @@ namespace Mellow.Script.Operators.Logical
         public override IValue Resolve(Context context)
         {
             IValue left = Left.Resolve(context);
-            if (left.AsBool()) return BooleanValue.True;
+            if (left.AsBool()) return left;
             return Apply(left, Right.Resolve(context));
         }
     }

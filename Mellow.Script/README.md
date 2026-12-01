@@ -141,7 +141,7 @@ From loosest to tightest binding. Each level is an interface deriving from the o
 
 This is the same order as C and JavaScript.
 
-- `&&` and `||` short-circuit and always return a boolean.
+- `&&` and `||` short-circuit and, as in JavaScript, return one of their operands rather than a boolean. `a && b` gives `a` when it's falsy, otherwise `b`; `a || b` gives `a` when it's truthy, otherwise `b`. So `name || "default"` and `user && user.name` work as usual, and `!!(a || b)` gives a boolean.
 - `a &&= b` evaluates and assigns `b` only when `a` is truthy, and `a ||= b` only when `a` is falsy. `b` is assigned as it is, not converted to a boolean, so `count ||= 10` gives `10`.
 - **Integers and numbers:** integer with integer gives an integer, and a number on either side gives a number (`1 + 1.5` is `2.5`). Results match JavaScript's, which has a single number type:
   - **dividing integers** gives an integer when the result is exact (`6 / 2` is `3`), and a number otherwise (`7 / 2` is `3.5`);

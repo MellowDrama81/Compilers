@@ -148,6 +148,11 @@ namespace Mellow.Script.Tests
             ("[1] + 1", "[1]1"),
             ("{a: 1} + 1", "{a: 1}1"),
             ("1 + [2]", "1[2]"),
+            // && and || return one of their operands, as in JavaScript, not a boolean.
+            ("0 || 5", "5"), ("3 || 5", "3"), ("null || \"default\"", "default"), ("\"\" || 0", "0"), ("undefined || null", "null"),
+            ("1 && \"yes\"", "yes"), ("0 && \"yes\"", "0"), ("\"\" && 1", ""), ("null && 1", "null"), ("[1] && [2]", "[2]"),
+            ("0 || null || \"third\"", "third"), ("1 && 2 && 3", "3"), ("1 && 0 && 3", "0"), ("0 && 1 || 2", "2"), ("NaN || 1", "1"),
+            ("(0 || 5) + 1", "6"), ("!(0 || \"\")", "true"), ("[0 || 1, 1 && 0]", "[1, 0]"),
         };
 
         private static readonly (string Source, string Expected)[] programs =
@@ -159,6 +164,14 @@ namespace Mellow.Script.Tests
             ("{ var o = {}; o.x ||= \"default\"; o.x ||= \"other\"; return o.x; }", "default"),
             ("{ var a = 0; return [a ||= 7, a]; }", "[7, 7]"),
             ("{ var a = \"keep\"; return [a &&= \"\", a]; }", "[\"\", \"\"]"),
+            // The right side is evaluated only when needed, and its value is returned as it is.
+            ("{ var calls = 0; var f = function() { calls += 1; return 5; }; return [0 && f(), 1 || f(), calls]; }", "[0, 1, 0]"),
+            ("{ var calls = 0; var f = function() { calls += 1; return 5; }; return [1 && f(), 0 || f(), calls]; }", "[5, 5, 2]"),
+            ("{ var o = {}; return o === (null || o); }", "true"),
+            ("{ var counts = {}; [\"a\", \"b\", \"a\", \"a\"].forEach(function(w) { counts[w] = (counts[w] || 0) + 1; }); return counts; }", "{a: 3, b: 1}"),
+            ("{ var greet = function(name) { name = name || \"world\"; return \"hello \" + name; }; return [greet(), greet(\"you\")]; }", "[\"hello world\", \"hello you\"]"),
+            ("{ var user = null; return user && user.name; }", "null"),
+            ("{ var user = {name: \"Ann\"}; return user && user.name; }", "Ann"),
             ("{ var a = 5; a -= 2; a *= 3; a /= 2; a %= 3; return a; }", "1.5"),
             ("{ var a = 6; a &= 3; a |= 8; a ^= 1; a <<= 2; a >>= 1; return a; }", "22"),
             ("{ var a = 4; a /= 0; return a; }", "Infinity"),

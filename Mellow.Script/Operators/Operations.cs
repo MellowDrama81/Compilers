@@ -93,15 +93,10 @@ namespace Mellow.Script.Operators
 
         public static IValue ShiftRight(IValue left, IValue right) => new IntegerValue(ToInteger(left) >> (int)ToInteger(right));
 
-        public static IValue LogicalAnd(IValue left, IValue right)
-        {
-            return BooleanValue.From(left.AsBool() && right.AsBool());
-        }
-
-        public static IValue LogicalOr(IValue left, IValue right)
-        {
-            return BooleanValue.From(left.AsBool() || right.AsBool());
-        }
+        // As in JavaScript, && and || return one of their operands rather than a boolean: && the left when it's falsy,
+        // otherwise the right; || the left when it's truthy, otherwise the right.
+        public static IValue LogicalAnd(IValue left, IValue right) => left.AsBool() ? right : left;
+        public static IValue LogicalOr(IValue left, IValue right) => left.AsBool() ? left : right;
 
         public static IValue Equal(IValue left, IValue right) => BooleanValue.From(LooselyEquals(left, right));
 
