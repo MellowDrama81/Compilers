@@ -12,6 +12,8 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 | `LiteralTests.cs` | Array and object literals, and string and character escapes |
 | `TemplateTests.cs` | Template literals: substitutions, multi-line text and line endings, escapes, `$` and braces, nesting, line continuations, syntax errors; tagged templates (arguments, `raw`, evaluation order, `this`), `String.raw` and `String` |
 | `SpreadTests.cs` | Spread in lists, calls and object literals: what can be spread, shallow copies, evaluation order, the `TypeError` for non-iterables, and literals in error messages |
+| `OperatorTests.cs` | `**` and `**=` (associativity, `-2 ** 2` rejected), `>>>` and `>>>=`, `++` and `--` (prefix, postfix, conversions, targets evaluated once, `a+++b`), `typeof`, `void`, `delete` (including through optional chains), `in`, the comma operator, and keywords as property names |
+| `DeclarationTests.cs` | `var` with several declarators (names and patterns), and `for` loops with any part left out |
 | `DestructuringTests.cs` | Array and object patterns in declarations, assignments, parameters and catch clauses: holes, rest, nesting, defaults, iterables and primitives, errors; and default parameters |
 | `BuiltinTests.cs` | Built-in list, string and number methods, and the `Math`, `Number` and `Object` globals |
 | `RegexTests.cs` | Regular expressions: literals beside division, group numbering, flags and `lastIndex`, replacement patterns, `split`, the match timeout |
@@ -22,7 +24,7 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 | `CommentTests.cs` | Comments in every kind of position, commented-out code never running, look-alikes, the trailing newline a final line comment needs |
 | `HostTests.cs` | Hosting: running a parsed program many times and on many threads at once, sharing variables with the host, `Evaluate` with a context, building values and listing the built-ins, and interop edge cases (wrong argument counts, `params`, `null` results, structs, every .NET primitive type in both directions) |
 | `TimeZoneTests.cs` | Dates across daylight saving changes in New York and Sydney (skipped and repeated hours, 23- and 25-hour days, offsets and zone names), using `DateValue.UseTimeZone`, plus how that setting is scoped |
-| `PrecedenceFuzzTests.cs` | 400 random expressions over all 14 precedence levels, printed with as few brackets as precedence allows, checked against evaluating their trees directly. Checked by making `-` right-associative, which it catches |
+| `PrecedenceFuzzTests.cs` | 400 random expressions over the precedence levels from `? :` to literals, including `**` and `>>>`, printed with as few brackets as precedence allows, checked against evaluating their trees directly. Checked by making `-` right-associative, which it catches |
 | `JsonFuzzTests.cs` | 300 random nested values (awkward strings, any finite double) round-tripped through `JSON.stringify` and `JSON.parse`, validated by .NET's JSON parser and checked for stable output; and 20,000 random doubles formatted and read back exactly. Checked by formatting with too few digits, which it catches |
 | `MethodWrapperTests.cs` | Calling .NET methods from script values: overload selection, optional parameters, nulls, `void` methods, static methods, error cases |
 | `ObjectWrapperTests.cs` | Wrapping .NET objects: property get/set with type conversion, read-only properties, hidden properties, overloaded indexers, method lookup |

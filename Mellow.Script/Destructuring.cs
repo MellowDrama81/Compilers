@@ -211,7 +211,7 @@ namespace Mellow.Script
             : this(new StringValue(name.Value), new BindingElement(new BindingName(name), defaultValue)) { }
 
         [Nonterminal]
-        public BindingProperty(Token<Patterns.Identifier> key, [Literal(":")] Token colon, BindingElement element)
+        public BindingProperty(Token<Patterns.IdentifierName> key, [Literal(":")] Token colon, BindingElement element)
             : this(new StringValue(key.Value), element) { }
 
         [Nonterminal]
@@ -270,22 +270,6 @@ namespace Mellow.Script
         public void Bind(Context context, IValue value) => Destructure.Object(context, value, Properties, Rest);
 
         public override string ToString() => Destructure.FormatObject(Properties, Rest);
-    }
-
-    /// <summary><c>var [a, b] = value</c> or <c>var {a, b} = value</c>: declares the pattern's names. Needs a value.</summary>
-    public class DestructuringDeclaration : IAssignable
-    {
-        [Nonterminal]
-        public DestructuringDeclaration([Keyword("var")] Token var, IBindingPattern pattern)
-        {
-            Pattern = pattern;
-        }
-
-        public IBindingPattern Pattern { get; }
-
-        public void Assign(Context context, IValue value) => Pattern.Bind(context, value);
-
-        public override string ToString() => $"var {Pattern}";
     }
 
     #endregion
@@ -395,7 +379,7 @@ namespace Mellow.Script
             : this(new StringValue(name.Value), new AssignmentElement(new Variable(name), defaultValue)) { }
 
         [Nonterminal]
-        public AssignmentProperty(Token<Patterns.Identifier> key, [Literal(":")] Token colon, AssignmentElement element)
+        public AssignmentProperty(Token<Patterns.IdentifierName> key, [Literal(":")] Token colon, AssignmentElement element)
             : this(new StringValue(key.Value), element) { }
 
         [Nonterminal]

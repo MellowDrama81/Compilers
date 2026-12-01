@@ -14,14 +14,6 @@ namespace Mellow.Script.Operators.Assignment
         /// As in JavaScript, <c>a ??= b</c> evaluates and assigns <c>b</c> only when the target is <c>null</c> or
         /// <c>undefined</c>. Otherwise the target is left alone. The result is the target's new value.
         /// </summary>
-        public override IValue Resolve(Context context)
-        {
-            IValue left = Left.Resolve(context);
-            if (!Operations.IsNullish(left)) return left;
-
-            IValue value = Right.Resolve(context);
-            Left.Assign(context, value);
-            return value;
-        }
+        public override IValue Resolve(Context context) => Left.Update(context, left => Operations.IsNullish(left) ? Right.Resolve(context) : null);
     }
 }

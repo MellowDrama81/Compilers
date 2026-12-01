@@ -7,7 +7,7 @@ namespace Mellow.Script
     public class Index : IPostfix, IAssignableResolvable, IReference, IAssignmentTarget
     {
         [Nonterminal]
-        public Index(IPostfix target, [Literal("[")] Token leftBracket, IResolvable key, [Literal("]")] Token rightBracket)
+        public Index(IPostfix target, [Literal("[")] Token leftBracket, IExpression key, [Literal("]")] Token rightBracket)
         {
             Target = target;
             LeftBracket = leftBracket;
@@ -17,7 +17,7 @@ namespace Mellow.Script
 
         public IPostfix Target { get; }
         public Token LeftBracket { get; }
-        public IResolvable Key { get; }
+        public IExpression Key { get; }
         public Token RightBracket { get; }
 
         public IValue Resolve(Context context) => Chain.End(((IReference)this).ResolveReference(context, out _));
@@ -35,6 +35,17 @@ namespace Mellow.Script
         {
             IValue target = Target.Resolve(context);
             target[Key.Resolve(context)] = value;
+        }
+
+        public IValue Update(Context context, Func<IValue, IValue?> compute)
+        {
+            IValue target = Target.Resolve(context);
+            IValue key = Key.Resolve(context);
+            IValue current = target[key];
+            IValue? updated = compute(current);
+            if (updated is null) return current;
+            target[key] = updated;
+            return updated;
         }
 
         public override string ToString() => $"{Target}[{Key}]";

@@ -124,7 +124,7 @@ namespace Mellow.Script.Builtins
             Member("sign", args => double.IsNaN(Number(args, 0)) ? new NumberValue(double.NaN) : new IntegerValue(Math.Sign(Number(args, 0)))),
             Member("min", args => Extreme(args, preferLower: true)),
             Member("max", args => Extreme(args, preferLower: false)),
-            Member("pow", args => Power(Arguments.Get(args, 0), Arguments.Get(args, 1))),
+            Member("pow", args => Operations.Power(Arguments.Get(args, 0), Arguments.Get(args, 1))),
 
             // Unlike JavaScript, which has a single number type, these return integers so the result can be used as an index.
             Member("floor", args => Whole(Math.Floor(Number(args, 0)))),
@@ -172,30 +172,6 @@ namespace Mellow.Script.Builtins
                 if (preferLower ? comparison < 0 : comparison > 0) best = candidate;
             }
             return best;
-        }
-
-        private static IValue Power(IValue baseValue, IValue exponent)
-        {
-            // Integer powers stay integers unless they overflow.
-            if (baseValue is IntegerValue integerBase && exponent is IntegerValue integerExponent && integerExponent.Value >= 0)
-            {
-                try
-                {
-                    long result = 1, factor = integerBase.Value;
-                    for (long remaining = integerExponent.Value; remaining > 0; remaining >>= 1)
-                    {
-                        if ((remaining & 1) == 1) result = checked(result * factor);
-                        if (remaining > 1) factor = checked(factor * factor);
-                    }
-                    return new IntegerValue(result);
-                }
-                catch (OverflowException)
-                {
-                    // Fall through to floating point.
-                }
-            }
-
-            return new NumberValue(Math.Pow(baseValue.AsDouble(), exponent.AsDouble()));
         }
 
         #endregion

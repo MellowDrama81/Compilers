@@ -7,14 +7,14 @@ namespace Mellow.Script.ControlFlow
 {
     public abstract class Conditional
     {
-        protected Conditional(IResolvable condition, IBlock then, IBlock? otherwise)
+        protected Conditional(IExpression condition, IBlock then, IBlock? otherwise)
         {
             Condition = condition;
             Then = then;
             Otherwise = otherwise;
         }
 
-        public IResolvable Condition { get; }
+        public IExpression Condition { get; }
         public IBlock Then { get; }
         public IBlock? Otherwise { get; }
 
@@ -31,7 +31,7 @@ namespace Mellow.Script.ControlFlow
     public class If : Conditional, IOpenBlock
     {
         [Nonterminal]
-        public If([Keyword("if")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IBlock then)
+        public If([Keyword("if")] Token keyword, [Literal("(")] Token leftBracket, IExpression condition, [Literal(")")] Token rightBracket, IBlock then)
             : base(condition, then, null) { }
     }
 
@@ -39,7 +39,7 @@ namespace Mellow.Script.ControlFlow
     public class IfElse : Conditional, IClosedBlock
     {
         [Nonterminal]
-        public IfElse([Keyword("if")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IClosedBlock then, [Keyword("else")] Token elseKeyword, IClosedBlock otherwise)
+        public IfElse([Keyword("if")] Token keyword, [Literal("(")] Token leftBracket, IExpression condition, [Literal(")")] Token rightBracket, IClosedBlock then, [Keyword("else")] Token elseKeyword, IClosedBlock otherwise)
             : base(condition, then, otherwise) { }
     }
 
@@ -47,7 +47,7 @@ namespace Mellow.Script.ControlFlow
     public class OpenIfElse : Conditional, IOpenBlock
     {
         [Nonterminal]
-        public OpenIfElse([Keyword("if")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IClosedBlock then, [Keyword("else")] Token elseKeyword, IOpenBlock otherwise)
+        public OpenIfElse([Keyword("if")] Token keyword, [Literal("(")] Token leftBracket, IExpression condition, [Literal(")")] Token rightBracket, IClosedBlock then, [Keyword("else")] Token elseKeyword, IOpenBlock otherwise)
             : base(condition, then, otherwise) { }
     }
 }

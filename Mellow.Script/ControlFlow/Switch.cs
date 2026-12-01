@@ -20,20 +20,20 @@ namespace Mellow.Script.ControlFlow
     public class Switch : IClosedBlock
     {
         [Nonterminal]
-        public Switch([Keyword("switch")] Token keyword, [Literal("(")] Token leftBracket, IResolvable value, [Literal(")")] Token rightBracket, [Literal("{")] Token leftBrace, IEnumerable<SwitchClause> clauses, [Literal("}")] Token rightBrace)
+        public Switch([Keyword("switch")] Token keyword, [Literal("(")] Token leftBracket, IExpression value, [Literal(")")] Token rightBracket, [Literal("{")] Token leftBrace, IEnumerable<SwitchClause> clauses, [Literal("}")] Token rightBrace)
         {
             Value = value;
             Clauses = clauses.ToArray();
         }
 
         [Nonterminal]
-        public Switch([Keyword("switch")] Token keyword, [Literal("(")] Token leftBracket, IResolvable value, [Literal(")")] Token rightBracket, [Literal("{")] Token leftBrace, [Literal("}")] Token rightBrace)
+        public Switch([Keyword("switch")] Token keyword, [Literal("(")] Token leftBracket, IExpression value, [Literal(")")] Token rightBracket, [Literal("{")] Token leftBrace, [Literal("}")] Token rightBrace)
         {
             Value = value;
             Clauses = Array.Empty<SwitchClause>();
         }
 
-        public IResolvable Value { get; }
+        public IExpression Value { get; }
         public IReadOnlyList<SwitchClause> Clauses { get; }
 
         public void Run(Context context)
@@ -71,7 +71,7 @@ namespace Mellow.Script.ControlFlow
             for (int i = 0; i < Clauses.Count; i++)
             {
                 // As in JavaScript, cases compare strictly (===): case "1" doesn't match 1.
-                if (Clauses[i].Test is IResolvable test && Operations.StrictlyEquals(value, test.Resolve(scope)))
+                if (Clauses[i].Test is IExpression test && Operations.StrictlyEquals(value, test.Resolve(scope)))
                     return i;
             }
 
@@ -88,14 +88,14 @@ namespace Mellow.Script.ControlFlow
     public class SwitchClause : ISourceNode
     {
         [Nonterminal]
-        public SwitchClause([Keyword("case")] Token keyword, IResolvable test, [Literal(":")] Token colon, IEnumerable<IBlock> statements)
+        public SwitchClause([Keyword("case")] Token keyword, IExpression test, [Literal(":")] Token colon, IEnumerable<IBlock> statements)
         {
             Test = test;
             Statements = statements.ToArray();
         }
 
         [Nonterminal]
-        public SwitchClause([Keyword("case")] Token keyword, IResolvable test, [Literal(":")] Token colon)
+        public SwitchClause([Keyword("case")] Token keyword, IExpression test, [Literal(":")] Token colon)
         {
             Test = test;
             Statements = Array.Empty<IBlock>();
@@ -114,7 +114,7 @@ namespace Mellow.Script.ControlFlow
         }
 
         /// <summary>The value to compare against, or null for <c>default</c>.</summary>
-        public IResolvable? Test { get; }
+        public IExpression? Test { get; }
         public bool IsDefault => Test is null;
         public IReadOnlyList<IBlock> Statements { get; }
     }

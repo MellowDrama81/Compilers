@@ -17,16 +17,21 @@ namespace Mellow.Compilers.Parsers
         private readonly Dictionary<Type, BaseParser> classParsers = new Dictionary<Type, BaseParser>();
         private readonly Dictionary<(IMatcher, Rule?), TokenParser> tokenParsers = new Dictionary<(IMatcher, Rule?), TokenParser>();
 
-        public ParserContext(MatcherSource matcherSource, int index, char character)
+        /// <param name="previous">The character before this one, or <c>'\0'</c> at the start of the input.</param>
+        public ParserContext(MatcherSource matcherSource, int index, char character, char previous = '\0')
         {
             MatcherSource = matcherSource;
             Index = index;
             Character = character;
+            Previous = previous;
         }
 
         public MatcherSource MatcherSource { get; }
         public int Index { get; }
         public char Character { get; }
+
+        /// <summary>The character before <see cref="Character"/>, or <c>'\0'</c> at the start of the input.</summary>
+        public char Previous { get; }
 
         /// <summary>Every parser written for this character, children before parents where there's no cycle.</summary>
         public List<BaseParser> Written { get; } = new List<BaseParser>();
@@ -67,20 +72,32 @@ namespace Mellow.Compilers.Parsers
             }
         }
 
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<ParameterInfo, (string? Literal, Type? PatternType, string? Separator, KeywordAttribute? Keyword)> parameterAttributes = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<ParameterInfo, (string? Literal, Rule? NotFollowedBy, Type? PatternType, string? Separator, KeywordAttribute? Keyword)> parameterAttributes = new();
 
         public BaseParser GetParser(ParameterInfo parameter, TypeSet ignore)
         {
-            (string? literal, Type? patternType, string? separator, KeywordAttribute? keyword) = parameterAttributes.GetOrAdd(parameter, parameter => (
-                parameter.GetCustomAttribute<LiteralAttribute>()?.Value,
-                parameter.GetCustomAttribute<PatternAttribute>()?.PatternType,
-                parameter.GetCustomAttribute<SeparatorAttribute>()?.Value,
-                parameter.GetCustomAttribute<KeywordAttribute>()));
+            (string? literal, Rule? notFollowedBy, Type? patternType, string? separator, KeywordAttribute? keyword) = parameterAttributes.GetOrAdd(parameter, parameter =>
+            {
+                LiteralAttribute? literalAttribute = parameter.GetCustomAttribute<LiteralAttribute>();
+                string? notFollowedBy = literalAttribute?.NotFollowedBy;
+                return (
+                    literalAttribute?.Value,
+                    string.IsNullOrEmpty(notFollowedBy) ? null : Rule.Any(notFollowedBy.Select(character => (Rule)character)),
+                    parameter.GetCustomAttribute<PatternAttribute>()?.PatternType,
+                    parameter.GetCustomAttribute<SeparatorAttribute>()?.Value,
+                    parameter.GetCustomAttribute<KeywordAttribute>());
+            });
 
             if (keyword is not null)
             {
                 if (parameter.ParameterType != typeof(Token)) throw new Exception("[Keyword] can only be used on a Token parameter");
                 return GetKeywordParser(keyword.Value, keyword.WordCharacters);
+            }
+
+            if (notFollowedBy is not null)
+            {
+                if (parameter.ParameterType != typeof(Token) || literal is null) throw new Exception("NotFollowedBy can only be used on a [Literal] Token parameter");
+                return GetParser(TokenBuilder.Default, MatcherSource.Get(literal), notFollowedBy);
             }
 
             return GetParser(literal, patternType, separator, parameter.ParameterType, ignore);
@@ -172,7 +189,15 @@ namespace Mellow.Compilers.Parsers
         public TokenParser GetLiteralParser(string literal) => GetParser(TokenBuilder.Default, MatcherSource.Get(literal));
 
         /// <summary>A literal that only completes if the next character isn't one of <paramref name="wordCharacters"/>.</summary>
-        public TokenParser GetKeywordParser(string keyword, Rule wordCharacters) => GetParser(TokenBuilder.Default, MatcherSource.Get(keyword), wordCharacters);
+        /// <remarks>
+        /// A keyword can't start straight after a word character either, so the <c>in</c> of <c>asin</c> isn't read as
+        /// the keyword. A keyword parser created here starts at this character, so the check is made once, now.
+        /// Every keyword parser for this position shares the same previous character, so caching them is still safe.
+        /// </remarks>
+        public TokenParser GetKeywordParser(string keyword, Rule wordCharacters) =>
+            Index > 0 && wordCharacters.Matches(Previous)
+                ? GetParser(TokenBuilder.Default, InvalidMatcher.Instance, wordCharacters)
+                : GetParser(TokenBuilder.Default, MatcherSource.Get(keyword), wordCharacters);
 
         public TokenParser GetPatternParser(Type patternType) => GetParser(TokenBuilder.Get(patternType), MatcherSource.Get(patternType));
 

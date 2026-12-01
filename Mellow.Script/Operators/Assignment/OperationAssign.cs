@@ -23,13 +23,7 @@ namespace Mellow.Script.Operators.Assignment
 
         public abstract IValue Apply(IValue left, IValue right);
 
-        public virtual IValue Resolve(Context context)
-        {
-            IValue left = Left.Resolve(context);
-            IValue right = Right.Resolve(context);
-            IValue value = Apply(left, right);
-            Left.Assign(context, value);
-            return value;
-        }
+        /// <summary>The target's object and key are evaluated once, then the right side (see <see cref="IAssignableResolvable.Update"/>).</summary>
+        public virtual IValue Resolve(Context context) => Left.Update(context, left => Apply(left, Right.Resolve(context)));
     }
 }

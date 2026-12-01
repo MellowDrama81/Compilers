@@ -8,7 +8,7 @@ using Mellow.Script.Values;
 namespace Mellow.Script
 {
     /// <summary>Precedence level: calls, member access and indexing. Each level derives from the next looser one.</summary>
-    public interface IPostfix : IUnary
+    public interface IPostfix : IUpdate
     {
     }
 }

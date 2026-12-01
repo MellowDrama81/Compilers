@@ -133,6 +133,7 @@ Each parameter of a `[Nonterminal]` constructor is matched in order. What a para
 |---|---|---|
 | `[Literal("while")] Token` | Exactly the text `while` | `Token` with `Value == "while"` |
 | `[Keyword("while")] Token` | The word `while`, but not the start of a longer word such as `whilst` (see [Keywords](#keywords)) | `Token` with `Value == "while"` |
+| `[Literal("+", NotFollowedBy = "+")] Token` | `+`, but not where `++` follows (see [Longest operators](#longest-operators)) | `Token` with `Value == "+"` |
 | `Token<TPattern>` | Text matching pattern `TPattern` | `Token<TPattern>` |
 | `[Pattern(typeof(TPattern))] Token` | Text matching pattern `TPattern` | `Token` |
 | `SomeType` (class, interface or base class) | Any nonterminal assignable to `SomeType` | The constructed object |
@@ -260,7 +261,7 @@ public class String : SequencePattern
 
 A grammar with keywords needs two things.
 
-**1. Match keywords with `[Keyword]`, not `[Literal]`.** There's no tokenizer and no longest-match rule: the parser tries every way of splitting the input. With `[Literal("var")] Token, Token<Identifier> name`, the start of `variable` matches as `var` followed by the name `iable`. That parse is valid, so the input is ambiguous, and which reading wins is arbitrary. `[Keyword("var")]` matches `var` only as a whole word: the next character mustn't be a letter, digit or `_`.
+**1. Match keywords with `[Keyword]`, not `[Literal]`.** There's no tokenizer and no longest-match rule: the parser tries every way of splitting the input. With `[Literal("var")] Token, Token<Identifier> name`, the start of `variable` matches as `var` followed by the name `iable`. That parse is valid, so the input is ambiguous, and which reading wins is arbitrary. `[Keyword("var")]` matches `var` only as a whole word: the next character mustn't be a letter, digit or `_`, and nor may the one before it, so the `in` of `asin` isn't read as a keyword `in`.
 
 ```csharp
 [Nonterminal]
@@ -283,6 +284,16 @@ public class Identifier : Pattern
 ```
 
 `Except` removes exact matches only, so `iffy` and `variable` are still identifiers.
+
+### Longest operators
+
+The same lack of a tokenizer means operators don't follow JavaScript's longest-match rule either. If a grammar has both `a + +b` (addition and unary plus) and `a++` (increment), then `a+++b` can be read as `a++ + b` or `a + ++b`, and which wins is arbitrary. `NotFollowedBy` on a literal rules a reading out: the literal only completes if the next character isn't one of those given.
+
+```csharp
+public Add(IExpression left, [Literal("+", NotFollowedBy = "+")] Token op, ITerm right) { ... }
+```
+
+Now `a+++b` can only be `a++ + b`, and `a + +b` (with a space) still works. Like a keyword, the literal completes on condition. It only works on `[Literal]` `Token` parameters.
 
 ## Precedence and associativity
 

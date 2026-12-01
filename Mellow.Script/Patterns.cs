@@ -122,13 +122,24 @@ namespace Mellow.Script
             "var", "function", "return", "if", "else", "while", "do", "for", "break", "continue",
             "try", "catch", "finally", "throw", "switch", "case", "default",
             "true", "false", "null", "undefined",
+            "typeof", "void", "delete", "in",
         };
 
+        private static Pattern Word() => Pattern.Sequence(Pattern.Any('_', Pattern.Letter), Pattern.Repeat(Pattern.Any('_', Pattern.Letter, Pattern.Digit)).Optional());
+
+        /// <summary>A name: a word that isn't one of the <see cref="Keywords"/>.</summary>
         public class Identifier : Pattern
         {
-            public Identifier() : base(
-                Sequence(Any('_', Letter), Repeat(Any('_', Letter, Digit)).Optional())
-                    .Except(Any(Keywords.Select(Literal)))) { }
+            public Identifier() : base(Word().Except(Any(Keywords.Select(Literal)))) { }
+        }
+
+        /// <summary>
+        /// A property name after <c>.</c> or before <c>:</c> in an object literal or pattern, where any word will do,
+        /// keywords included, as in JavaScript: <c>map.delete(key)</c>, <c>{default: 1}</c>.
+        /// </summary>
+        public class IdentifierName : Pattern
+        {
+            public IdentifierName() : base(Word()) { }
         }
     }
 }

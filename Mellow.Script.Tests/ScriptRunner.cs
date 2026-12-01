@@ -19,7 +19,7 @@ namespace Mellow.Script.Tests
         /// <summary>Parses and evaluates an expression.</summary>
         public static string Evaluate(string source)
         {
-            try { return Show(Parser.Parse<IResolvable>(source).Resolve(new Context())); }
+            try { return Show(Parser.Parse<IExpression>(source).Resolve(new Context())); }
             catch (Exception exception) { return "ERROR " + exception.Message; }
         }
 

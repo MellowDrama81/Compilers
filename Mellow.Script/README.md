@@ -57,14 +57,14 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 | Statement | Syntax |
 |---|---|
 | Block | `{ statements }` (may be empty). Each block is a new scope |
-| Expression | `expression;`, for example `a = 1;` or `f(x);` |
-| Variable declaration | `var name;` or `var name = value;`, or a destructuring pattern: `var [a, b] = list;`, `var {x, y} = point;` (see [Destructuring](#destructuring)) |
+| Expression | `expression;`, for example `a = 1;`, `f(x);` or `i++, j--;` |
+| Variable declaration | `var name;` or `var name = value;`, or a destructuring pattern: `var [a, b] = list;`, `var {x, y} = point;` (see [Destructuring](#destructuring)). Several at once are separated by commas, `var a = 1, b, [c, d] = pair;`, and each is declared in turn, so later initialisers can use earlier names |
 | Return | `return value;` or `return;` |
 | Function declaration | `function name(a, b) { ... }` (no `;` needed). Hoisted: it can be called anywhere in its block. Parameters can have defaults and be patterns, and the last can be a rest parameter: `function name(a, b = 1, {c}, ...rest) { ... }` |
 | If | `if (condition) statement`, optionally followed by `else statement` |
 | While | `while (condition) statement` |
 | Do-while | `do statement while (condition);`. The body runs at least once, and `continue` skips to the condition check |
-| For | `for (initialiser; condition; step) statement` |
+| For | `for (initialiser; condition; step) statement`. Any of the three parts can be left out: `for (;;)` loops until a `break` or `return` |
 | Break / continue | `break;` leaves the innermost loop or switch, and `continue;` skips to the next iteration of the innermost loop (in a `for`, the step still runs) |
 | Labels | `label: statement`, with `break label;` and `continue label;` (see below) |
 | Throw | `throw value;` (see [Exceptions](#exceptions)) |
@@ -73,7 +73,7 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 | Empty | `;` |
 
 - In `if (a) if (b) x; else y;` the `else` belongs to the inner `if`, as in C and JavaScript. The grammar enforces this with `IClosedBlock`/`IOpenBlock`, so the parse isn't ambiguous.
-- All three parts of a `for` loop are required, and variables declared in the initialiser are scoped to the loop.
+- A `for` loop's initialiser is a `var` declaration (`var i = 0, n = list.length`) or any expression. Variables declared in it are scoped to the loop. Without a condition, the loop runs until a `break` or `return`.
 - Unlabelled `break` and `continue` affect the innermost loop. `break` also leaves a switch, while `continue` passes through it to the enclosing loop. Using either outside a loop throws `'break' outside a loop` (or `'continue'`). That includes inside a function called from a loop: a jump never crosses a function boundary.
 - `return` exits all enclosing loops.
 
@@ -124,24 +124,36 @@ From loosest to tightest binding. Each level is an interface deriving from the o
 
 | Level (interface) | Operators | Associativity |
 |---|---|---|
-| `IResolvable` | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` `&&=` `\|\|=` `??=`, `? :` | right |
+| `IExpression` | `,` (the comma operator) | left |
+| `IResolvable` | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `\|=` `^=` `<<=` `>>=` `>>>=` `&&=` `\|\|=` `??=`, `? :` | right |
 | `ILogicalUnion`, or `NullishCoalescing` beside it (both `IShortCircuit`) | `\|\|`, or `??` | left |
 | `ILogicalIntersection` | `&&` | left |
 | `IBitwiseUnion` | `\|` | left |
 | `IBitwiseDifference` | `^` | left |
 | `IBitwiseIntersection` | `&` | left |
 | `IEquality` | `==` `!=` `===` `!==` | left |
-| `IRelational` | `<` `>` `<=` `>=` | left |
-| `IShift` | `<<` `>>` | left |
+| `IRelational` | `<` `>` `<=` `>=` `in` | left |
+| `IShift` | `<<` `>>` `>>>` | left |
 | `ISum` | `+` `-` | left |
 | `IProduct` | `*` `/` `%` | left |
-| `IUnary` | prefix `-` `+` `!` `~` | right |
+| `IExponent` | `**` | right |
+| `IUnary` | prefix `-` `+` `!` `~` `typeof` `void` `delete` | right |
+| `IUpdate` | `++` `--`, prefix and postfix | |
 | `IPostfix` | calls `f(a, b)`, member access `a.b`, indexing `a[i]`, their optional forms `f?.(a)`, `a?.b`, `a?.[i]`, and tagged templates `` tag`text` `` | left |
 | `IFactor` | literals (including `[...]` and `{...}`), variables, `( expression )`, `function(a) { ... }` | |
 
-This is the same order as C and JavaScript.
+This is the same order as JavaScript. Statements, conditions, brackets, indexes and `return` take an `IExpression`, so they can use the comma operator. Comma-separated lists (arguments, elements, properties, declarators and defaults) take an `IResolvable`, so their commas aren't read as the operator: `f(a, b)` passes two arguments, and `f((a, b))` passes one.
 
 - `&&` and `||` short-circuit and, as in JavaScript, return one of their operands rather than a boolean. `a && b` gives `a` when it's falsy, otherwise `b`; `a || b` gives `a` when it's truthy, otherwise `b`. So `name || "default"` and `user && user.name` work as usual, and `!!(a || b)` gives a boolean.
+- **`a ** b`** raises `a` to the power `b`, like `Math.pow`: integers stay integers unless the result overflows or the exponent is negative (`2 ** -1` is `0.5`). It's right-associative, so `2 ** 3 ** 2` is `2 ** 9`. As in JavaScript, its left side can't be a unary expression: `-2 ** 2` is a syntax error, so write `(-2) ** 2` or `-(2 ** 2)`.
+- **`++` and `--`** add or subtract one from a variable, property or element. The prefix forms (`++i`) give the new value, and the postfix forms (`i++`) the old one. The value is converted to a number first, as `+x` would, so `s++` on `"5"` gives `5` and leaves `6`. The target's object and key are evaluated once, so `list[i++]++` moves `i` on by one; the same goes for compound assignments like `list[i++] += 1`.
+- **The longest operator wins**, as in JavaScript: `a+++b` is `a++ + b`, and `a--b` is a syntax error rather than `a - -b`. Write `a - -b` with a space.
+- **`a >>> b`** shifts right without the sign. The other bitwise operators work on 64-bit integers, but this one works on 32 bits as in JavaScript, since its point is a result that isn't negative: `-1 >>> 0` is `4294967295`.
+- **`typeof x`** gives `"number"`, `"string"` (for characters too), `"boolean"`, `"undefined"`, `"function"` or `"object"`, which includes `null` and lists, as in JavaScript. A name that doesn't exist gives `"undefined"`.
+- **`void x`** evaluates `x` and gives `undefined`.
+- **`delete obj.name`** and **`delete obj[key]`** remove a property and give `true`. A list element becomes `undefined` and the list keeps its length, as JavaScript leaves a hole. Other values have no properties that can be removed, so `delete list.length` gives `false`. `delete name` leaves a variable alone and gives `false`, and deleting from `null` or `undefined` is a TypeError. Through an optional chain, `delete a?.b` gives `true` and removes nothing when `a` is `null` or `undefined`.
+- **`key in obj`** tells whether `obj` has the property, its own or its prototype's (`"push" in []` is true). For a list, it tells whether the index is in range. Using `in` on a number, string, boolean, `null` or `undefined` is a TypeError, as in JavaScript.
+- **The comma operator**, `a, b`, evaluates both, left first, and gives `b`. It's mostly useful in `for` loops: `for (var i = 0, j = n; i < j; i++, j--)`.
 - **`a ?? b`** gives `a` unless it's `null` or `undefined`, in which case it evaluates and gives `b`. Unlike `||`, it keeps other falsy values: `0 ?? 5` is `0`. As in JavaScript, it can't be mixed with `&&` or `||` without brackets: `a || b ?? c` is a syntax error, but `(a || b) ?? c` is fine. Its operands bind like those of `|`, so `x ?? 1 + 2` is `x ?? (1 + 2)`.
 - **Optional chaining:** `a?.b`, `a?.[i]` and `f?.(x)` give `undefined` when `a` (or `f`) is `null` or `undefined`, instead of an error. They skip the rest of the chain too, so `user?.address.street.trim()` is `undefined` when `user` is null, and the keys and arguments in the skipped part aren't evaluated. Brackets end the chain: `(user?.address).street` is an error when `user` is null. Calling something other than a function, null or undefined is still an error, and an optional chain can't be assigned to. A `?` followed by a number is still the conditional operator: `x?.5:1` is `x ? .5 : 1`.
 - **Reading or setting a property of `null` or `undefined`** throws a `TypeError` worded as in JavaScript: `Cannot read properties of null (reading 'name')`.
@@ -191,7 +203,7 @@ Strings, characters and templates support the escapes `\n`, `\r`, `\t`, `\b`, `\
 
 Array and object literals:
 - Accept a trailing comma: `[1, 2,]`.
-- Take object keys as a name, a string or an integer. Keywords must be quoted: `{ "if": 1 }`.
+- Take object keys as a name, a string or an integer. Keywords can be names here, as in JavaScript: `{ if: 1, default: 2 }`.
 - Create a new value each time they're evaluated. Objects get no prototype, so they have only their own properties.
 - Read and write elements with `a[i]`, `o.name` and `o["name"]`. Writing past the end of an array grows it (filling the gap with `null`), and `a.length = n` truncates or extends it. Setting an object property to `undefined` removes it.
 - Can hold functions, and `this` refers to the object when a function is called as `o.method()`.
@@ -561,9 +573,9 @@ return data.tags.length;                     // 2
 
 ### Identifiers and keywords
 
-Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
+Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null`, `undefined`, `typeof`, `void`, `delete` and `in` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)). Property names are different: after `.`, and before `:` in an object literal or pattern, any word will do, as in JavaScript, so `map.delete(key)` and `{default: 1}` work.
 
-Keywords are only recognised as whole words, so names that start with one are fine: `variable`, `returnValue`, `elsewhere` and `breakout` are ordinary names, not `var iable` or `return Value`. A keyword needs no space before punctuation: `return(x)`, `if(x)`, `else{`, `case"a":` and `throw(e)` all work. (The grammar uses the library's `[Keyword]` attribute for this.)
+Keywords are only recognised as whole words, so names that start with one are fine: `variable`, `returnValue`, `elsewhere` and `breakout` are ordinary names, not `var iable` or `return Value`. A keyword needs no space before punctuation: `return(x)`, `if(x)`, `else{`, `case"a":` and `throw(e)` all work. Nor can a keyword start straight after a letter or digit, so `Math.asin(1)` isn't `Math.as in (1)`. (The grammar uses the library's `[Keyword]` attribute for this.)
 
 ### Scope and functions
 
@@ -632,8 +644,6 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 ## Limitations
 
 - No `instanceof`, `stack` traces, or `toPrecision`/`toExponential` on numbers.
-- `for` needs all three clauses.
-- Keywords need whitespace after them (see [Identifiers and keywords](#identifiers-and-keywords)).
 - Parse errors only report "Not complete", with no position.
 
 ## Source layout
@@ -648,7 +658,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `ScriptException.cs` | The exception an uncaught `throw` raises, and the conversion of .NET exceptions to error objects |
 | `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs`, `TaggedTemplate.cs`, `Spread.cs`, `Parameters.cs`, `Destructuring.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
-| `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
+| `Operators/` | Operator nodes, one folder per kind, plus `CommaOperation.cs`, `KeywordOperations.cs` (`typeof`, `void`, `delete`, `in`) and `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function, array, object, regular expression and template literals |
 | `Values/` | Runtime value types, including `NativeFunction` for functions written in C# |
 | `Builtins/` | Built-in list, string, number, regular expression and date methods, Map and Set, and the `Math`, `Number`, `Object`, `JSON`, `RegExp` and `Date` globals |

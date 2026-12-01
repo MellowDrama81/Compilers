@@ -10,7 +10,7 @@ namespace Mellow.Script.Operators.Arithmetic
     public class Multiplication : BinaryOperation, IProduct
     {
         [Nonterminal]
-        public Multiplication(IProduct left, [Literal("*")] Token op, IUnary right) : base(left, op, right) { }
+        public Multiplication(IProduct left, [Literal("*")] Token op, IExponent right) : base(left, op, right) { }
 
         public override IValue Apply(IValue left, IValue right) => Operations.Multiply(left, right);
     }

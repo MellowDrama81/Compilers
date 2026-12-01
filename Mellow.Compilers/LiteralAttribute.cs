@@ -1,8 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Mellow.Compilers
 {
@@ -15,5 +11,13 @@ namespace Mellow.Compilers
         }
 
         public string Value { get; }
+
+        /// <summary>
+        /// Characters that mustn't come straight after the literal. With <c>[Literal("+", NotFollowedBy = "+")]</c>,
+        /// <c>a+++b</c> can only be read as <c>a++ + b</c>, not <c>a + ++b</c>: the longest operator wins, as in
+        /// JavaScript. Like a <see cref="KeywordAttribute"/>, the literal completes on condition (see
+        /// <see cref="Parsers.BaseParser.Lookahead"/>). Only for <see cref="Token"/> parameters.
+        /// </summary>
+        public string? NotFollowedBy { get; set; }
     }
 }

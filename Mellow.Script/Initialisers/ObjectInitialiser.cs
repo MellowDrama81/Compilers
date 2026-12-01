@@ -64,7 +64,7 @@ namespace Mellow.Script.Initialisers
     public class PropertyInitialiser : ISourceNode
     {
         [Nonterminal]
-        public PropertyInitialiser(Token<Patterns.Identifier> name, [Literal(":")] Token colon, IResolvable value)
+        public PropertyInitialiser(Token<Patterns.IdentifierName> name, [Literal(":")] Token colon, IResolvable value)
         {
             Key = new StringValue(name.Value);
             Value = value;

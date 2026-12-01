@@ -24,6 +24,15 @@ namespace Mellow.Script
         public void Assign(Context context, IValue value) => context[Key] = value;
         public IValue Resolve(Context context) => context[Key];
 
+        public IValue Update(Context context, Func<IValue, IValue?> compute)
+        {
+            IValue current = context[Key];
+            IValue? updated = compute(current);
+            if (updated is null) return current;
+            context[Key] = updated;
+            return updated;
+        }
+
         public override string ToString() => Key;
     }
 }

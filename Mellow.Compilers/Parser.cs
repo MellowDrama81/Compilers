@@ -17,6 +17,7 @@ namespace Mellow.Compilers
     public class Parser<T>
     {
         private int count = 0;
+        private char previous = '\0';
 
         /// <summary>
         /// How many parser steps (one parser handling one character) the input so far has taken. For tests that check
@@ -33,7 +34,8 @@ namespace Mellow.Compilers
 
         public void Write(char value)
         {
-            ParserContext context = new ParserContext(matcherSource, count, value);
+            ParserContext context = new ParserContext(matcherSource, count, value, previous);
+            previous = value;
             if (parser is null)
                 parser = context.GetTypeParser(typeof(T));
 

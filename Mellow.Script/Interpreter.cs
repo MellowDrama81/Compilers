@@ -13,8 +13,8 @@ namespace Mellow.Script
         /// </remarks>
         public static Block Parse(string source) => Parser.Parse<Block>(source + "\n");
 
-        /// <summary>Parses an expression, such as <c>1 + 2</c>. Like <see cref="Parse"/>, adds a trailing newline.</summary>
-        public static IResolvable ParseExpression(string source) => Parser.Parse<IResolvable>(source + "\n");
+        /// <summary>Parses an expression, such as <c>1 + 2</c> or <c>a = 1, a + 1</c>. Like <see cref="Parse"/>, adds a trailing newline.</summary>
+        public static IExpression ParseExpression(string source) => Parser.Parse<IExpression>(source + "\n");
 
         /// <summary>
         /// Parses and runs a program, returning its <c>return</c> value (or <c>undefined</c> if it doesn't return).

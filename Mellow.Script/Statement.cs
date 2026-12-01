@@ -14,13 +14,13 @@ namespace Mellow.Script
         }
 
         [Nonterminal]
-        public Statement(IResolvable expression, [Literal(";")] Token end)
+        public Statement(IExpression expression, [Literal(";")] Token end)
         {
             Body = expression;
             End = end;
         }
 
-        /// <summary>Either an <see cref="IExecutable"/> or an <see cref="IResolvable"/> expression.</summary>
+        /// <summary>Either an <see cref="IExecutable"/> or an <see cref="IExpression"/>.</summary>
         public ISourceNode Body { get; }
         public Token End { get; }
 
@@ -29,7 +29,7 @@ namespace Mellow.Script
             switch (Body)
             {
                 case IExecutable executable: executable.Execute(context); break;
-                case IResolvable expression: expression.Resolve(context); break;
+                case IExpression expression: expression.Resolve(context); break;
             }
         }
     }

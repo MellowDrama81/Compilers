@@ -8,7 +8,7 @@ namespace Mellow.Script
     public class Return : IExecutable
     {
         [Nonterminal]
-        public Return([Keyword("return")] Token keyword, IResolvable source)
+        public Return([Keyword("return")] Token keyword, IExpression source)
         {
             Keyword = keyword;
             Source = source;
@@ -21,7 +21,7 @@ namespace Mellow.Script
         }
 
         public Token Keyword { get; }
-        public IResolvable? Source { get; }
+        public IExpression? Source { get; }
 
         public void Execute(Context context)
         {

@@ -6,13 +6,13 @@ namespace Mellow.Script.ControlFlow
 {
     public abstract class WhileLoop : ILabelledLoop
     {
-        protected WhileLoop(IResolvable condition, IBlock body)
+        protected WhileLoop(IExpression condition, IBlock body)
         {
             Condition = condition;
             Body = body;
         }
 
-        public IResolvable Condition { get; }
+        public IExpression Condition { get; }
         public IBlock Body { get; }
 
         public void Run(Context context) => Run(context, Array.Empty<string>());
@@ -52,7 +52,7 @@ namespace Mellow.Script.ControlFlow
     public class While : WhileLoop, IClosedBlock
     {
         [Nonterminal]
-        public While([Keyword("while")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IClosedBlock body)
+        public While([Keyword("while")] Token keyword, [Literal("(")] Token leftBracket, IExpression condition, [Literal(")")] Token rightBracket, IClosedBlock body)
             : base(condition, body) { }
     }
 
@@ -60,7 +60,7 @@ namespace Mellow.Script.ControlFlow
     public class OpenWhile : WhileLoop, IOpenBlock
     {
         [Nonterminal]
-        public OpenWhile([Keyword("while")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IOpenBlock body)
+        public OpenWhile([Keyword("while")] Token keyword, [Literal("(")] Token leftBracket, IExpression condition, [Literal(")")] Token rightBracket, IOpenBlock body)
             : base(condition, body) { }
     }
 
@@ -75,17 +75,17 @@ namespace Mellow.Script.ControlFlow
     public class DoWhile : IClosedBlock, ILabelledLoop
     {
         [Nonterminal]
-        public DoWhile([Keyword("do")] Token keyword, IBlock body, [Keyword("while")] Token whileKeyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, [Literal(";")] Token end)
+        public DoWhile([Keyword("do")] Token keyword, IBlock body, [Keyword("while")] Token whileKeyword, [Literal("(")] Token leftBracket, IExpression condition, [Literal(")")] Token rightBracket, [Literal(";")] Token end)
             : this(body, condition) { }
 
-        private DoWhile(IBlock body, IResolvable condition)
+        private DoWhile(IBlock body, IExpression condition)
         {
             Body = body;
             Condition = condition;
         }
 
         public IBlock Body { get; }
-        public IResolvable Condition { get; }
+        public IExpression Condition { get; }
 
         public void Run(Context context) => Run(context, Array.Empty<string>());
 
@@ -102,17 +102,19 @@ namespace Mellow.Script.ControlFlow
 
     public abstract class ForLoop : ILabelledLoop
     {
-        protected ForLoop(IResolvable initialiser, IResolvable condition, IResolvable step, IBlock body)
+        protected ForLoop(ForStart start, ForTest test, ForUpdate update, IBlock body)
         {
-            Initialiser = initialiser;
-            Condition = condition;
-            Step = step;
+            Initialiser = start.Initialiser;
+            Condition = test.Condition;
+            Step = update.Step;
             Body = body;
         }
 
-        public IResolvable Initialiser { get; }
-        public IResolvable Condition { get; }
-        public IResolvable Step { get; }
+        /// <summary>A <see cref="VariableDeclaration"/> or an <see cref="IExpression"/>, or <c>null</c> if there's none.</summary>
+        public ISourceNode? Initialiser { get; }
+        /// <summary>The condition, or <c>null</c> to loop until a <c>break</c> or <c>return</c>.</summary>
+        public IExpression? Condition { get; }
+        public IExpression? Step { get; }
         public IBlock Body { get; }
 
         public void Run(Context context) => Run(context, Array.Empty<string>());
@@ -121,7 +123,13 @@ namespace Mellow.Script.ControlFlow
         {
             // Variables declared in the initialiser are scoped to the loop.
             Context loopContext = new Context(context);
-            for (Initialiser.Resolve(loopContext); Condition.Resolve(loopContext).AsBool(); Step.Resolve(loopContext))
+            switch (Initialiser)
+            {
+                case VariableDeclaration declaration: declaration.Execute(loopContext); break;
+                case IExpression expression: expression.Resolve(loopContext); break;
+            }
+
+            while (Condition is null || Condition.Resolve(loopContext).AsBool())
             {
                 Body.Run(loopContext);
                 if (LoopControl.ShouldExit(loopContext, labels))
@@ -129,23 +137,78 @@ namespace Mellow.Script.ControlFlow
                     context.TakeInterruption(loopContext);
                     return;
                 }
+                Step?.Resolve(loopContext);
             }
         }
     }
 
-    /// <summary><c>for (initialiser; condition; step) statement</c>. All three parts are required.</summary>
+    /// <summary>The start of a <c>for</c> loop's brackets: <c>(</c>, an optional initialiser, and <c>;</c>.</summary>
+    public class ForStart : ISourceNode
+    {
+        [Nonterminal]
+        public ForStart([Literal("(")] Token leftBracket, [Literal(";")] Token separator) { }
+
+        [Nonterminal]
+        public ForStart([Literal("(")] Token leftBracket, VariableDeclaration initialiser, [Literal(";")] Token separator)
+        {
+            Initialiser = initialiser;
+        }
+
+        [Nonterminal]
+        public ForStart([Literal("(")] Token leftBracket, IExpression initialiser, [Literal(";")] Token separator)
+        {
+            Initialiser = initialiser;
+        }
+
+        public ISourceNode? Initialiser { get; }
+    }
+
+    /// <summary>A <c>for</c> loop's optional condition and the <c>;</c> after it.</summary>
+    public class ForTest : ISourceNode
+    {
+        [Nonterminal]
+        public ForTest([Literal(";")] Token separator) { }
+
+        [Nonterminal]
+        public ForTest(IExpression condition, [Literal(";")] Token separator)
+        {
+            Condition = condition;
+        }
+
+        public IExpression? Condition { get; }
+    }
+
+    /// <summary>A <c>for</c> loop's optional step and the closing <c>)</c>.</summary>
+    public class ForUpdate : ISourceNode
+    {
+        [Nonterminal]
+        public ForUpdate([Literal(")")] Token rightBracket) { }
+
+        [Nonterminal]
+        public ForUpdate(IExpression step, [Literal(")")] Token rightBracket)
+        {
+            Step = step;
+        }
+
+        public IExpression? Step { get; }
+    }
+
+    /// <summary>
+    /// <c>for (initialiser; condition; step) statement</c>. Each of the three parts can be left out: <c>for (;;)</c>
+    /// loops until a <c>break</c> or <c>return</c>.
+    /// </summary>
     public class For : ForLoop, IClosedBlock
     {
         [Nonterminal]
-        public For([Keyword("for")] Token keyword, [Literal("(")] Token leftBracket, IResolvable initialiser, [Literal(";")] Token separator1, IResolvable condition, [Literal(";")] Token separator2, IResolvable step, [Literal(")")] Token rightBracket, IClosedBlock body)
-            : base(initialiser, condition, step, body) { }
+        public For([Keyword("for")] Token keyword, ForStart start, ForTest test, ForUpdate update, IClosedBlock body)
+            : base(start, test, update, body) { }
     }
 
     /// <summary>A <c>for</c> whose body ends in an <c>if</c> with no <c>else</c>.</summary>
     public class OpenFor : ForLoop, IOpenBlock
     {
         [Nonterminal]
-        public OpenFor([Keyword("for")] Token keyword, [Literal("(")] Token leftBracket, IResolvable initialiser, [Literal(";")] Token separator1, IResolvable condition, [Literal(";")] Token separator2, IResolvable step, [Literal(")")] Token rightBracket, IOpenBlock body)
-            : base(initialiser, condition, step, body) { }
+        public OpenFor([Keyword("for")] Token keyword, ForStart start, ForTest test, ForUpdate update, IOpenBlock body)
+            : base(start, test, update, body) { }
     }
 }

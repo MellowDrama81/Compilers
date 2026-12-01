@@ -37,7 +37,7 @@ namespace Mellow.Script
     public class OptionalMemberAccess : IPostfix, IReference
     {
         [Nonterminal]
-        public OptionalMemberAccess(IPostfix target, [Literal("?.")] Token op, Token<Patterns.Identifier> name)
+        public OptionalMemberAccess(IPostfix target, [Literal("?.")] Token op, Token<Patterns.IdentifierName> name)
         {
             Target = target;
             Op = op;
@@ -47,7 +47,7 @@ namespace Mellow.Script
 
         public IPostfix Target { get; }
         public Token Op { get; }
-        public Token<Patterns.Identifier> Name { get; }
+        public Token<Patterns.IdentifierName> Name { get; }
         public StringValue Key { get; }
 
         public IValue Resolve(Context context) => Chain.End(((IReference)this).ResolveReference(context, out _));
@@ -68,7 +68,7 @@ namespace Mellow.Script
     public class OptionalIndex : IPostfix, IReference
     {
         [Nonterminal]
-        public OptionalIndex(IPostfix target, [Literal("?.")] Token op, [Literal("[")] Token leftBracket, IResolvable key, [Literal("]")] Token rightBracket)
+        public OptionalIndex(IPostfix target, [Literal("?.")] Token op, [Literal("[")] Token leftBracket, IExpression key, [Literal("]")] Token rightBracket)
         {
             Target = target;
             Op = op;
@@ -80,7 +80,7 @@ namespace Mellow.Script
         public IPostfix Target { get; }
         public Token Op { get; }
         public Token LeftBracket { get; }
-        public IResolvable Key { get; }
+        public IExpression Key { get; }
         public Token RightBracket { get; }
 
         public IValue Resolve(Context context) => Chain.End(((IReference)this).ResolveReference(context, out _));

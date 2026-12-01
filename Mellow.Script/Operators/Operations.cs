@@ -93,6 +93,93 @@ namespace Mellow.Script.Operators
 
         public static IValue ShiftRight(IValue left, IValue right) => new IntegerValue(ToInteger(left) >> (int)ToInteger(right));
 
+        /// <summary>
+        /// <c>&gt;&gt;&gt;</c>. Unlike the other bitwise operators, which work on 64-bit integers, this one works on 32 bits as
+        /// in JavaScript, because the point of it is a non-negative result: <c>-1 &gt;&gt;&gt; 0</c> is <c>4294967295</c>.
+        /// The left side is taken modulo 2³² and the shift count modulo 32.
+        /// </summary>
+        public static IValue UnsignedShiftRight(IValue left, IValue right) =>
+            new IntegerValue((uint)ToInteger(left) >> (int)(ToInteger(right) & 31));
+
+        /// <summary><c>**</c> and <c>Math.pow</c>. Integer powers stay integers unless they overflow or the exponent is negative.</summary>
+        public static IValue Power(IValue baseValue, IValue exponent)
+        {
+            baseValue = ToArithmetic(baseValue);
+            exponent = ToArithmetic(exponent);
+
+            if (baseValue is IntegerValue integerBase && exponent is IntegerValue integerExponent && integerExponent.Value >= 0)
+            {
+                try
+                {
+                    long result = 1, factor = integerBase.Value;
+                    for (long remaining = integerExponent.Value; remaining > 0; remaining >>= 1)
+                    {
+                        if ((remaining & 1) == 1) result = checked(result * factor);
+                        if (remaining > 1) factor = checked(factor * factor);
+                    }
+                    return new IntegerValue(result);
+                }
+                catch (OverflowException)
+                {
+                    // Fall through to floating point.
+                }
+            }
+
+            return new NumberValue(Math.Pow(baseValue.AsDouble(), exponent.AsDouble()));
+        }
+
+        /// <summary>What <c>typeof</c> gives for a value.</summary>
+        public static string TypeOf(IValue value) => value switch
+        {
+            IntegerValue or NumberValue => "number",
+            StringValue or CharacterValue => "string",
+            BooleanValue => "boolean",
+            UndefinedValue => "undefined",
+            IFunction => "function",
+            _ => "object",
+        };
+
+        /// <summary>
+        /// <c>key in obj</c>. A list has its indexes and <c>length</c>; anything else has a property if reading it gives
+        /// something other than <c>undefined</c> (objects can't hold <c>undefined</c>: setting it removes the property).
+        /// </summary>
+        public static bool In(IValue key, IValue obj)
+        {
+            if (obj is NullValue or UndefinedValue or IntegerValue or NumberValue or StringValue or CharacterValue or BooleanValue)
+                throw new ScriptException(new ErrorValue("TypeError", $"Cannot use 'in' operator to search for '{key.AsString()}' in {ValueFormatter.FormatNested(obj)}"));
+
+            if (obj is ListValue list)
+            {
+                if (key is StringValue text && long.TryParse(text.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long parsed))
+                    key = new IntegerValue(parsed);
+                if (key is IntegerValue index) return index.Value >= 0 && index.Value < list.Length;
+            }
+
+            return obj[key] is not UndefinedValue;
+        }
+
+        /// <summary>
+        /// <c>delete obj[key]</c>. An object loses the property. A list element becomes <c>undefined</c>, as JavaScript
+        /// leaves a hole, and the list keeps its length. Other values have no properties that can be removed, so it gives
+        /// <c>true</c> only if there was nothing there. Deleting from <c>null</c> or <c>undefined</c> is a TypeError.
+        /// </summary>
+        public static bool Delete(IValue obj, IValue key)
+        {
+            switch (obj)
+            {
+                case NullValue or UndefinedValue:
+                    throw new ScriptException(new ErrorValue("TypeError", $"Cannot convert {obj} to object"));
+                case ObjectValue:
+                    obj[key] = UndefinedValue.Instance;
+                    return true;
+                case ListValue list when key is IntegerValue index:
+                    if (index.Value >= 0 && index.Value < list.Length) list[(int)index.Value] = UndefinedValue.Instance;
+                    return true;
+                default:
+                    return obj[key] is UndefinedValue;
+            }
+        }
+
         // As in JavaScript, && and || return one of their operands rather than a boolean: && the left when it's falsy,
         // otherwise the right; || the left when it's truthy, otherwise the right.
         public static IValue LogicalAnd(IValue left, IValue right) => left.AsBool() ? right : left;

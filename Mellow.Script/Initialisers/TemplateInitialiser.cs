@@ -18,15 +18,15 @@ namespace Mellow.Script.Initialisers
         {
             Raws = new[] { Raw(template.Value, 1, 1) };
             Texts = Raws.Select(raw => raw.Unescape()).ToArray();
-            Substitutions = Array.Empty<IResolvable>();
+            Substitutions = Array.Empty<IExpression>();
         }
 
         [Nonterminal]
-        public TemplateInitialiser(Token<Patterns.TemplateHead> head, IResolvable substitution, Token<Patterns.TemplateTail> tail)
+        public TemplateInitialiser(Token<Patterns.TemplateHead> head, IExpression substitution, Token<Patterns.TemplateTail> tail)
             : this(head, substitution, Array.Empty<TemplateSpan>(), tail) { }
 
         [Nonterminal]
-        public TemplateInitialiser(Token<Patterns.TemplateHead> head, IResolvable substitution, IEnumerable<TemplateSpan> spans, Token<Patterns.TemplateTail> tail)
+        public TemplateInitialiser(Token<Patterns.TemplateHead> head, IExpression substitution, IEnumerable<TemplateSpan> spans, Token<Patterns.TemplateTail> tail)
         {
             TemplateSpan[] middle = spans.ToArray();
             Raws = new[] { Raw(head.Value, 1, 2) }
@@ -44,7 +44,7 @@ namespace Mellow.Script.Initialisers
         public IReadOnlyList<string> Raws { get; }
 
         /// <summary>The <c>${...}</c> expressions, in order.</summary>
-        public IReadOnlyList<IResolvable> Substitutions { get; }
+        public IReadOnlyList<IExpression> Substitutions { get; }
 
         public IValue Resolve(Context context)
         {
@@ -79,7 +79,7 @@ namespace Mellow.Script.Initialisers
     public class TemplateSpan : ISourceNode
     {
         [Nonterminal]
-        public TemplateSpan(Token<Patterns.TemplateMiddle> text, IResolvable substitution)
+        public TemplateSpan(Token<Patterns.TemplateMiddle> text, IExpression substitution)
         {
             Raw = TemplateInitialiser.Raw(text.Value, 1, 2);
             Substitution = substitution;
@@ -87,6 +87,6 @@ namespace Mellow.Script.Initialisers
 
         /// <summary>The text before the substitution as written, with escapes left as they are.</summary>
         public string Raw { get; }
-        public IResolvable Substitution { get; }
+        public IExpression Substitution { get; }
     }
 }

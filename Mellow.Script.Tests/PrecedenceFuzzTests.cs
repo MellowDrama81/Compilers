@@ -11,7 +11,7 @@ namespace Mellow.Script.Tests
     {
         // Precedence levels, loosest first, as in JavaScript.
         private const int Ternary = 1, Or = 2, And = 3, BitOr = 4, BitXor = 5, BitAnd = 6, Equality = 7, Relational = 8,
-            Shift = 9, Additive = 10, Multiplicative = 11, Unary = 12, Primary = 13;
+            Shift = 9, Additive = 10, Multiplicative = 11, Exponent = 12, Unary = 13, Primary = 14;
 
         private abstract record Node(int Precedence)
         {
@@ -41,7 +41,7 @@ namespace Mellow.Script.Tests
                 get
                 {
                     string operand = Operand.In(Unary);
-                    // Keep "- -3" from running together; this grammar has no "--", but it reads better.
+                    // Keep "- -3" from running together: "--3" would be a decrement.
                     return Op + ("-~!".Contains(operand[0]) ? " " : "") + operand;
                 }
             }
@@ -69,6 +69,7 @@ namespace Mellow.Script.Tests
                     "*" => checked((long)left * (long)right),
                     "<<" => (long)left << (int)(long)right,
                     ">>" => (long)left >> (int)(long)right,
+                    ">>>" => (long)((uint)(long)left >> (int)((long)right & 31)),
                     "&" => (long)left & (long)right,
                     "|" => (long)left | (long)right,
                     "^" => (long)left ^ (long)right,
@@ -82,6 +83,22 @@ namespace Mellow.Script.Tests
                     "||" => (bool)left || (bool)right,
                     _ => throw new InvalidOperationException(Op),
                 };
+            }
+        }
+
+        /// <summary>
+        /// <c>**</c>: right-associative, and its left operand can't be a unary expression (<c>-2 ** 2</c> is a syntax
+        /// error), so a unary left operand is bracketed.
+        /// </summary>
+        private record PowerNode(Node Left, Node Right) : Node(Exponent)
+        {
+            public override string Text => $"{Left.In(Primary)} ** {Right.In(Exponent)}";
+
+            public override object Evaluate()
+            {
+                long baseValue = (long)Left.Evaluate(), exponent = (long)Right.Evaluate(), result = 1;
+                for (long i = 0; i < exponent; i++) result = checked(result * baseValue);
+                return result;
             }
         }
 
@@ -102,13 +119,16 @@ namespace Mellow.Script.Tests
             public Node Integer(int depth)
             {
                 if (depth == 0 || random.NextDouble() < 0.2) return new Literal(random.Next(10));
-                switch (random.Next(5))
+                switch (random.Next(6))
                 {
                     case 0: return new UnaryNode(Pick("-", "~"), Integer(depth - 1));
+                    case 4:
+                        // Exponents stay small literals, so results stay in range; the base can be any expression.
+                        return new PowerNode(Integer(depth - 1), new Literal(random.Next(3)));
                     case 1: return new TernaryNode(Boolean(depth - 1), Integer(depth - 1), Integer(depth - 1));
                     case 2:
                         // Shift counts stay small literals, so the oracle and the script agree without overflow.
-                        return new BinaryNode(Pick("<<", ">>"), Shift, Integer(depth - 1), new Literal(random.Next(5)));
+                        return new BinaryNode(Pick("<<", ">>", ">>>"), Shift, Integer(depth - 1), new Literal(random.Next(5)));
                     default:
                         (string op, int level) = Pick(("+", Additive), ("-", Additive), ("*", Multiplicative), ("&", BitAnd), ("|", BitOr), ("^", BitXor));
                         return new BinaryNode(op, level, Integer(depth - 1), Integer(depth - 1));
@@ -184,6 +204,10 @@ namespace Mellow.Script.Tests
             Assert.Equal("5 - 2 - 1", leftChain.Text);
             Node rightChain = new BinaryNode("-", Additive, new Literal(5), new BinaryNode("-", Additive, new Literal(2), new Literal(1)));
             Assert.Equal("5 - (2 - 1)", rightChain.Text);
+            Node power = new PowerNode(new Literal(2), new PowerNode(new Literal(3), new Literal(2)));
+            Assert.Equal("2 ** 3 ** 2", power.Text);
+            Node negativeBase = new PowerNode(new UnaryNode("-", new Literal(2)), new Literal(2));
+            Assert.Equal("(-2) ** 2", negativeBase.Text);
             Node nestedTernary = new TernaryNode(new BoolLiteral(false), new Literal(1), new TernaryNode(new BoolLiteral(true), new Literal(2), new Literal(3)));
             Assert.Equal("false ? 1 : true ? 2 : 3", nestedTernary.Text);
         }

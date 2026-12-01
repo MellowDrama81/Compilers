@@ -9,14 +9,14 @@ namespace Mellow.Script.ControlFlow
     public class Throw : IExecutable
     {
         [Nonterminal]
-        public Throw([Keyword("throw")] Token keyword, IResolvable value)
+        public Throw([Keyword("throw")] Token keyword, IExpression value)
         {
             Keyword = keyword;
             Value = value;
         }
 
         public Token Keyword { get; }
-        public IResolvable Value { get; }
+        public IExpression Value { get; }
 
         public void Execute(Context context) => throw new ScriptException(Value.Resolve(context));
     }

@@ -8,7 +8,7 @@ using Mellow.Script.Values;
 namespace Mellow.Script.Operators.Arithmetic
 {
     /// <summary>Precedence level: prefix - + ! ~. Each level derives from the next looser one.</summary>
-    public interface IUnary : IProduct
+    public interface IUnary : IExponent
     {
     }
 }

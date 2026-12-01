@@ -1,36 +1,59 @@
 ﻿using Mellow.Compilers;
-using Mellow.Compilers.Patterns;
 using Mellow.Script.Values;
 
 namespace Mellow.Script
 {
     /// <summary>
-    /// <c>var name</c>. Usually the left side of an assignment: <c>var name = value</c>.
+    /// <c>var a;</c>, <c>var a = 1, b;</c> or <c>var [x, y] = pair, {z} = obj;</c>: declares each name in turn, giving it
+    /// its initialiser's value, or <c>undefined</c> if it has none.
     /// </summary>
-    public class Declaration : IResolvable, IAssignable
+    /// <remarks>
+    /// A statement rather than an expression, so that in <c>var a = 1, b = 2</c> the comma separates declarators and
+    /// isn't read as the comma operator.
+    /// </remarks>
+    public class VariableDeclaration : IExecutable
     {
         [Nonterminal]
-        public Declaration([Keyword("var")] Token var, Token<Patterns.Identifier> name)
+        public VariableDeclaration([Keyword("var")] Token var, [Separator(",")] IEnumerable<VariableDeclarator> declarators)
         {
             Var = var;
-            Name = name;
+            Declarators = declarators.ToArray();
         }
 
         public Token Var { get; }
-        public Token Name { get; }
+        public IReadOnlyList<VariableDeclarator> Declarators { get; }
 
-        public void Assign(Context context, IValue value)
+        public void Execute(Context context)
         {
-            context.Add(Name.Value, value);
+            foreach (VariableDeclarator declarator in Declarators)
+                declarator.Declare(context);
         }
 
-        public IValue Resolve(Context context)
+        public override string ToString() => $"var {string.Join(", ", Declarators)}";
+    }
+
+    /// <summary>One name or pattern in a <see cref="VariableDeclaration"/>, with its initialiser. A pattern must have one.</summary>
+    public class VariableDeclarator : ISourceNode
+    {
+        [Nonterminal]
+        public VariableDeclarator(BindingName name)
         {
-            IValue value = UndefinedValue.Instance;
-            context.Add(Name.Value, value);
-            return value;
+            Target = name;
         }
 
-        public override string ToString() => $"var {Name.Value}";
+        [Nonterminal]
+        public VariableDeclarator(IBindingTarget target, [Literal("=")] Token equals, IResolvable value)
+        {
+            Target = target;
+            Value = value;
+        }
+
+        public IBindingTarget Target { get; }
+        public IResolvable? Value { get; }
+
+        /// <summary>Evaluates the initialiser, then declares the name (or the pattern's names) with its value.</summary>
+        public void Declare(Context context) => Target.Bind(context, Value?.Resolve(context) ?? UndefinedValue.Instance);
+
+        public override string ToString() => Value is null ? $"{Target}" : $"{Target} = {Value}";
     }
 }

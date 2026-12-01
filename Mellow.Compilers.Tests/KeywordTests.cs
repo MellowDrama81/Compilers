@@ -61,6 +61,50 @@ namespace Mellow.Compilers.Tests
         public string Describe() => "go $";
     }
 
+    // A keyword between two names: it can't start straight after a word character either, so "xhas y" isn't "x has y".
+    public class HasStatement : IKeywordStatement
+    {
+        [Nonterminal]
+        public HasStatement(Token<KeywordName> owner, [Keyword("has")] Token keyword, Token<KeywordName> item) { Owner = owner.Value; Item = item.Value; }
+        public string Owner { get; }
+        public string Item { get; }
+        public string Describe() => $"{Owner} has {Item}";
+    }
+
+    // NotFollowedBy: "+" can't be followed by another "+", so "a++1" isn't "a + +1", as "++" would be one operator.
+    [Ignore(typeof(WhitespacePattern))]
+    public interface IPlusOperand { string Describe(); }
+
+    public class PlainOperand : IPlusOperand
+    {
+        [Nonterminal]
+        public PlainOperand(Token<IntegerPattern> value) { Value = value.Value; }
+        public string Value { get; }
+        public string Describe() => Value;
+    }
+
+    public class PositiveOperand : IPlusOperand
+    {
+        [Nonterminal]
+        public PositiveOperand([Literal("+")] Token plus, Token<IntegerPattern> value) { Value = value.Value; }
+        public string Value { get; }
+        public string Describe() => $"(+{Value})";
+    }
+
+    [Ignore(typeof(WhitespacePattern))]
+    public class PlusStatement : IKeywordStatement
+    {
+        [Nonterminal]
+        public PlusStatement(Token<KeywordName> name, [Literal("+", NotFollowedBy = "+")] Token plus, IPlusOperand operand) { Text = $"{name.Value}+{operand.Describe()}"; }
+        public string Text { get; }
+        public string Describe() => Text;
+    }
+
+    public class NotFollowedByOnPattern
+    {
+        [Nonterminal] public NotFollowedByOnPattern([Literal("+", NotFollowedBy = "+")] Token<IntegerPattern> value) { }
+    }
+
     public class KeywordProgram : IIgnore<WhitespacePattern>
     {
         [Nonterminal]
@@ -96,6 +140,15 @@ namespace Mellow.Compilers.Tests
         [InlineData("call()", "call()")]
         [InlineData("call ()", "call()")]
         [InlineData("calls", "name calls")]
+        // A keyword can't start straight after a word character.
+        [InlineData("x has y", "x has y")]
+        [InlineData("xhas y", "ERROR")]
+        [InlineData("xhasy", "name xhasy")]
+        // A literal with NotFollowedBy.
+        [InlineData("a + 1", "a+1")]
+        [InlineData("a+ +1", "a+(+1)")]
+        [InlineData("a + + 1", "a+(+1)")]
+        [InlineData("a++1", "ERROR")]
         public void MatchesKeywordsOnlyAsWholeWords(string source, string expected)
         {
             Assert.Equal(expected, Parse(source));
@@ -108,6 +161,13 @@ namespace Mellow.Compilers.Tests
         public void RejectsInvalidInput(string source)
         {
             Assert.Equal("ERROR", Parse(source));
+        }
+
+        [Fact]
+        public void NotFollowedByNeedsALiteralToken()
+        {
+            Assert.Equal("NotFollowedBy can only be used on a [Literal] Token parameter",
+                Assert.ThrowsAny<Exception>(() => Parser.Parse<NotFollowedByOnPattern>("1")).Message);
         }
 
         [Fact]
