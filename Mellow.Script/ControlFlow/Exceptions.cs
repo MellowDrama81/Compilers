@@ -100,13 +100,13 @@ namespace Mellow.Script.ControlFlow
         }
     }
 
-    /// <summary><c>catch (name) { }</c> or <c>catch { }</c>.</summary>
+    /// <summary><c>catch (name) { }</c>, <c>catch ({message}) { }</c> or <c>catch { }</c>.</summary>
     public class CatchClause : ISourceNode
     {
         [Nonterminal]
-        public CatchClause([Keyword("catch")] Token keyword, [Literal("(")] Token leftBracket, Token<Patterns.Identifier> name, [Literal(")")] Token rightBracket, Block body)
+        public CatchClause([Keyword("catch")] Token keyword, [Literal("(")] Token leftBracket, IBindingTarget binding, [Literal(")")] Token rightBracket, Block body)
         {
-            Name = name.Value;
+            Binding = binding;
             Body = body;
         }
 
@@ -116,15 +116,15 @@ namespace Mellow.Script.ControlFlow
             Body = body;
         }
 
-        public string? Name { get; }
+        /// <summary>What the caught value is bound to: a name, or a pattern such as <c>{message}</c>; or <c>null</c>.</summary>
+        public IBindingTarget? Binding { get; }
         public Block Body { get; }
 
         public void Run(Context context, Exception exception)
         {
             // The caught value is scoped to the catch block.
             Context catchContext = new Context(context);
-            if (Name is not null)
-                catchContext.Add(Name, ScriptException.ToValue(exception));
+            Binding?.Bind(catchContext, ScriptException.ToValue(exception));
 
             Body.Run(catchContext);
             context.TakeInterruption(catchContext);

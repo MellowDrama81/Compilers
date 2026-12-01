@@ -23,6 +23,6 @@ namespace Mellow.Script.Initialisers
         public Parameters Parameters { get; }
         public Block Body { get; }
 
-        public IValue Resolve(Context context) => new FunctionValue(context, Parameters.Names, Body, Parameters.Rest);
+        public IValue Resolve(Context context) => new FunctionValue(context, Parameters, Body);
     }
 }

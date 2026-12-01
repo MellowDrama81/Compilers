@@ -4,7 +4,7 @@ using Mellow.Script.Values;
 namespace Mellow.Script
 {
     /// <summary>Indexing: <c>list[0]</c>, <c>obj["key"]</c>. Can be assigned to.</summary>
-    public class Index : IPostfix, IAssignableResolvable, IReference
+    public class Index : IPostfix, IAssignableResolvable, IReference, IAssignmentTarget
     {
         [Nonterminal]
         public Index(IPostfix target, [Literal("[")] Token leftBracket, IResolvable key, [Literal("]")] Token rightBracket)

@@ -7,20 +7,21 @@ namespace Mellow.Script.Values
 {
     public class FunctionValue : IFunction
     {
-        public FunctionValue(Context context, IEnumerable<string> argumentNames, IBlock body, string? restName = null)
+        public FunctionValue(Context context, Parameters parameters, IBlock body)
         {
-            ArgumentNames = argumentNames.ToList().AsReadOnly();
-            RestName = restName;
+            Parameters = parameters;
             Context = context;
             Body = body;
         }
 
+        /// <summary>A function with plain named parameters, and optionally a rest parameter.</summary>
+        public FunctionValue(Context context, IEnumerable<string> argumentNames, IBlock body, string? restName = null)
+            : this(context, Parameters.FromNames(argumentNames, restName), body) { }
+
         public IValue this[IValue key] { get => UndefinedValue.Instance; set => throw new Exception("Functions have no settable properties"); }
 
-        public IReadOnlyList<string> ArgumentNames { get; }
-
-        /// <summary>The rest parameter (<c>...name</c>), which gets a list of the arguments after the named ones; or <c>null</c>.</summary>
-        public string? RestName { get; }
+        /// <summary>The parameters: names or patterns, with any defaults, and any rest parameter.</summary>
+        public Parameters Parameters { get; }
 
         public Context Context { get; }
         public IBlock Body { get; }
@@ -50,16 +51,17 @@ namespace Mellow.Script.Values
             Context innerContext = new Context(Context, thisValue);
             List<IValue> values = arguments as List<IValue> ?? arguments.ToList();
 
-            for (int i = 0; i < ArgumentNames.Count; i++)
-                innerContext.Add(ArgumentNames[i], i < values.Count ? values[i] : UndefinedValue.Instance);
+            // Every argument is also in args, unless a parameter has that name. It's bound first, so defaults can use it.
+            if (!Parameters.BindsArgs)
+                innerContext.Add("args", new ListValue(values));
+
+            // Parameters are bound in order, so a default can use the parameters before it: function(a, b = a * 2).
+            IReadOnlyList<BindingElement> elements = Parameters.Elements;
+            for (int i = 0; i < elements.Count; i++)
+                elements[i].Receive(innerContext, i < values.Count ? values[i] : UndefinedValue.Instance);
 
             // The rest parameter is always a list, empty when there are no more arguments.
-            if (RestName is not null)
-                innerContext.Add(RestName, new ListValue(values.Skip(ArgumentNames.Count)));
-
-            // Every argument is also in args, unless a parameter has that name.
-            if (RestName != "args" && !ArgumentNames.Contains("args"))
-                innerContext.Add("args", new ListValue(values));
+            Parameters.Rest?.Receive(innerContext, new ListValue(values.Skip(elements.Count)));
 
             return innerContext;
         }

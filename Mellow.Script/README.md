@@ -58,9 +58,9 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 |---|---|
 | Block | `{ statements }` (may be empty). Each block is a new scope |
 | Expression | `expression;`, for example `a = 1;` or `f(x);` |
-| Variable declaration | `var name;` or `var name = value;` |
+| Variable declaration | `var name;` or `var name = value;`, or a destructuring pattern: `var [a, b] = list;`, `var {x, y} = point;` (see [Destructuring](#destructuring)) |
 | Return | `return value;` or `return;` |
-| Function declaration | `function name(a, b) { ... }` (no `;` needed). Hoisted: it can be called anywhere in its block. The last parameter can be a rest parameter: `function name(a, ...rest) { ... }` |
+| Function declaration | `function name(a, b) { ... }` (no `;` needed). Hoisted: it can be called anywhere in its block. Parameters can have defaults and be patterns, and the last can be a rest parameter: `function name(a, b = 1, {c}, ...rest) { ... }` |
 | If | `if (condition) statement`, optionally followed by `else statement` |
 | While | `while (condition) statement` |
 | Do-while | `do statement while (condition);`. The body runs at least once, and `continue` skips to the condition check |
@@ -241,8 +241,30 @@ var defaults = {color: "red", size: 1};
 - Items are evaluated left to right, and the copy is shallow: `[...a]` is a new list, but objects inside it are shared.
 - Combined with a rest parameter, `function f(...args) { return g(...args); }` passes its arguments on.
 
-### Exceptions
+### Destructuring
+
 ```js
+var [first, , third = 0, ...others] = [1, 2, undefined, 4, 5];
+// first is 1, third is 0 (the default), others is [4, 5]
+
+var {name, age: years = 0, ...extra} = {name: "Ann", city: "Perth"};
+// name is "Ann", years is 0, extra is {city: "Perth"}
+
+[a, b] = [b, a];                         // swaps a and b
+function area({width, height = width}) { return width * height; }
+try { risky(); } catch ({message}) { log.push(message); }
+```
+
+Destructuring works as in JavaScript, in `var` declarations, assignments, function parameters and catch clauses:
+- **Array patterns** take a list's elements in order, or the items of a string, Set or Map, as for [spread](#spread). Missing items are `undefined`. Leave a gap to skip one (`[, b]`), and end with `...rest` for the remaining items as a list.
+- **Object patterns** take properties by name: `{a}` is short for `{a: a}`, and `{a: x}` puts property `a` in `x`. Keys can be names, strings or integers. `...rest` collects the own properties that weren't named into a new object. Any value but `null` and `undefined` can be destructured, so `var {length} = "abc"` works.
+- **Defaults** (`= value`) are used when the value is `undefined`, and are only evaluated then.
+- **Patterns nest:** `var {a: [x, {y}]} = ...`.
+- **In declarations**, a pattern needs a value (`var [a];` is a syntax error), and declares every name in it.
+- **In assignments**, the targets can be variables, properties or elements: `[obj.x, list[0]] = pair`. The right side is evaluated first, so `[a, b] = [b, a]` swaps. Unlike JavaScript, an object pattern at the start of a statement needs no brackets: `{a, b} = obj;` works.
+- **Errors:** destructuring something that isn't iterable as an array is a `TypeError` (`5 is not iterable, so it can't be destructured`), and so is destructuring `null` or `undefined` as an object (`Cannot destructure null`).
+
+### Exceptions```js
 {
     var log = [];
 
@@ -264,7 +286,7 @@ var defaults = {color: "red", size: 1};
 ```
 
 - **`throw value;`** throws any value, but usually an error object (see [Error objects](#error-objects)).
-- **`try`** needs a `catch`, a `finally`, or both. The catch binding is optional (`catch { ... }`), and it's scoped to the catch block.
+- **`try`** needs a `catch`, a `finally`, or both. The catch binding is optional (`catch { ... }`), can be a pattern (`catch ({message}) { ... }`), and is scoped to the catch block.
 - **`catch` catches runtime errors too**, as error objects:
   - the language's own errors have the name `"Error"`, for example `"x does not exist"` or `"f is not a function"`;
   - exceptions thrown by .NET methods called from the script keep their type name, for example `"ArgumentOutOfRangeException"`. If the script rethrows one, the host gets the original .NET exception as the `InnerException`.
@@ -551,7 +573,9 @@ Keywords are only recognised as whole words, so names that start with one are fi
 - **`this`** is the object a function was called on (`o.f()`). Calling a method on its own (`var g = o.f; g()`) leaves `this` as `undefined`.
 - Assigning to an undeclared name throws `"<name> does not exist"`, and declaring a name twice in one scope throws `"<name> already declared"`.
 - `return` stops every enclosing block and loop, and stores the value in `Context.Return`. A pending `break` or `continue` is held in `Context.Jump` the same way, until a loop consumes it.
-- A function captures the scope it was defined in. When called, it binds its named parameters (`undefined` for any not passed), and returns the `return` value, or `null` if there isn't one.
+- A function captures the scope it was defined in. When called, it binds its parameters (`undefined` for any not passed), and returns the `return` value, or `null` if there isn't one.
+- **Default parameters:** `function(a, b = a * 2)` uses the default when the argument is missing or `undefined` (not `null`). Defaults are evaluated at each call, in order, so they can use earlier parameters and `args`.
+- **Pattern parameters:** a parameter can be a destructuring pattern, `function({name, age = 0})` or `function([first, second])`, with its own default: `function({a} = {})`.
 - **Rest parameters:** a last parameter written `...name` gets a list of the remaining arguments, which is empty when there are none. So `function sum(...xs)` called as `sum(1, 2, 3)` gets `xs` as `[1, 2, 3]`, and `function(a, ...rest)` called with one argument gets `rest` as `[]`. As in JavaScript, there can only be one, it must come last, and it can't have a trailing comma.
 - **`args`:** every function also gets an `args` list holding all its arguments, like JavaScript's `arguments`. A parameter called `args` takes its place.
 - Recursion is limited by the stack available. Going too deep throws a catchable `RangeError` (see [Exceptions](#exceptions)).
@@ -622,7 +646,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
 | `ControlFlow/` | `if`/`else`, `while`, `do`/`while`, `for`, `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
 | `ScriptException.cs` | The exception an uncaught `throw` raises, and the conversion of .NET exceptions to error objects |
-| `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs`, `TaggedTemplate.cs`, `Spread.cs`, `Parameters.cs` | Basic and postfix expressions |
+| `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs`, `TaggedTemplate.cs`, `Spread.cs`, `Parameters.cs`, `Destructuring.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function, array, object, regular expression and template literals |

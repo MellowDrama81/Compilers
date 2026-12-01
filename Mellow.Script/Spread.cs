@@ -51,14 +51,14 @@ namespace Mellow.Script
         /// one-character strings), a Set's values, or a Map's <c>[key, value]</c> pairs. Anything else isn't iterable,
         /// which is a <c>TypeError</c>.
         /// </summary>
-        public static IEnumerable<IValue> Items(IValue value, object source) => value switch
+        public static IEnumerable<IValue> Items(IValue value, object source, string use = "spread") => value switch
         {
             ListValue list => list.Items.ToArray(),
             StringValue text => text.Value.Select(character => (IValue)new StringValue(character.ToString())).ToArray(),
             CharacterValue character => new IValue[] { new StringValue(character.Value.ToString()) },
             SetValue set => set.Items.ToArray(),
             MapValue map => map.Entries.Select(entry => (IValue)new ListValue(new[] { entry.Key, entry.Value })).ToArray(),
-            _ => throw new ScriptException(new ErrorValue("TypeError", $"{source} is not iterable, so it can't be spread")),
+            _ => throw new ScriptException(new ErrorValue("TypeError", $"{source} is not iterable, so it can't be {use}")),
         };
 
         /// <summary>

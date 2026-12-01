@@ -3,40 +3,49 @@ using Mellow.Compilers;
 namespace Mellow.Script
 {
     /// <summary>
-    /// A function's parameter list, between the brackets: <c>a, b</c>, optionally ending with a rest parameter,
-    /// <c>a, ...rest</c> or <c>...rest</c>, which collects the remaining arguments into a list. As in JavaScript, the rest
-    /// parameter must come last, with no trailing comma.
+    /// A function's parameter list, between the brackets. Each parameter is a name or a destructuring pattern, with an
+    /// optional default: <c>a, b = 1, {x, y}, [first, ...others] = []</c>. The list can end with a rest parameter,
+    /// <c>...rest</c>, which collects the remaining arguments into a list. As in JavaScript, the rest parameter must
+    /// come last, with no trailing comma.
     /// </summary>
     public class Parameters : ISourceNode
     {
         [Nonterminal]
-        public Parameters([Separator(",")] IEnumerable<Token<Patterns.Identifier>> names)
-            : this(names, null) { }
+        public Parameters([Separator(",")] IEnumerable<BindingElement> elements)
+            : this(elements, null) { }
 
         [Nonterminal]
-        public Parameters([Separator(",")] IEnumerable<Token<Patterns.Identifier>> names, [Literal(",")] Token comma, [Literal("...")] Token dots, Token<Patterns.Identifier> rest)
-            : this(names, rest) { }
+        public Parameters([Separator(",")] IEnumerable<BindingElement> elements, [Literal(",")] Token comma, [Literal("...")] Token dots, IBindingTarget rest)
+            : this(elements, rest) { }
 
         [Nonterminal]
-        public Parameters([Literal("...")] Token dots, Token<Patterns.Identifier> rest)
-            : this(Array.Empty<Token<Patterns.Identifier>>(), rest) { }
+        public Parameters([Literal("...")] Token dots, IBindingTarget rest)
+            : this(Array.Empty<BindingElement>(), rest) { }
 
-        private Parameters(IEnumerable<Token<Patterns.Identifier>> names, Token<Patterns.Identifier>? rest)
+        private Parameters(IEnumerable<BindingElement> elements, IBindingTarget? rest)
         {
-            Names = names.Select(name => name.Value).ToArray();
-            Rest = rest?.Value;
+            Elements = elements.ToArray();
+            Rest = rest is null ? null : new BindingElement(rest, null);
+            BindsArgs = Elements.Append(Rest).Any(element => element?.Target.Names.Contains("args") == true);
         }
 
+        /// <summary>Plain named parameters, as a host might create them.</summary>
+        internal static Parameters FromNames(IEnumerable<string> names, string? rest) =>
+            new Parameters(names.Select(name => new BindingElement(new BindingName(name), null)), rest is null ? null : new BindingName(rest));
+
         /// <summary>No parameters: <c>()</c>.</summary>
-        public static Parameters None { get; } = new Parameters(Array.Empty<Token<Patterns.Identifier>>(), null);
+        public static Parameters None { get; } = new Parameters(Array.Empty<BindingElement>(), null);
 
-        /// <summary>The named parameters, in order, not including the rest parameter.</summary>
-        public IReadOnlyList<string> Names { get; }
+        /// <summary>The parameters, in order, not including the rest parameter.</summary>
+        public IReadOnlyList<BindingElement> Elements { get; }
 
-        /// <summary>The rest parameter's name, or <c>null</c> if there isn't one.</summary>
-        public string? Rest { get; }
+        /// <summary>The rest parameter, or <c>null</c> if there isn't one.</summary>
+        public BindingElement? Rest { get; }
+
+        /// <summary>Whether a parameter is called <c>args</c>, which then replaces the built-in <c>args</c> list.</summary>
+        public bool BindsArgs { get; }
 
         public override string ToString() =>
-            string.Join(", ", Rest is null ? Names : Names.Append("..." + Rest));
+            string.Join(", ", Rest is null ? Elements.Select(element => element.ToString()) : Elements.Select(element => element.ToString()).Append("..." + Rest));
     }
 }

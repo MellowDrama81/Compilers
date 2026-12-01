@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace Mellow.Script
 {
-    public class Variable : IFactor, IAssignableResolvable
+    public class Variable : IFactor, IAssignableResolvable, IAssignmentTarget
     {
         [Nonterminal]
         public Variable(Token<Patterns.Identifier> identifier)

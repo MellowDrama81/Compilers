@@ -4,7 +4,7 @@ using Mellow.Script.Values;
 namespace Mellow.Script
 {
     /// <summary>Property access: <c>obj.name</c>. Can be assigned to.</summary>
-    public class MemberAccess : IPostfix, IAssignableResolvable, IReference
+    public class MemberAccess : IPostfix, IAssignableResolvable, IReference, IAssignmentTarget
     {
         [Nonterminal]
         public MemberAccess(IPostfix target, [Literal(".")] Token dot, Token<Patterns.Identifier> name)
