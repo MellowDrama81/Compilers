@@ -8,7 +8,7 @@ namespace Mellow.Script.Initialisers
     public class FunctionInitialiser : IConstant
     {
         [Nonterminal]
-        public FunctionInitialiser([Literal("function")] Token keyword, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<Token<Patterns.Identifier>> parameters, [Literal(")")] Token rightBracket, Block body)
+        public FunctionInitialiser([Keyword("function")] Token keyword, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<Token<Patterns.Identifier>> parameters, [Literal(")")] Token rightBracket, Block body)
         {
             Keyword = keyword;
             Parameters = parameters.Select(parameter => parameter.Value).ToArray();
@@ -16,7 +16,7 @@ namespace Mellow.Script.Initialisers
         }
 
         [Nonterminal]
-        public FunctionInitialiser([Literal("function")] Token keyword, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+        public FunctionInitialiser([Keyword("function")] Token keyword, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
         {
             Keyword = keyword;
             Parameters = Array.Empty<string>();

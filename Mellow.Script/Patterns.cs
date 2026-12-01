@@ -41,10 +41,7 @@ namespace Mellow.Script
                 '/') { }
         }
 
-        /// <summary>
-        /// Whitespace and comments: what's skipped between tokens, and what must separate a keyword from a following
-        /// name (<c>return x</c>, <c>return/* why */x</c>).
-        /// </summary>
+        /// <summary>Whitespace and comments: what's skipped between tokens.</summary>
         public class Gap : Pattern
         {
             public Gap() : base(Repeat(Any(WhitespaceCharacter, new LineComment(), new BlockComment()))) { }
@@ -74,6 +71,10 @@ namespace Mellow.Script
             private static Pattern Class() => Sequence('[', Any(Not(']', '\\', '\n'), Escape()).Repeat().Optional(), ']');
         }
 
+        /// <summary>
+        /// Words that can't be names. The grammar matches them with <c>[Keyword]</c>, so they're only recognised as
+        /// whole words: <c>variable</c> and <c>returnValue</c> are names, not <c>var iable</c> or <c>return Value</c>.
+        /// </summary>
         public static readonly string[] Keywords =
         {
             "var", "function", "return", "if", "else", "while", "do", "for", "break", "continue",

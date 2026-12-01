@@ -1,4 +1,5 @@
-﻿using Mellow.Compilers.Matchers;
+﻿using Mellow.Compilers.Rules;
+using Mellow.Compilers.Matchers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -14,11 +15,14 @@ namespace Mellow.Compilers.Parsers
         private readonly StringBuilder stringBuilder;
         private IMatcher matcher;        
 
-        public TokenParser(ITokenBuilder tokenBuilder, int index, IMatcher matcher)
+        private readonly Rule? lookahead;
+
+        public TokenParser(ITokenBuilder tokenBuilder, int index, IMatcher matcher, Rule? lookahead = null)
         {
             this.tokenBuilder = tokenBuilder;
             this.index = index;
             this.matcher = matcher;
+            this.lookahead = lookahead;
             stringBuilder = new StringBuilder();
         }
         protected override IEnumerable<BaseParser> Children => Enumerable.Empty<BaseParser>();
@@ -36,6 +40,8 @@ namespace Mellow.Compilers.Parsers
             if (!matcher.Complete) throw new Exception("Not complete");
             return tokenBuilder.Build(index, stringBuilder.ToString());
         }
+
+        protected override Rule? DetermineLookahead() => lookahead;
 
         public override string ToString() => "Token";
 

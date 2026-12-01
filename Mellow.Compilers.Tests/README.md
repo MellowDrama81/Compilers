@@ -5,6 +5,7 @@ xUnit test project for [Mellow.Compilers](../Mellow.Compilers/README.md), the gr
 | File | Covers |
 |---|---|
 | `GrammarTests.cs` | A self-contained calculator grammar: precedence, chains of left-recursive rules, incremental parsing, incomplete input, long input (regression test for exponential and quadratic slowdowns), separated lists (including the empty-list constructor and trailing separators), and `Except` patterns |
+| `KeywordTests.cs` | `[Keyword]` word boundaries, using a grammar that's ambiguous without them (`letter` as `let ter`): keywords followed by punctuation, at the end of a rule and of the input, extra word characters |
 | `ChainTests`, `MatchersTests`, `ParsersTests`, `PatternsTests`, `RulesTests`, `UtilityTests` | Empty placeholders that mirror the library's folders |
 
 The larger Mellow.Script grammar in [Mellow.Script.Tests](../Mellow.Script.Tests/README.md) exercises the library too.

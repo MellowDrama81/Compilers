@@ -7,16 +7,15 @@ namespace Mellow.Script
     /// <summary><c>return value</c> or a bare <c>return</c>.</summary>
     public class Return : IExecutable
     {
-        // Whitespace or a comment after the keyword is required, so "returnValue" isn't read as "return Value".
         [Nonterminal]
-        public Return([Literal("return")] Token keyword, [Pattern(typeof(Patterns.Gap))] Token gap, IResolvable source)
+        public Return([Keyword("return")] Token keyword, IResolvable source)
         {
             Keyword = keyword;
             Source = source;
         }
 
         [Nonterminal]
-        public Return([Literal("return")] Token keyword)
+        public Return([Keyword("return")] Token keyword)
         {
             Keyword = keyword;
         }

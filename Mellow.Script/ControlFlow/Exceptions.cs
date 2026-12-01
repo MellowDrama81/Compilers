@@ -8,9 +8,8 @@ namespace Mellow.Script.ControlFlow
     /// <summary><c>throw value</c>. Any value can be thrown; JavaScript-style error objects are <c>{ message: "..." }</c>.</summary>
     public class Throw : IExecutable
     {
-        // Whitespace or a comment after the keyword is required, so "throwable" isn't read as "throw able".
         [Nonterminal]
-        public Throw([Literal("throw")] Token keyword, [Pattern(typeof(Patterns.Gap))] Token gap, IResolvable value)
+        public Throw([Keyword("throw")] Token keyword, IResolvable value)
         {
             Keyword = keyword;
             Value = value;
@@ -29,15 +28,15 @@ namespace Mellow.Script.ControlFlow
     public class Try : IClosedBlock
     {
         [Nonterminal]
-        public Try([Literal("try")] Token keyword, Block body, CatchClause catchClause)
+        public Try([Keyword("try")] Token keyword, Block body, CatchClause catchClause)
             : this(body, catchClause, null) { }
 
         [Nonterminal]
-        public Try([Literal("try")] Token keyword, Block body, FinallyClause finallyClause)
+        public Try([Keyword("try")] Token keyword, Block body, FinallyClause finallyClause)
             : this(body, null, finallyClause) { }
 
         [Nonterminal]
-        public Try([Literal("try")] Token keyword, Block body, CatchClause catchClause, FinallyClause finallyClause)
+        public Try([Keyword("try")] Token keyword, Block body, CatchClause catchClause, FinallyClause finallyClause)
             : this(body, catchClause, finallyClause) { }
 
         private Try(Block body, CatchClause? catchClause, FinallyClause? finallyClause)
@@ -105,14 +104,14 @@ namespace Mellow.Script.ControlFlow
     public class CatchClause : ISourceNode
     {
         [Nonterminal]
-        public CatchClause([Literal("catch")] Token keyword, [Literal("(")] Token leftBracket, Token<Patterns.Identifier> name, [Literal(")")] Token rightBracket, Block body)
+        public CatchClause([Keyword("catch")] Token keyword, [Literal("(")] Token leftBracket, Token<Patterns.Identifier> name, [Literal(")")] Token rightBracket, Block body)
         {
             Name = name.Value;
             Body = body;
         }
 
         [Nonterminal]
-        public CatchClause([Literal("catch")] Token keyword, Block body)
+        public CatchClause([Keyword("catch")] Token keyword, Block body)
         {
             Body = body;
         }
@@ -136,7 +135,7 @@ namespace Mellow.Script.ControlFlow
     public class FinallyClause : ISourceNode
     {
         [Nonterminal]
-        public FinallyClause([Literal("finally")] Token keyword, Block body)
+        public FinallyClause([Keyword("finally")] Token keyword, Block body)
         {
             Body = body;
         }

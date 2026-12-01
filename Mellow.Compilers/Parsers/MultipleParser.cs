@@ -1,4 +1,5 @@
-﻿using Mellow.Compilers.Chains;
+﻿using Mellow.Compilers.Rules;
+using Mellow.Compilers.Chains;
 using Mellow.Compilers.Extensions;
 using Mellow.Compilers.Matchers;
 using Mellow.Compilers.Utility;
@@ -83,10 +84,17 @@ namespace Mellow.Compilers.Parsers
         private IEnumerable<PrefixedParser> GetParsers(IEnumerable<PrefixedParser> parsers, ParserContext context)
             => parsers.SelectMany(parser => parser.GetNextGeneration(context))
                 // Paths that reach the same child parser in the same role have identical futures; keep the first (see ConstructorParser).
-                .DistinctBy(parser => (parser.GetType(), parser.Parser));
+                .DistinctBy(parser => (parser.GetType(), parser.Parser, parser.Guard));
 
         protected override void Write(char character)
         {
+            // Paths started this character after a conditional completion: drop them if the condition fails.
+            foreach (PrefixedParser parser in parsers!)
+            {
+                if (parser.Guard is null) continue;
+                if (parser.Guard.Matches(character)) parser.Dead = true;
+                parser.Guard = null;
+            }
         }
 
         protected override ParserStatus DetermineStatus()
@@ -102,13 +110,19 @@ namespace Mellow.Compilers.Parsers
 
         public override object Read()
         {
-            PrefixedParser? completeParser = parsers?
-                .FirstOrDefault(parser => parser.Status == ParserStatus.Complete);
+            PrefixedParser? completeParser = Chosen;
 
             if (completeParser is null) throw new Exception("Not complete");
 
             return new Multiple<Item>(completeParser.Read());
         }
+
+        private PrefixedParser? Chosen =>
+            parsers?.Where(parser => parser.Status == ParserStatus.Complete)
+                .OrderBy(parser => parser.Parser.Lookahead is null ? 0 : 1)
+                .FirstOrDefault();
+
+        protected override Rule? DetermineLookahead() => Chosen?.Parser.Lookahead;
 
         private BaseParser CreateIgnoreParser(ParserContext context) => context.GetIgnoreParser(Ignore);
         private BaseParser CreateItemParser(ParserContext context) => context.GetParser(Literal, PatternType, null, ItemType, Ignore);
@@ -126,19 +140,29 @@ namespace Mellow.Compilers.Parsers
             public IChain<Item> Prefix { get; }
             public BaseParser Parser { get; }
 
-            public ParserStatus Status => Parser.Status;
+            /// <summary>Characters that mustn't come first on this path (it follows a keyword); checked on its first character.</summary>
+            public Rule? Guard { get; set; }
+
+            /// <summary>Whether the guard failed, ending this path.</summary>
+            public bool Dead { get; set; }
+
+            public ParserStatus Status => Dead ? ParserStatus.Invalid : Parser.Status;
 
             public abstract IChain<Item> Read();
 
             protected abstract IEnumerable<PrefixedParser> GetNext(ParserContext context);
             public IEnumerable<PrefixedParser> GetNextGeneration(ParserContext context)
             {
-                switch (Parser.Status)
+                switch (Status)
                 {
                     case ParserStatus.Invalid:
                         return Enumerable.Empty<PrefixedParser>();
                     case ParserStatus.Complete:
-                        return GetNext(context).Prepend(this);
+                        // If the completion depends on the next character (a keyword), so do the paths that follow it.
+                        Rule? guard = Parser.Lookahead;
+                        PrefixedParser[] next = GetNext(context).ToArray();
+                        foreach (PrefixedParser path in next) path.Guard = guard;
+                        return next.Prepend(this);
                     default:
                         return this.Yield();
                 }
@@ -219,10 +243,17 @@ namespace Mellow.Compilers.Parsers
 
         private IEnumerable<PrefixedParser> GetParsers(IEnumerable<PrefixedParser> parsers, ParserContext context)
             => parsers.SelectMany(parser => parser.GetNextGeneration(context))
-                .DistinctBy(parser => (parser.GetType(), parser.Parser, parser.End));
+                .DistinctBy(parser => (parser.GetType(), parser.Parser, parser.End, parser.Guard));
 
         protected override void Write(char character)
         {
+            // Paths started this character after a conditional completion: drop them if the condition fails.
+            foreach (PrefixedParser parser in parsers!)
+            {
+                if (parser.Guard is null) continue;
+                if (parser.Guard.Matches(character)) parser.Dead = true;
+                parser.Guard = null;
+            }
         }
 
         protected override ParserStatus DetermineStatus()
@@ -238,13 +269,19 @@ namespace Mellow.Compilers.Parsers
 
         public override object Read()
         {
-            PrefixedParser? completeParser = parsers?
-                .FirstOrDefault(parser => parser.EnumerableComplete);
+            PrefixedParser? completeParser = Chosen;
 
             if (completeParser is null) throw new Exception("Not complete");
 
             return new Multiple<Item, Separator>(completeParser.ReadItems(), completeParser.ReadSeparators());
         }
+
+        private PrefixedParser? Chosen =>
+            parsers?.Where(parser => parser.EnumerableComplete)
+                .OrderBy(parser => parser.Parser.Lookahead is null ? 0 : 1)
+                .FirstOrDefault();
+
+        protected override Rule? DetermineLookahead() => Chosen?.Parser.Lookahead;
 
         private BaseParser CreateIgnoreParser(ParserContext context) => context.GetIgnoreParser(Ignore);
         private BaseParser CreateSeparatorParser(ParserContext context) => context.GetParser(SeparatorLiteral, null, null, SeparatorType, Ignore);
@@ -267,7 +304,13 @@ namespace Mellow.Compilers.Parsers
             public BaseParser Parser { get; }
             public bool End { get; }
 
-            public ParserStatus Status => Parser.Status;
+            /// <summary>Characters that mustn't come first on this path (it follows a keyword); checked on its first character.</summary>
+            public Rule? Guard { get; set; }
+
+            /// <summary>Whether the guard failed, ending this path.</summary>
+            public bool Dead { get; set; }
+
+            public ParserStatus Status => Dead ? ParserStatus.Invalid : Parser.Status;
 
             public bool EnumerableComplete => End && Status == ParserStatus.Complete;
 
@@ -277,12 +320,16 @@ namespace Mellow.Compilers.Parsers
             protected abstract IEnumerable<PrefixedParser> GetNext(ParserContext context);
             public IEnumerable<PrefixedParser> GetNextGeneration(ParserContext context)
             {
-                switch (Parser.Status)
+                switch (Status)
                 {
                     case ParserStatus.Invalid:
                         return Enumerable.Empty<PrefixedParser>();
                     case ParserStatus.Complete:
-                        return GetNext(context).Prepend(this);
+                        // If the completion depends on the next character (a keyword), so do the paths that follow it.
+                        Rule? guard = Parser.Lookahead;
+                        PrefixedParser[] next = GetNext(context).ToArray();
+                        foreach (PrefixedParser path in next) path.Guard = guard;
+                        return next.Prepend(this);
                     default:
                         return this.Yield();
                 }

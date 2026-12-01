@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Mellow.Compilers.Rules;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -48,12 +49,23 @@ namespace Mellow.Compilers.Parsers
         {
             //Console.WriteLine($"{INDENT}{this} ({ID}): READ");
 
-            BaseParser? completeParser = parsers.FirstOrDefault(parser => parser.Status == ParserStatus.Complete);
+            BaseParser? completeParser = Chosen;
 
             if (completeParser is null) throw new Exception("Not complete");
 
             return completeParser.Read();
         }
+
+        /// <summary>
+        /// The complete alternative to read: one with no condition on what follows if there is one, so the value read
+        /// is never one whose condition fails while another alternative's holds.
+        /// </summary>
+        private BaseParser? Chosen =>
+            parsers?.Where(parser => parser.Status == ParserStatus.Complete)
+                .OrderBy(parser => parser.Lookahead is null ? 0 : 1)
+                .FirstOrDefault();
+
+        protected override Rule? DetermineLookahead() => Chosen?.Lookahead;
 
         public override string ToString() => Type.Name;
 

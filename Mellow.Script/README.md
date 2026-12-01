@@ -429,7 +429,7 @@ return data.tags.length;                     // 2
 
 Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null` and `undefined` can't be used as names. They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)).
 
-`var`, `return`, `throw`, `case` and named `function` declarations must be followed by whitespace or a comment, and so must `else` and `do` unless a `{` follows them. That's how `variable`, `returnValue` and `elsewhere` stay ordinary names rather than reading as `var iable` or `return Value`. A consequence is that `return(x)` must be written `return (x)`.
+Keywords are only recognised as whole words, so names that start with one are fine: `variable`, `returnValue`, `elsewhere` and `breakout` are ordinary names, not `var iable` or `return Value`. A keyword needs no space before punctuation: `return(x)`, `if(x)`, `else{`, `case"a":` and `throw(e)` all work. (The grammar uses the library's `[Keyword]` attribute for this.)
 
 ### Scope and functions
 

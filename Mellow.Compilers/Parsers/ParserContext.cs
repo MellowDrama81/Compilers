@@ -1,4 +1,5 @@
-﻿using Mellow.Compilers.Matchers;
+﻿using Mellow.Compilers.Rules;
+using Mellow.Compilers.Matchers;
 using Mellow.Compilers.Patterns;
 using System;
 using System.Collections.Generic;
@@ -14,7 +15,7 @@ namespace Mellow.Compilers.Parsers
     {
         private readonly Dictionary<Type, BaseParser> typeParsers = new Dictionary<Type, BaseParser>();
         private readonly Dictionary<Type, ClassParser> classParsers = new Dictionary<Type, ClassParser>();
-        private readonly Dictionary<IMatcher, TokenParser> tokenParsers = new Dictionary<IMatcher, TokenParser>();
+        private readonly Dictionary<(IMatcher, Rule?), TokenParser> tokenParsers = new Dictionary<(IMatcher, Rule?), TokenParser>();
 
         public ParserContext(MatcherSource matcherSource, int index, char character)
         {
@@ -60,14 +61,22 @@ namespace Mellow.Compilers.Parsers
             }
         }
 
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<ParameterInfo, (string? Literal, Type? PatternType, string? Separator)> parameterAttributes = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<ParameterInfo, (string? Literal, Type? PatternType, string? Separator, KeywordAttribute? Keyword)> parameterAttributes = new();
 
         public BaseParser GetParser(ParameterInfo parameter, TypeSet ignore)
         {
-            (string? literal, Type? patternType, string? separator) = parameterAttributes.GetOrAdd(parameter, parameter => (
+            (string? literal, Type? patternType, string? separator, KeywordAttribute? keyword) = parameterAttributes.GetOrAdd(parameter, parameter => (
                 parameter.GetCustomAttribute<LiteralAttribute>()?.Value,
                 parameter.GetCustomAttribute<PatternAttribute>()?.PatternType,
-                parameter.GetCustomAttribute<SeparatorAttribute>()?.Value));
+                parameter.GetCustomAttribute<SeparatorAttribute>()?.Value,
+                parameter.GetCustomAttribute<KeywordAttribute>()));
+
+            if (keyword is not null)
+            {
+                if (parameter.ParameterType != typeof(Token)) throw new Exception("[Keyword] can only be used on a Token parameter");
+                return GetKeywordParser(keyword.Value, keyword.WordCharacters);
+            }
+
             return GetParser(literal, patternType, separator, parameter.ParameterType, ignore);
         }
 
@@ -150,14 +159,17 @@ namespace Mellow.Compilers.Parsers
 
         public TokenParser GetLiteralParser(string literal) => GetParser(TokenBuilder.Default, MatcherSource.Get(literal));
 
+        /// <summary>A literal that only completes if the next character isn't one of <paramref name="wordCharacters"/>.</summary>
+        public TokenParser GetKeywordParser(string keyword, Rule wordCharacters) => GetParser(TokenBuilder.Default, MatcherSource.Get(keyword), wordCharacters);
+
         public TokenParser GetPatternParser(Type patternType) => GetParser(TokenBuilder.Get(patternType), MatcherSource.Get(patternType));
 
-        private TokenParser GetParser(ITokenBuilder tokenBuilder, IMatcher matcher)
+        private TokenParser GetParser(ITokenBuilder tokenBuilder, IMatcher matcher, Rule? lookahead = null)
         {
-            if (!tokenParsers.TryGetValue(matcher, out TokenParser? parser))
+            if (!tokenParsers.TryGetValue((matcher, lookahead), out TokenParser? parser))
             {
-                parser = new TokenParser(tokenBuilder, Index, matcher);
-                tokenParsers.Add(matcher, parser);
+                parser = new TokenParser(tokenBuilder, Index, matcher, lookahead);
+                tokenParsers.Add((matcher, lookahead), parser);
             }
             return parser;
         }

@@ -1,4 +1,5 @@
-﻿using Mellow.Compilers.Matchers;
+﻿using Mellow.Compilers.Rules;
+using Mellow.Compilers.Matchers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -57,6 +58,43 @@ namespace Mellow.Compilers.Parsers
         }
 
         public abstract object Read();
+
+        private int lookaheadIndex = -1;
+        private Rule? lookahead;
+        private bool computingLookahead;
+
+        /// <summary>
+        /// While <see cref="Status"/> is Complete: characters that mustn't come next for the completion to stand, or
+        /// null if anything may follow. Set by <see cref="KeywordAttribute"/> tokens and passed up by the rules that
+        /// end with them. Describes the alternative <see cref="Read"/> would return.
+        /// </summary>
+        /// <remarks>
+        /// It's only read once a character's statuses have settled, so it's computed at most once per character:
+        /// working it out asks the complete children for theirs, and without this the same questions would be asked
+        /// again and again down the tree. A cycle back to a parser already being asked is treated as unconditional.
+        /// </remarks>
+        public Rule? Lookahead
+        {
+            get
+            {
+                if (lookaheadIndex == writeIndex) return lookahead;
+                if (computingLookahead) return null;
+
+                computingLookahead = true;
+                try
+                {
+                    lookahead = DetermineLookahead();
+                    lookaheadIndex = writeIndex;
+                }
+                finally
+                {
+                    computingLookahead = false;
+                }
+                return lookahead;
+            }
+        }
+
+        protected virtual Rule? DetermineLookahead() => null;
 
         internal void ResetStatus() => Status = ParserStatus.Invalid;
 

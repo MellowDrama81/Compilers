@@ -20,14 +20,14 @@ namespace Mellow.Script.ControlFlow
     public class Switch : IClosedBlock
     {
         [Nonterminal]
-        public Switch([Literal("switch")] Token keyword, [Literal("(")] Token leftBracket, IResolvable value, [Literal(")")] Token rightBracket, [Literal("{")] Token leftBrace, IEnumerable<SwitchClause> clauses, [Literal("}")] Token rightBrace)
+        public Switch([Keyword("switch")] Token keyword, [Literal("(")] Token leftBracket, IResolvable value, [Literal(")")] Token rightBracket, [Literal("{")] Token leftBrace, IEnumerable<SwitchClause> clauses, [Literal("}")] Token rightBrace)
         {
             Value = value;
             Clauses = clauses.ToArray();
         }
 
         [Nonterminal]
-        public Switch([Literal("switch")] Token keyword, [Literal("(")] Token leftBracket, IResolvable value, [Literal(")")] Token rightBracket, [Literal("{")] Token leftBrace, [Literal("}")] Token rightBrace)
+        public Switch([Keyword("switch")] Token keyword, [Literal("(")] Token leftBracket, IResolvable value, [Literal(")")] Token rightBracket, [Literal("{")] Token leftBrace, [Literal("}")] Token rightBrace)
         {
             Value = value;
             Clauses = Array.Empty<SwitchClause>();
@@ -86,29 +86,28 @@ namespace Mellow.Script.ControlFlow
     /// <summary>One <c>case value:</c> or <c>default:</c> clause, with the statements that follow it (possibly none).</summary>
     public class SwitchClause : ISourceNode
     {
-        // Whitespace or a comment after "case" is required, so "casex:" isn't read as "case x:".
         [Nonterminal]
-        public SwitchClause([Literal("case")] Token keyword, [Pattern(typeof(Patterns.Gap))] Token gap, IResolvable test, [Literal(":")] Token colon, IEnumerable<IBlock> statements)
+        public SwitchClause([Keyword("case")] Token keyword, IResolvable test, [Literal(":")] Token colon, IEnumerable<IBlock> statements)
         {
             Test = test;
             Statements = statements.ToArray();
         }
 
         [Nonterminal]
-        public SwitchClause([Literal("case")] Token keyword, [Pattern(typeof(Patterns.Gap))] Token gap, IResolvable test, [Literal(":")] Token colon)
+        public SwitchClause([Keyword("case")] Token keyword, IResolvable test, [Literal(":")] Token colon)
         {
             Test = test;
             Statements = Array.Empty<IBlock>();
         }
 
         [Nonterminal]
-        public SwitchClause([Literal("default")] Token keyword, [Literal(":")] Token colon, IEnumerable<IBlock> statements)
+        public SwitchClause([Keyword("default")] Token keyword, [Literal(":")] Token colon, IEnumerable<IBlock> statements)
         {
             Statements = statements.ToArray();
         }
 
         [Nonterminal]
-        public SwitchClause([Literal("default")] Token keyword, [Literal(":")] Token colon)
+        public SwitchClause([Keyword("default")] Token keyword, [Literal(":")] Token colon)
         {
             Statements = Array.Empty<IBlock>();
         }

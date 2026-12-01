@@ -8,7 +8,7 @@ namespace Mellow.Script
     public class FunctionDeclaration : IClosedBlock
     {
         [Nonterminal]
-        public FunctionDeclaration([Literal("function")] Token keyword, [Pattern(typeof(Patterns.Gap))] Token gap, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<Token<Patterns.Identifier>> parameters, [Literal(")")] Token rightBracket, Block body)
+        public FunctionDeclaration([Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<Token<Patterns.Identifier>> parameters, [Literal(")")] Token rightBracket, Block body)
         {
             Keyword = keyword;
             Name = name;
@@ -17,7 +17,7 @@ namespace Mellow.Script
         }
 
         [Nonterminal]
-        public FunctionDeclaration([Literal("function")] Token keyword, [Pattern(typeof(Patterns.Gap))] Token gap, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+        public FunctionDeclaration([Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
         {
             Keyword = keyword;
             Name = name;

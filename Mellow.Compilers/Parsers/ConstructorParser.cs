@@ -1,4 +1,5 @@
-﻿using System.Collections.Concurrent;
+﻿using Mellow.Compilers.Rules;
+using System.Collections.Concurrent;
 using Mellow.Compilers.Chains;
 using Mellow.Compilers.Extensions;
 using Mellow.Compilers.Matchers;
@@ -51,7 +52,7 @@ namespace Mellow.Compilers.Parsers
         public Type Type { get; }
         public ConstructorInfo Constructor { get; }
 
-        protected override IEnumerable<BaseParser> Children => parsers!.Select(parser => parser.Parser);
+        protected override IEnumerable<BaseParser> Children => parsers!.Where(parser => !parser.Dead).Select(parser => parser.Parser);
 
         protected override void PrepareChildren(ref ParserContext context)
         {
@@ -64,8 +65,9 @@ namespace Mellow.Compilers.Parsers
                 // Paths that reach the same child parser (cached per type and position) at the same parameter have
                 // identical futures, e.g. when whitespace could belong to this rule or to its parent. Keep only the
                 // first; otherwise the number of paths grows exponentially with the input.
+                // A path with a condition (Guard) isn't interchangeable with one without, so the guard is part of the key.
                 parsers = GetParsers(parsers, context)
-                    .DistinctBy(parser => (parser.Parser, parser.Index, parser.Ignore))
+                    .DistinctBy(parser => (parser.Parser, parser.Index, parser.Ignore, parser.Guard))
                     .ToArray();
             }
         }
@@ -91,12 +93,14 @@ namespace Mellow.Compilers.Parsers
                     if (parser.Status == ParserStatus.Complete)
                     {
                         int nextIndex = parser.NextIndex;
+                        // If the completion depends on the next character (a keyword), so do the paths that follow it.
+                        Rule? guard = parser.Parser.Lookahead;
 
                         if (!parser.Ignore && ignore.Count() > 0)
-                            yield return new IndexedParser(parser.ReadAll(), nextIndex, context.GetIgnoreParser(ignore), true);
+                            yield return new IndexedParser(parser.ReadAll(), nextIndex, context.GetIgnoreParser(ignore), true) { Guard = guard };
 
                         if (nextIndex < parameters.Length)
-                            yield return new IndexedParser(parser.ReadAll(), nextIndex, context.GetParser(parameters[nextIndex],ignore), false);
+                            yield return new IndexedParser(parser.ReadAll(), nextIndex, context.GetParser(parameters[nextIndex],ignore), false) { Guard = guard };
                     }
                 }
             }
@@ -106,6 +110,13 @@ namespace Mellow.Compilers.Parsers
                 
         protected override void Write(char character)
         {
+            // Paths started this character after a conditional completion: drop them if the condition fails.
+            foreach (IndexedParser parser in parsers!)
+            {
+                if (parser.Guard is null) continue;
+                if (parser.Guard.Matches(character)) parser.Dead = true;
+                parser.Guard = null;
+            }
         }
 
         protected override ParserStatus DetermineStatus()
@@ -121,8 +132,7 @@ namespace Mellow.Compilers.Parsers
         {
             //Console.WriteLine($"{INDENT}{this} ({ID}): READ");
 
-            IndexedParser? completeParser = parsers?
-                .FirstOrDefault(matcher => matcher.Status == ParserStatus.Complete && matcher.NextIndex == parameters.Length);
+            IndexedParser? completeParser = Chosen;
 
             if (completeParser is null) throw new Exception("Not complete");
 
@@ -131,6 +141,14 @@ namespace Mellow.Compilers.Parsers
             return Constructor.Invoke(parameterValues);
         }
                 
+        /// <summary>The complete path to read, preferring one with no condition on what follows (see <see cref="ClassParser"/>).</summary>
+        private IndexedParser? Chosen =>
+            parsers?.Where(parser => parser.Status == ParserStatus.Complete && parser.NextIndex == parameters.Length)
+                .OrderBy(parser => parser.Parser.Lookahead is null ? 0 : 1)
+                .FirstOrDefault();
+
+        protected override Rule? DetermineLookahead() => Chosen?.Parser.Lookahead;
+
         private class IndexedParser
         {
             public IndexedParser(IChain<object> prefix, int index, BaseParser parser, bool ignore)
@@ -147,7 +165,13 @@ namespace Mellow.Compilers.Parsers
             public BaseParser Parser { get; }
             public bool Ignore { get; }
 
-            public ParserStatus Status => Parser.Status;
+            /// <summary>Characters that mustn't come first on this path (it follows a keyword); checked on its first character.</summary>
+            public Rule? Guard { get; set; }
+
+            /// <summary>Whether the guard failed, ending this path.</summary>
+            public bool Dead { get; set; }
+
+            public ParserStatus Status => Dead ? ParserStatus.Invalid : Parser.Status;
             public IChain<object> ReadAll() => Ignore ? Prefix : new PrefixChain<object>(Prefix, Parser.Read());
         }
 

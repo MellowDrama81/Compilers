@@ -11,7 +11,7 @@ namespace Mellow.Script.Constants
     public class UndefinedConstant : IConstant
     {
         [Nonterminal]
-        public UndefinedConstant([Literal("undefined")] Token source)
+        public UndefinedConstant([Keyword("undefined")] Token source)
         {
             Source = source;
         }

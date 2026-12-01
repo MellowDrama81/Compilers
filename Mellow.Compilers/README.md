@@ -132,6 +132,7 @@ Each parameter of a `[Nonterminal]` constructor is matched in order. What a para
 | Parameter | Matches | Value passed in |
 |---|---|---|
 | `[Literal("while")] Token` | Exactly the text `while` | `Token` with `Value == "while"` |
+| `[Keyword("while")] Token` | The word `while`, but not the start of a longer word such as `whilst` (see [Keywords](#keywords)) | `Token` with `Value == "while"` |
 | `Token<TPattern>` | Text matching pattern `TPattern` | `Token<TPattern>` |
 | `[Pattern(typeof(TPattern))] Token` | Text matching pattern `TPattern` | `Token` |
 | `SomeType` (class, interface or base class) | Any nonterminal assignable to `SomeType` | The constructed object |
@@ -257,7 +258,20 @@ public class String : SequencePattern
 
 ### Keywords
 
-A grammar with keywords needs identifiers that exclude them. Otherwise `true` matches both a `true` literal and a variable named `true`, and which one wins is arbitrary. Use `Except`:
+A grammar with keywords needs two things.
+
+**1. Match keywords with `[Keyword]`, not `[Literal]`.** There's no tokenizer and no longest-match rule: the parser tries every way of splitting the input. With `[Literal("var")] Token, Token<Identifier> name`, the start of `variable` matches as `var` followed by the name `iable`. That parse is valid, so the input is ambiguous, and which reading wins is arbitrary. `[Keyword("var")]` matches `var` only as a whole word: the next character mustn't be a letter, digit or `_`.
+
+```csharp
+[Nonterminal]
+public Declaration([Keyword("var")] Token var, Token<Identifier> name) { ... }
+```
+
+`var x`, `var/* c */x`, `return(x)` and a keyword at the very end of the input all work, and `variable` and `returnValue` stay names. If other characters can continue a word in your language, list them: `[Keyword("var", "$")]`.
+
+This works even though the parser reads one character at a time and can't look ahead. A keyword completes *on condition*: the rule that reads it carries on, but each path it starts is checked against the next character and dropped if the condition fails. A rule that ends with a keyword passes the condition up to the rule containing it, so `break` at the end of a statement is covered too.
+
+**2. Exclude keywords from identifiers.** Otherwise `true` matches both a `true` literal and a variable named `true`, and which one wins is arbitrary. Use `Except`:
 
 ```csharp
 public class Identifier : Pattern
@@ -268,7 +282,7 @@ public class Identifier : Pattern
 }
 ```
 
-`Except` removes exact matches only, so `iffy` and `variable` are still identifiers. There's no lookahead, though, so a rule like `[Literal("var")] Token, Token<Identifier>` would also read `variable` as `var iable`. To prevent that, require whitespace after the keyword with a `[Pattern(typeof(WhitespacePattern))] Token` parameter. [Mellow.Script](../Mellow.Script/Declaration.cs) does this.
+`Except` removes exact matches only, so `iffy` and `variable` are still identifiers.
 
 ## Precedence and associativity
 
@@ -289,6 +303,7 @@ A rough picture, useful when debugging:
 - Every alternative is tracked **in parallel**. Each parser is `Valid` (could still match), `Complete` (matches the input so far) or `Invalid` (dropped).
 - Parsers are cached per (type, start position). That sharing is what makes left recursion terminate.
 - Left recursion makes the parser graph cyclic, so after each character the statuses are **settled** as a least fixpoint (`ParserContext.SettleStatuses`). Every parser written for that character starts at `Invalid`, and statuses are raised until nothing changes. This keeps results independent of traversal order, and lets cycles with nothing real behind them die.
+- A completion can be **conditional** on the next character (`BaseParser.Lookahead`), as a `[Keyword]`'s is. The paths that follow it carry the condition as a guard, which is checked on their first character. A rule reports the condition of the alternative it would read, and prefers an unconditional one, so the value read always matches the guard.
 - When two paths through a rule reach the same cached child parser at the same point, only the first is kept. For example, whitespace after a statement could belong to the statement or to the enclosing block. This is how Earley-style parsers merge states, and it keeps the number of live parsers constant instead of doubling with each ambiguity.
 - Reflection results (implementations of each type, constructors, parameter attributes) are cached in thread-safe caches. Loading an assembly clears the implementation cache.
 - Patterns compile to immutable **matchers** (`Mellow.Compilers.Matchers`). Each character produces a new matcher state, much like stepping a non-deterministic automaton.

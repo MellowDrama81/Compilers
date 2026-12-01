@@ -1,4 +1,4 @@
-using Mellow.Compilers;
+﻿using Mellow.Compilers;
 using Mellow.Script.Values;
 
 namespace Mellow.Script
@@ -17,14 +17,13 @@ namespace Mellow.Script.ControlFlow
     public class Break : IExecutable
     {
         [Nonterminal]
-        public Break([Literal("break")] Token keyword)
+        public Break([Keyword("break")] Token keyword)
         {
             Keyword = keyword;
         }
 
-        // Whitespace or a comment before the label is required, so "breakout;" isn't read as "break out;".
         [Nonterminal]
-        public Break([Literal("break")] Token keyword, [Pattern(typeof(Patterns.Gap))] Token gap, Token<Patterns.Identifier> label)
+        public Break([Keyword("break")] Token keyword, Token<Patterns.Identifier> label)
         {
             Keyword = keyword;
             Label = label.Value;
@@ -40,13 +39,13 @@ namespace Mellow.Script.ControlFlow
     public class Continue : IExecutable
     {
         [Nonterminal]
-        public Continue([Literal("continue")] Token keyword)
+        public Continue([Keyword("continue")] Token keyword)
         {
             Keyword = keyword;
         }
 
         [Nonterminal]
-        public Continue([Literal("continue")] Token keyword, [Pattern(typeof(Patterns.Gap))] Token gap, Token<Patterns.Identifier> label)
+        public Continue([Keyword("continue")] Token keyword, Token<Patterns.Identifier> label)
         {
             Keyword = keyword;
             Label = label.Value;

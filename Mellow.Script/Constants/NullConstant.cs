@@ -11,7 +11,7 @@ namespace Mellow.Script.Constants
     public class NullConstant : IConstant
     {
         [Nonterminal]
-        public NullConstant([Literal("null")] Token source)
+        public NullConstant([Keyword("null")] Token source)
         {
             Source = source;
         }

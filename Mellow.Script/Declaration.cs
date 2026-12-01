@@ -9,9 +9,8 @@ namespace Mellow.Script
     /// </summary>
     public class Declaration : IResolvable, IAssignable
     {
-        // Whitespace or a comment after the keyword is required, so "variable" isn't read as "var iable".
         [Nonterminal]
-        public Declaration([Literal("var")] Token var, [Pattern(typeof(Patterns.Gap))] Token gap, Token<Patterns.Identifier> name)
+        public Declaration([Keyword("var")] Token var, Token<Patterns.Identifier> name)
         {
             Var = var;
             Name = name;

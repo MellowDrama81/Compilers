@@ -52,7 +52,7 @@ namespace Mellow.Script.ControlFlow
     public class While : WhileLoop, IClosedBlock
     {
         [Nonterminal]
-        public While([Literal("while")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IClosedBlock body)
+        public While([Keyword("while")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IClosedBlock body)
             : base(condition, body) { }
     }
 
@@ -60,7 +60,7 @@ namespace Mellow.Script.ControlFlow
     public class OpenWhile : WhileLoop, IOpenBlock
     {
         [Nonterminal]
-        public OpenWhile([Literal("while")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IOpenBlock body)
+        public OpenWhile([Keyword("while")] Token keyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, IOpenBlock body)
             : base(condition, body) { }
     }
 
@@ -74,14 +74,8 @@ namespace Mellow.Script.ControlFlow
     /// </remarks>
     public class DoWhile : IClosedBlock, ILabelledLoop
     {
-        // "do" must be followed by whitespace or a comment, unless the body is a block: otherwise
-        // "dox += 1; while (c);" could also be read as "do x += 1; while (c);".
         [Nonterminal]
-        public DoWhile([Literal("do")] Token keyword, [Pattern(typeof(Patterns.Gap))] Token gap, IBlock body, [Literal("while")] Token whileKeyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, [Literal(";")] Token end)
-            : this(body, condition) { }
-
-        [Nonterminal]
-        public DoWhile([Literal("do")] Token keyword, Block body, [Literal("while")] Token whileKeyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, [Literal(";")] Token end)
+        public DoWhile([Keyword("do")] Token keyword, IBlock body, [Keyword("while")] Token whileKeyword, [Literal("(")] Token leftBracket, IResolvable condition, [Literal(")")] Token rightBracket, [Literal(";")] Token end)
             : this(body, condition) { }
 
         private DoWhile(IBlock body, IResolvable condition)
@@ -143,7 +137,7 @@ namespace Mellow.Script.ControlFlow
     public class For : ForLoop, IClosedBlock
     {
         [Nonterminal]
-        public For([Literal("for")] Token keyword, [Literal("(")] Token leftBracket, IResolvable initialiser, [Literal(";")] Token separator1, IResolvable condition, [Literal(";")] Token separator2, IResolvable step, [Literal(")")] Token rightBracket, IClosedBlock body)
+        public For([Keyword("for")] Token keyword, [Literal("(")] Token leftBracket, IResolvable initialiser, [Literal(";")] Token separator1, IResolvable condition, [Literal(";")] Token separator2, IResolvable step, [Literal(")")] Token rightBracket, IClosedBlock body)
             : base(initialiser, condition, step, body) { }
     }
 
@@ -151,7 +145,7 @@ namespace Mellow.Script.ControlFlow
     public class OpenFor : ForLoop, IOpenBlock
     {
         [Nonterminal]
-        public OpenFor([Literal("for")] Token keyword, [Literal("(")] Token leftBracket, IResolvable initialiser, [Literal(";")] Token separator1, IResolvable condition, [Literal(";")] Token separator2, IResolvable step, [Literal(")")] Token rightBracket, IOpenBlock body)
+        public OpenFor([Keyword("for")] Token keyword, [Literal("(")] Token leftBracket, IResolvable initialiser, [Literal(";")] Token separator1, IResolvable condition, [Literal(";")] Token separator2, IResolvable step, [Literal(")")] Token rightBracket, IOpenBlock body)
             : base(initialiser, condition, step, body) { }
     }
 }

@@ -11,7 +11,7 @@ namespace Mellow.Script.Constants
     public class TrueConstant : IConstant
     {
         [Nonterminal]
-        public TrueConstant([Literal("true")] Token source)
+        public TrueConstant([Keyword("true")] Token source)
         {
             Source = source;
         }

@@ -11,7 +11,7 @@ namespace Mellow.Script.Constants
     public class FalseConstant : IConstant
     {
         [Nonterminal]
-        public FalseConstant([Literal("false")] Token source)
+        public FalseConstant([Keyword("false")] Token source)
         {
             Source = source;
         }
