@@ -23,6 +23,8 @@ namespace Mellow.Script.Values
 
         public IValue Call(IValue ThisValue, IEnumerable<IValue> arguments)
         {
+            StackGuard.Check();
+
             Context innerContext = new Context(Context, ThisValue);
             
             ListValue argumentList = new ListValue(arguments);

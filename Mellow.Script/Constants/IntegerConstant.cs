@@ -15,7 +15,7 @@ namespace Mellow.Script.Constants
         public IntegerConstant(Token<IntegerPattern> source)
         {
             Source = source;
-            Value = new IntegerValue(long.Parse(source.Value));
+            Value = new IntegerValue(long.Parse(source.Value, System.Globalization.CultureInfo.InvariantCulture));
         }
 
         public Token Source { get; }

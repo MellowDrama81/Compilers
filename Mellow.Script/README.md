@@ -137,8 +137,17 @@ From loosest to tightest binding. Each level is an interface deriving from the o
 This is the same order as C and JavaScript.
 
 - `&&` and `||` short-circuit and always return a boolean.
-- Arithmetic follows the usual numeric promotion: integer with integer gives an integer, and a number on either side gives a number (`1 + 1.5` is `2.5`).
-- `+` concatenates when either side is a string or a character.
+- `a &&= b` evaluates and assigns `b` only when `a` is truthy, and `a ||= b` only when `a` is falsy. `b` is assigned as it is, not converted to a boolean, so `count ||= 10` gives `10`.
+- **Integers and numbers:** integer with integer gives an integer, and a number on either side gives a number (`1 + 1.5` is `2.5`). That includes division, so **`7 / 2` is `3`**, rounded towards zero. Write `7.0 / 2` for `3.5`. Integer arithmetic wraps around on overflow.
+- **Dividing by zero** gives `Infinity`, `-Infinity` or `NaN`, as in JavaScript, rather than an error. So does `%` by zero, which gives `NaN`. `%` works on numbers too (`5.5 % 2` is `1.5`).
+- **Operands are converted as in JavaScript:**
+  - text is read as a number: `"5" - 1` is `4`, `"" - 1` is `-1`, and `"a" - 1` is `NaN`;
+  - `true`/`false` are 1/0 and `null` is 0;
+  - `undefined`, lists and objects are `NaN`.
+
+  Arithmetic and bitwise operators never throw because of an operand's type. Bitwise operators truncate numbers to whole numbers (`7.9 | 0` is `7`).
+- **`+` concatenates** when either side is text, a character, a date, an error, a list, an object or a function. Lists and objects join using their printed form, so `"x" + [1, 2]` is `"x[1, 2]"`, where JavaScript gives `"x1,2"`.
+- **Numbers print as JavaScript prints them**, whatever the host's culture: `2.5`, `Infinity`, `NaN`, `1e+21`, `0.30000000000000004`. Number literals are also read the same way in every culture.
 - `==` compares numbers by value (`1 == 1.0` is true), and other values with `Equals`.
 - `<`, `>`, `<=` and `>=` work on numbers, strings (ordinal) and characters.
 - Truthiness: `false`, `0`, `NaN`, `""`, `null` and `undefined` are falsy. Everything else is truthy.
@@ -225,7 +234,7 @@ try {
   function ValidationError(message) { var e = Error(message); e.name = "ValidationError"; return e; }
   ```
 - There's no `instanceof` or `stack`. Check `e.name` to tell errors apart.
-- **What can't be caught:** a stack overflow from runaway recursion ends the process, as it does for any .NET code.
+- **Runaway recursion** throws a catchable `RangeError: Maximum call stack size exceeded` before the .NET stack overflows. (A .NET stack overflow can't be caught, and would end the host process.) The check measures the stack actually left, so it also protects hosts that run scripts on threads with small stacks.
 
 ### Built-in methods
 
@@ -282,6 +291,7 @@ There are also built-in globals, available in every script:
 | `Date` | `Date(...)` builds a date. Also `Date.now`, `Date.parse` and `Date.UTC` (see [Dates](#dates)) |
 | Errors | `Error`, `TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`, `EvalError`, `URIError` (see [Error objects](#error-objects)) |
 | Functions | `parseInt(text, radix?)`, `parseFloat(text)`, `isNaN(value)`, `isFinite(value)` |
+| Values | `Infinity`, `NaN` |
 
 ```js
 var counts = {};
@@ -437,6 +447,7 @@ Keywords are only recognised as whole words, so names that start with one are fi
 - Assigning to an undeclared name throws `"<name> does not exist"`, and declaring a name twice in one scope throws `"<name> already declared"`.
 - `return` stops every enclosing block and loop, and stores the value in `Context.Return`. A pending `break` or `continue` is held in `Context.Jump` the same way, until a loop consumes it.
 - A function captures the scope it was defined in. When called, it binds its named parameters, plus an `args` list holding all the arguments, and returns the `return` value, or `null` if there isn't one.
+- Recursion is limited by the stack available. Going too deep throws a catchable `RangeError` (see [Exceptions](#exceptions)).
 - In `obj.method(x)`, `obj` is passed as `this`, and its members can be read by name inside the function.
 
 ## Values and runtime

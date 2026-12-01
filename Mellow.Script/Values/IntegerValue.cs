@@ -30,7 +30,7 @@ namespace Mellow.Script.Values
         public bool Equals(IntegerValue? other) => other is not null && Value == other.Value;
         public override bool Equals(object? obj) => Equals(obj as IntegerValue);
         public override int GetHashCode() => Value.GetHashCode();
-        public override string ToString() => Value.ToString();
+        public override string ToString() => Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
         public bool Equals(IValue? other) => Equals(other as IntegerValue);
     }
 }

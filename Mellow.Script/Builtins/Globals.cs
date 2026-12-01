@@ -24,6 +24,8 @@ namespace Mellow.Script.Builtins
             ["JSON"] = Json.Create(),
             ["RegExp"] = RegexMethods.Constructor,
             ["Date"] = DateMethods.Constructor,
+            ["Infinity"] = new NumberValue(double.PositiveInfinity),
+            ["NaN"] = new NumberValue(double.NaN),
             ["Error"] = ErrorConstructor("Error"),
             ["TypeError"] = ErrorConstructor("TypeError"),
             ["RangeError"] = ErrorConstructor("RangeError"),

@@ -278,6 +278,57 @@ namespace Mellow.Script.Tests
             ("Object.hasOwn(Error(\"x\"), \"name\")", "false"),
             ("Error(\"a\") == Error(\"a\")", "false"),
             ("Error", "function Error() { [native code] }"),
+            // numbers: division by zero, formatting and conversion
+            ("1 / 0", "Infinity"),
+            ("-1 / 0", "-Infinity"),
+            ("0 / 0", "NaN"),
+            ("1.0 / 0", "Infinity"),
+            ("5 % 0", "NaN"),
+            ("7 / 2", "3"),
+            ("-7 / 2", "-3"),
+            ("7.0 / 2", "3.5"),
+            ("5.5 % 2", "1.5"),
+            ("-7 % 3", "-1"),
+            ("-5.5 % 2", "-1.5"),
+            ("1 / 0 > Number.MAX_INTEGER", "true"),
+            ("Infinity", "Infinity"),
+            ("-Infinity", "-Infinity"),
+            ("NaN", "NaN"),
+            ("Infinity == 1 / 0", "true"),
+            ("isNaN(NaN)", "true"),
+            ("Number.POSITIVE_INFINITY", "Infinity"),
+            ("[1 / 0, 0 / 0]", "[Infinity, NaN]"),
+            ("\"x\" + 1 / 0", "xInfinity"),
+            ("Math.pow(10, 21) * 1.0", "1e+21"),
+            ("0.1 + 0.2", "0.30000000000000004"),
+            ("1.0 / 3", "0.3333333333333333"),
+            ("0.0000001 * 1", "1e-7"),
+            ("\"\" + 2.5", "2.5"),
+            ("(1 / 0).toString()", "Infinity"),
+            ("\"5\" - 1", "4"),
+            ("\"5\" * \"2\"", "10"),
+            ("\"2.5\" * 2", "5"),
+            ("\" 12 \" / 4", "3"),
+            ("\"\" - 1", "-1"),
+            ("\"0x1F\" - 0", "31"),
+            ("\"a\" - 1", "NaN"),
+            ("-\"3\"", "-3"),
+            ("+\"3\"", "3"),
+            ("+\"x\"", "NaN"),
+            ("+true", "1"),
+            ("true + true", "2"),
+            ("null * 5", "0"),
+            ("undefined + 1", "NaN"),
+            ("undefined * 2", "NaN"),
+            ("\"6\" & 3", "2"),
+            ("1.5 & 1", "1"),
+            ("7.9 | 0", "7"),
+            ("~\"5\"", "-6"),
+            ("\"8\" >> 1", "4"),
+            ("NaN | 0", "0"),
+            ("\"5\" + 1", "51"),
+            ("\"x\" + [1, 2]", "x[1, 2]"),
+            ("{a: 1} + \"\"", "{a: 1}"),
             // JSON
             ("JSON.stringify({a: 1, b: [true, null, \"x\"]})", "{\"a\":1,\"b\":[true,null,\"x\"]}"),
             ("JSON.stringify({z: 1, a: 2})", "{\"z\":1,\"a\":2}"),
@@ -634,6 +685,26 @@ namespace Mellow.Script.Tests
             ("{ var returnx = 5; returnx; return returnx; }", "5"),
             ("{ var x = 1; if (x) {} elsex = 2; }", "ERROR elsex does not exist"),
             ("{ var breakout = 1; for (var i = 0; i < 2; i += 1) { breakout; } return breakout; }", "1"),
+            // recursion limit, logical and compound assignment
+            ("{ var f = function(n) { return n == 0 ? 0 : 1 + f(n - 1); }; try { return f(1000000); } catch (e) { return [e.name, e.message]; } }", "[\"RangeError\", \"Maximum call stack size exceeded\"]"),
+            ("{ var f = function(n) { return n == 0 ? 0 : 1 + f(n - 1); }; try { f(1000000); } catch (e) { } return f(500); }", "500"),
+            ("{ var f = function(n) { return [n].map(function(x) { return f(x + 1); })[0]; }; try { f(0); } catch (e) { return e.name; } }", "RangeError"),
+            ("{ var o = { loop: function() { return this.loop(); } }; try { o.loop(); } catch (e) { return e.message; } }", "Maximum call stack size exceeded"),
+            ("{ var f = function(n) { return n == 0 ? 0 : 1 + f(n - 1); }; return f(1000); }", "1000"),
+            ("{ var calls = 0; var f = function() { calls += 1; return 5; }; var a = 0; a &&= f(); return [a, calls]; }", "[0, 0]"),
+            ("{ var calls = 0; var f = function() { calls += 1; return 5; }; var a = 1; a &&= f(); return [a, calls]; }", "[5, 1]"),
+            ("{ var calls = 0; var f = function() { calls += 1; return 5; }; var a = 1; a ||= f(); return [a, calls]; }", "[1, 0]"),
+            ("{ var calls = 0; var f = function() { calls += 1; return 5; }; var a = null; a ||= f(); return [a, calls]; }", "[5, 1]"),
+            ("{ var o = {}; o.x ||= \"default\"; o.x ||= \"other\"; return o.x; }", "default"),
+            ("{ var a = 0; return [a ||= 7, a]; }", "[7, 7]"),
+            ("{ var a = \"keep\"; return [a &&= \"\", a]; }", "[\"\", \"\"]"),
+            ("{ var a = 5; a -= 2; a *= 3; a /= 2; a %= 3; return a; }", "1"),
+            ("{ var a = 6; a &= 3; a |= 8; a ^= 1; a <<= 2; a >>= 1; return a; }", "22"),
+            ("{ var a = 4; a /= 0; return a; }", "Infinity"),
+            ("{ var a = [1, 2]; a[0] += 10; a[1] *= 3; return a; }", "[11, 6]"),
+            ("{ var s = \"a\"; s += 1; s += true; return s; }", "a1true"),
+            ("{ try { return undefined + 1; } catch (e) { return \"threw\"; } }", "NaN"),
+            ("{ var Infinity = 5; return Infinity; }", "5"),
         };
 
         // Run through Interpreter.Run, which adds the trailing newline a final line comment needs.
@@ -848,6 +919,50 @@ namespace Mellow.Script.Tests
 
             Assert.IsType<ArgumentOutOfRangeException>(exception.InnerException);
             Assert.Equal("ArgumentOutOfRangeException", Assert.IsType<ErrorValue>(exception.Value).Name);
+        }
+
+        [Fact]
+        public void UncaughtRunawayRecursionReachesHostAsRangeError()
+        {
+            ScriptException exception = Assert.Throws<ScriptException>(() =>
+                Interpreter.Run("{ var f = function() { return f(); }; return f(); }"));
+
+            Assert.Equal("Maximum call stack size exceeded", exception.Message);
+            Assert.Equal("RangeError", Assert.IsType<ErrorValue>(exception.Value).Name);
+        }
+
+        [Fact]
+        public void RecursionLimitAdaptsToSmallThreadStacks()
+        {
+            // The guard checks the remaining stack rather than counting calls, so a host thread with a small stack is
+            // protected too. Before the guard, this crashed the test process.
+            string? outcome = null;
+            Thread thread = new Thread(() =>
+            {
+                try { outcome = Interpreter.Run("{ var f = function(n) { return 1 + f(n + 1); }; return f(0); }").ToString(); }
+                catch (ScriptException exception) { outcome = exception.Message; }
+            }, 256 * 1024);
+            thread.Start();
+            thread.Join();
+
+            Assert.Equal("Maximum call stack size exceeded", outcome);
+        }
+
+        [Fact]
+        public void NumbersFormatTheSameInAnyCulture()
+        {
+            // German uses a decimal comma; script numbers must still print and join as in JavaScript.
+            System.Globalization.CultureInfo original = System.Globalization.CultureInfo.CurrentCulture;
+            try
+            {
+                System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+                Assert.Equal("[2.5, \"x2.5\", \"2.5\", Infinity, -1000000]",
+                    Interpreter.Run("{ return [2.5, \"x\" + 2.5, 2.5.toString(), 1 / 0, -1000000]; }").ToString());
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = original;
+            }
         }
 
         [Fact]

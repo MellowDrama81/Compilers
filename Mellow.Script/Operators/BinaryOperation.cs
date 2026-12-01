@@ -25,6 +25,7 @@ namespace Mellow.Script.Operators
 
         public virtual IValue Resolve(Context context)
         {
+            StackGuard.Check();
             IValue left = Left.Resolve(context);
             IValue right = Right.Resolve(context);
             return Apply(left, right);

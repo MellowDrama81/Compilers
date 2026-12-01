@@ -273,46 +273,6 @@ namespace Mellow.Script.Builtins
             return result.ToString();
         }
 
-        /// <summary>
-        /// Formats a finite number the way JavaScript does: the shortest digits that round-trip, written out in full
-        /// between 1e-7 and 1e21 (<c>0.000001</c>, <c>100000000000000000000</c>) and in exponent form outside that
-        /// range (<c>1e-7</c>, <c>1e+21</c>).
-        /// </summary>
-        internal static string FormatNumber(double value)
-        {
-            if (value == 0) return "0";
-
-            string sign = value < 0 ? "-" : "";
-            // "R" gives the shortest round-trip digits, e.g. "1.5E-07", "0.0001", "123.45" or "1E+21".
-            string text = Math.Abs(value).ToString("R", CultureInfo.InvariantCulture);
-            int exponent = 0;
-            int e = text.IndexOfAny(new[] { 'E', 'e' });
-            if (e >= 0)
-            {
-                exponent = int.Parse(text[(e + 1)..], CultureInfo.InvariantCulture);
-                text = text[..e];
-            }
-
-            int dot = text.IndexOf('.');
-            string integerPart = dot < 0 ? text : text[..dot];
-            string digits = integerPart + (dot < 0 ? "" : text[(dot + 1)..]);
-            // value = 0.digits × 10^n
-            int n = integerPart.Length + exponent;
-
-            int leadingZeros = 0;
-            while (leadingZeros < digits.Length - 1 && digits[leadingZeros] == '0') leadingZeros++;
-            digits = digits[leadingZeros..].TrimEnd('0');
-            n -= leadingZeros;
-            int k = digits.Length;
-
-            // The rules of JavaScript's Number::toString.
-            if (k <= n && n <= 21) return sign + digits + new string('0', n - k);
-            if (0 < n && n <= 21) return sign + digits[..n] + "." + digits[n..];
-            if (-6 < n && n <= 0) return sign + "0." + new string('0', -n) + digits;
-
-            int exponentValue = n - 1;
-            string exponentText = (exponentValue >= 0 ? "+" : "-") + Math.Abs(exponentValue).ToString(CultureInfo.InvariantCulture);
-            return sign + digits[..1] + (k > 1 ? "." + digits[1..] : "") + "e" + exponentText;
-        }
+        internal static string FormatNumber(double value) => NumberValue.Format(value);
     }
 }

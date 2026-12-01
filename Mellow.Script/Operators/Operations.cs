@@ -11,29 +11,13 @@ namespace Mellow.Script.Operators
     {
         public static IValue Negative(IValue value)
         {
-            value = ToNumeric(value);
-
-            if(value is IntegerValue integerValue)
-                return new IntegerValue(-integerValue.Value);
-
-            if(value is NumberValue numberValue)
-                return new NumberValue(-numberValue.Value);
-
-            throw new Exception();
+            value = ToArithmetic(value);
+            return value is IntegerValue integer ? new IntegerValue(-integer.Value) : new NumberValue(-value.AsDouble());
         }
 
-        public static IValue Positive(IValue value)
-        {
-            return value;
-        }
+        public static IValue Positive(IValue value) => ToArithmetic(value);
 
-        public static IValue BitwiseNot(IValue value)
-        {
-            if (value is IntegerValue integerValue)
-                return new IntegerValue(~integerValue.Value);
-
-            throw new Exception();
-        }
+        public static IValue BitwiseNot(IValue value) => new IntegerValue(~ToInteger(value));
 
         public static IValue LogicalNot(IValue value)
         {
@@ -45,108 +29,62 @@ namespace Mellow.Script.Operators
             if (left is StringValue || right is StringValue || left is CharacterValue || right is CharacterValue || left is DateValue || right is DateValue)
                 return new StringValue(left.AsString() + right.AsString());
 
-            if (left is NumberValue || right is NumberValue)
-                return new NumberValue(left.AsDouble() + right.AsDouble());
+            // Lists, objects and functions join as text too, as in JavaScript.
+            if (left is ListValue or ObjectValue or IFunction || right is ListValue or ObjectValue or IFunction)
+                return new StringValue(left.AsString() + right.AsString());
 
-            if (left is IntegerValue || right is IntegerValue)
-                return new IntegerValue(left.AsLong() + right.AsLong());
-
-            throw new Exception();
+            return Arithmetic(left, right, (a, b) => a + b, (a, b) => a + b);
         }
 
-        public static IValue Subtract(IValue left, IValue right)
-        {
-            left = ToNumeric(left);
-            right = ToNumeric(right);
-
-            if (left is NumberValue || right is NumberValue)
-                return new NumberValue(left.AsDouble() - right.AsDouble());
-
-            if (left is IntegerValue || right is IntegerValue)
-                return new IntegerValue(left.AsLong() - right.AsLong());
-
-            throw new Exception();
-        }
+        public static IValue Subtract(IValue left, IValue right) => Arithmetic(left, right, (a, b) => a - b, (a, b) => a - b);
 
 
-        public static IValue Multiply(IValue left, IValue right)
-        {
-            left = ToNumeric(left);
-            right = ToNumeric(right);
+        public static IValue Multiply(IValue left, IValue right) => Arithmetic(left, right, (a, b) => a * b, (a, b) => a * b);
 
-            if (left is NumberValue || right is NumberValue)
-                return new NumberValue(left.AsDouble() * right.AsDouble());
-
-            if (left is IntegerValue || right is IntegerValue)
-                return new IntegerValue(left.AsLong() * right.AsLong());
-
-            throw new Exception();
-        }
-
+        /// <summary>
+        /// Integers divide to an integer (rounding towards zero); otherwise the result is a number. Dividing by zero gives
+        /// Infinity, -Infinity or NaN, as in JavaScript, rather than an error.
+        /// </summary>
         public static IValue Divide(IValue left, IValue right)
         {
-            left = ToNumeric(left);
-            right = ToNumeric(right);
+            left = ToArithmetic(left);
+            right = ToArithmetic(right);
 
-            if (left is NumberValue || right is NumberValue)
-                return new NumberValue(left.AsDouble() / right.AsDouble());
+            if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
+            {
+                return integerRight.Value == 0
+                    ? new NumberValue(integerLeft.Value / 0.0)
+                    : new IntegerValue(integerLeft.Value / integerRight.Value);
+            }
 
-            if (left is IntegerValue || right is IntegerValue)
-                return new IntegerValue(left.AsLong() / right.AsLong());
-
-            throw new Exception();
+            return new NumberValue(left.AsDouble() / right.AsDouble());
         }
 
+        /// <summary>The remainder, with the sign of the left side, as in JavaScript. A remainder after dividing by zero is NaN.</summary>
         public static IValue Modulo(IValue left, IValue right)
         {
-            left = ToNumeric(left);
-            right = ToNumeric(right);
+            left = ToArithmetic(left);
+            right = ToArithmetic(right);
 
             if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
-                return new IntegerValue(integerLeft.Value % integerRight.Value);
+            {
+                return integerRight.Value == 0
+                    ? new NumberValue(double.NaN)
+                    : new IntegerValue(integerLeft.Value % integerRight.Value);
+            }
 
-            throw new Exception();
+            return new NumberValue(left.AsDouble() % right.AsDouble());
         }
 
-        public static IValue BitwiseAnd(IValue left, IValue right)
-        {
-            if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
-                return new IntegerValue(integerLeft.Value & integerRight.Value);
+        public static IValue BitwiseAnd(IValue left, IValue right) => new IntegerValue(ToInteger(left) & ToInteger(right));
 
-            throw new Exception();
-        }
+        public static IValue BitwiseOr(IValue left, IValue right) => new IntegerValue(ToInteger(left) | ToInteger(right));
 
-        public static IValue BitwiseOr(IValue left, IValue right)
-        {
-            if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
-                return new IntegerValue(integerLeft.Value | integerRight.Value);
+        public static IValue BitwiseXor(IValue left, IValue right) => new IntegerValue(ToInteger(left) ^ ToInteger(right));
 
-            throw new Exception();
-        }
+        public static IValue ShiftLeft(IValue left, IValue right) => new IntegerValue(ToInteger(left) << (int)ToInteger(right));
 
-        public static IValue BitwiseXor(IValue left, IValue right)
-        {
-            if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
-                return new IntegerValue(integerLeft.Value ^ integerRight.Value);
-
-            throw new Exception();
-        }
-
-        public static IValue ShiftLeft(IValue left, IValue right)
-        {
-            if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
-                return new IntegerValue(integerLeft.Value << (int)integerRight.Value);
-
-            throw new Exception();
-        }
-
-        public static IValue ShiftRight(IValue left, IValue right)
-        {
-            if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
-                return new IntegerValue(integerLeft.Value >> (int)integerRight.Value);
-
-            throw new Exception();
-        }
+        public static IValue ShiftRight(IValue left, IValue right) => new IntegerValue(ToInteger(left) >> (int)ToInteger(right));
 
         public static IValue LogicalAnd(IValue left, IValue right)
         {
@@ -204,6 +142,76 @@ namespace Mellow.Script.Operators
         }
 
         /// <summary>
+        /// Converts an operand for arithmetic as JavaScript's ToNumber does: numbers are unchanged, a date is its time
+        /// value, <c>true</c>/<c>false</c> are 1/0, <c>null</c> is 0, text is parsed (<c>"5"</c> is 5, <c>""</c> is 0,
+        /// <c>"a"</c> is NaN), and anything else, including <c>undefined</c>, is NaN. Whole results are integers.
+        /// </summary>
+        internal static IValue ToArithmetic(IValue value) => value switch
+        {
+            IntegerValue or NumberValue => value,
+            DateValue date => date.TimeValue,
+            BooleanValue boolean => new IntegerValue(boolean.Value ? 1 : 0),
+            NullValue => new IntegerValue(0),
+            StringValue text => FromDouble(StringToNumber(text.Value)),
+            CharacterValue character => FromDouble(StringToNumber(character.Value.ToString())),
+            _ => new NumberValue(double.NaN),
+        };
+
+        /// <summary>An operand as a whole number for bitwise operators: truncated, with NaN and infinities as 0, as in JavaScript.</summary>
+        internal static long ToInteger(IValue value) => ToArithmetic(value) switch
+        {
+            IntegerValue integer => integer.Value,
+            NumberValue number when double.IsFinite(number.Value) => (long)Math.Truncate(number.Value),
+            _ => 0,
+        };
+
+        /// <summary>Applies an arithmetic operator: on integers if both sides are integers, otherwise on numbers.</summary>
+        private static IValue Arithmetic(IValue left, IValue right, Func<long, long, long> integers, Func<double, double, double> numbers)
+        {
+            left = ToArithmetic(left);
+            right = ToArithmetic(right);
+            return left is IntegerValue integerLeft && right is IntegerValue integerRight
+                ? new IntegerValue(integers(integerLeft.Value, integerRight.Value))
+                : new NumberValue(numbers(left.AsDouble(), right.AsDouble()));
+        }
+
+        /// <summary>A whole number within the safe integer range as an integer, anything else as a number.</summary>
+        private static IValue FromDouble(double value) =>
+            double.IsFinite(value) && value == Math.Floor(value) && Math.Abs(value) <= 9007199254740992
+                ? new IntegerValue((long)value)
+                : new NumberValue(value);
+
+        private static readonly System.Text.RegularExpressions.Regex decimalText = new System.Text.RegularExpressions.Regex(
+            @"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// Parses text as JavaScript's StringToNumber does: surrounding whitespace is ignored, empty text is 0, and
+        /// <c>0x</c>/<c>0o</c>/<c>0b</c> prefixes and <c>Infinity</c> are understood. Anything else that isn't a number is NaN.
+        /// </summary>
+        internal static double StringToNumber(string text)
+        {
+            text = text.Trim();
+            if (text.Length == 0) return 0;
+
+            switch (text)
+            {
+                case "Infinity": case "+Infinity": return double.PositiveInfinity;
+                case "-Infinity": return double.NegativeInfinity;
+            }
+
+            if (text.Length > 2 && text[0] == '0' && "xXoObB".IndexOf(text[1]) >= 0)
+            {
+                int radix = char.ToLowerInvariant(text[1]) switch { 'x' => 16, 'o' => 8, _ => 2 };
+                try { return Convert.ToInt64(text[2..], radix); }
+                catch (Exception exception) when (exception is FormatException or ArgumentException or OverflowException) { return double.NaN; }
+            }
+
+            return decimalText.IsMatch(text)
+                ? double.Parse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture)
+                : double.NaN;
+        }
+
+        /// <summary>
         /// A date as its time value (milliseconds since 1970, or NaN), as JavaScript converts dates for arithmetic and
         /// comparison. Other values are returned unchanged.
         /// </summary>
@@ -225,10 +233,7 @@ namespace Mellow.Script.Operators
             if (value is NullValue nullValue)
                 return 0;
 
-            if(value is StringValue stringValue)
-                return Int64.Parse(stringValue.Value);
-
-            throw new Exception();
+            return ToInteger(value);
         }
 
         public static double AsDouble(this IValue value)
@@ -247,10 +252,7 @@ namespace Mellow.Script.Operators
             if (value is NullValue nullValue)
                 return 0;
 
-            if (value is StringValue stringValue)
-                return Double.Parse(stringValue.Value);
-
-            throw new Exception();
+            return ToArithmetic(value) is IntegerValue integer ? integer.Value : ((NumberValue)ToArithmetic(value)).Value;
         }
 
         public static bool AsBool(this IValue value)
@@ -277,10 +279,10 @@ namespace Mellow.Script.Operators
         public static string AsString(this IValue value)
         {
             if (value is IntegerValue integerValue)
-                return integerValue.Value.ToString();
+                return integerValue.ToString();
 
             if (value is NumberValue numberValue)
-                return numberValue.Value.ToString();
+                return numberValue.ToString();
 
             if (value is BooleanValue booleanValue)
                 return booleanValue.Value ? "true" : "false";
@@ -303,7 +305,7 @@ namespace Mellow.Script.Operators
             if (value is ErrorValue errorValue)
                 return errorValue.ToString();
 
-            throw new Exception();
+            return value.ToString() ?? "";
         }
     }
 }
