@@ -53,6 +53,17 @@ namespace Mellow.Script.Tests
             ("JSON.parse(\"{\\\"a\\\": 1, \\\"b\\\": 2}\", function(k, v) { return k == \"a\" ? v * 10 : v; })", "{a: 10, b: 2}"),
             ("JSON.parse(\"{\\\"a\\\": 1, \\\"b\\\": 2}\", function(k, v) { return k == \"b\" ? undefined : v; })", "{a: 1}"),
             ("JSON", "[JSON]"),
+            // Map and Set
+            ("JSON.stringify(Set([1, \"a\", 1]))", "[1,\"a\"]"),
+            ("JSON.stringify(Set())", "[]"),
+            ("JSON.stringify(Map([[\"a\", 1], [\"b\", [2]]]))", "{\"a\":1,\"b\":[2]}"),
+            ("JSON.stringify(Map())", "{}"),
+            ("JSON.stringify(Map([[1, \"one\"], [\"two\", 2]]))", "[[1,\"one\"],[\"two\",2]]"),
+            ("JSON.stringify(Map([[{a: 1}, 2]]))", "[[{\"a\":1},2]]"),
+            ("JSON.stringify(Map([[\"abc\"[0], 1]]))", "{\"a\":1}"),
+            ("JSON.stringify({tags: Set([\"x\"]), counts: Map([[\"x\", 1]])})", "{\"tags\":[\"x\"],\"counts\":{\"x\":1}}"),
+            ("JSON.stringify(Map([[\"a\", Set([1])]]), null, 2)", "{\n  \"a\": [\n    1\n  ]\n}"),
+            ("JSON.stringify(Set([1, 2]), function(k, v) { return k == \"1\" ? undefined : v; })", "[1,null]"),
         };
 
         private static readonly (string Source, string Expected)[] programs =
@@ -66,6 +77,13 @@ namespace Mellow.Script.Tests
             ("{ try { JSON.parse(\"// comment\\n1\"); } catch (e) { return e.message.startsWith(\"Invalid JSON\"); } }", "true"),
             ("{ try { JSON.parse(\"\"); } catch (e) { return e.message.startsWith(\"Invalid JSON\"); } }", "true"),
             ("{ var JSON = 1; return JSON; }", "1"),
+            // Map and Set
+            ("{ var m = Map(); m.set(\"self\", m); try { JSON.stringify(m); } catch (e) { return e.message; } }", "JSON.stringify can't convert a circular structure"),
+            ("{ var s = Set(); s.add([s]); try { JSON.stringify(s); } catch (e) { return e.message; } }", "JSON.stringify can't convert a circular structure"),
+            ("{ var shared = Set([1]); return JSON.stringify([shared, shared]); }", "[[1],[1]]"),
+            ("{ var data = JSON.parse(\"{\\\"tags\\\": [\\\"a\\\", \\\"b\\\", \\\"a\\\"]}\", function(k, v) { return k == \"tags\" ? Set(v) : v; }); return [data.tags.size, data.tags.has(\"b\")]; }", "[2, true]"),
+            ("{ var m = Map([[\"a\", 1], [\"b\", 2]]); var back = Map(JSON.parse(JSON.stringify(m))); return [back.get(\"a\"), back.size]; }", "[1, 2]"),
+            ("{ var m = Map([[1, \"one\"]]); var back = Map(JSON.parse(JSON.stringify(m))); return back.get(1); }", "one"),
         };
 
         public static IEnumerable<object[]> Expressions => Cases(expressions);

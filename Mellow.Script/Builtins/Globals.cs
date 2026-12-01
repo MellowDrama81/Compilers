@@ -24,6 +24,8 @@ namespace Mellow.Script.Builtins
             ["JSON"] = Json.Create(),
             ["RegExp"] = RegexMethods.Constructor,
             ["Date"] = DateMethods.Constructor,
+            ["Map"] = CollectionMethods.MapConstructor,
+            ["Set"] = CollectionMethods.SetConstructor,
             ["Infinity"] = new NumberValue(double.PositiveInfinity),
             ["NaN"] = new NumberValue(double.NaN),
             ["Error"] = ErrorConstructor("Error"),
@@ -276,6 +278,11 @@ namespace Mellow.Script.Builtins
             Member("fromEntries", args =>
             {
                 ObjectValue result = new ObjectValue(UndefinedValue.Instance);
+                if (Arguments.Get(args, 0) is MapValue map)
+                {
+                    foreach (KeyValuePair<IValue, IValue> entry in map.Entries) result[entry.Key] = entry.Value;
+                    return result;
+                }
                 if (Arguments.Get(args, 0) is not ListValue entries) throw new Exception("Object.fromEntries expects a list of [key, value] pairs");
                 foreach (IValue entry in entries.Items)
                 {
@@ -309,6 +316,8 @@ namespace Mellow.Script.Builtins
                 ObjectValue value => value.OwnProperties.ToArray(),
                 // As in JavaScript, an error's name, message and cause aren't enumerable.
                 ErrorValue error => error.OwnProperties.ToArray(),
+                // A Map's entries and a Set's values aren't properties, so, as in JavaScript, there are none to list.
+                MapValue or SetValue => Array.Empty<KeyValuePair<IValue, IValue>>(),
                 _ => throw new Exception($"Object.{method} expects an object"),
             };
 

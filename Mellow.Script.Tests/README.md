@@ -12,7 +12,8 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 | `BuiltinTests.cs` | Built-in list, string and number methods, and the `Math`, `Number` and `Object` globals |
 | `RegexTests.cs` | Regular expressions: literals beside division, group numbering, flags and `lastIndex`, replacement patterns, `split`, the match timeout |
 | `DateTests.cs` | Dates: UTC and local components, parsing, rollover in setters, arithmetic, formats checked against the host time zone, .NET conversion |
-| `JsonTests.cs` | `JSON.parse` and `JSON.stringify`: formatting, replacers, revivers, cycles, .NET objects |
+| `JsonTests.cs` | `JSON.parse` and `JSON.stringify`: formatting, replacers, revivers, cycles, .NET objects, Map and Set |
+| `CollectionTests.cs` | `Map` and `Set`: methods, insertion order, key equality (`NaN`, `1` and `1.0`, objects by identity), constructors, printing, misuse |
 | `ErrorTests.cs` | `throw`, `try`/`catch`/`finally` and their interaction with `return` and loops, `Error` and its subtypes, rethrown .NET exceptions |
 | `CommentTests.cs` | Comments in every kind of position, commented-out code never running, look-alikes, the trailing newline a final line comment needs |
 | `HostTests.cs` | Hosting: running a parsed program many times and on many threads at once, sharing variables with the host, `Evaluate` with a context, building values and listing the built-ins, and interop edge cases (wrong argument counts, `params`, `null` results, structs, every .NET primitive type in both directions) |

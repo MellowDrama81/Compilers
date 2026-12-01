@@ -306,6 +306,7 @@ There are also built-in globals, available in every script:
 | `RegExp` | `RegExp(pattern, flags?)` builds a regular expression (see [Regular expressions](#regular-expressions)) |
 | `Date` | `Date(...)` builds a date. Also `Date.now`, `Date.parse` and `Date.UTC` (see [Dates](#dates)) |
 | Errors | `Error`, `TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`, `EvalError`, `URIError` (see [Error objects](#error-objects)) |
+| Collections | `Map(entries?)`, `Set(items?)` (see [Map and Set](#map-and-set)) |
 | Functions | `parseInt(text, radix?)`, `parseFloat(text)`, `isNaN(value)`, `isFinite(value)` |
 | Values | `Infinity`, `NaN` |
 
@@ -330,6 +331,33 @@ Where this language's separate integer and number types matter:
 - **Object keys** come back as they were written: `Object.keys({1: "one"})` is `[1]`, not `["1"]`.
 
 The globals are read-only and shared by every script. `Math.PI = 3` throws `Math is read-only`. Assigning `Math = 1` throws too, but a script can declare its own variable with the same name (`var Math = ...`), which shadows the built-in. Name lookups only fall back to the globals when no enclosing scope declares the name.
+
+### Map and Set
+
+```js
+var counts = Map();
+["a", "b", "a", "a"].forEach(function(w) { counts.set(w, counts.has(w) ? counts.get(w) + 1 : 1); });
+counts.get("a");                    // 3
+counts;                             // Map(2) {"a" => 3, "b" => 1}
+
+var seen = Set([3, 1, 3, 2]);
+seen.has(3);                        // true
+seen.values();                      // [3, 1, 2]: duplicates dropped, first-seen order kept
+```
+
+`Map` and `Set` work as in JavaScript, but are created by calling `Map(...)` and `Set(...)`, since there's no `new`.
+
+| Type | Created from | Methods |
+|---|---|---|
+| `Map` | Nothing, a list of `[key, value]` pairs, another Map, or an object's properties | `get`, `set` (returns the map, so calls chain), `has`, `delete`, `clear`, `forEach`, `keys`, `values`, `entries`, and `size` |
+| `Set` | Nothing, a list, another Set, a Map (its pairs), or text (its characters) | `add` (returns the set), `has`, `delete`, `clear`, `forEach`, `values`, `keys`, `entries`, and `size` |
+
+- **Order:** entries and values keep the order they were added. Setting an existing key keeps its place.
+- **Keys** compare like `===`, except that `NaN` equals `NaN`. So `1` and `1.0` are one key, `"1"` is another, and objects are only equal to themselves. A character is the same key as the one-letter string.
+- **Callbacks:** `forEach` calls back with `(value, key, collection)`. A Set passes each value as both value and key.
+- **`keys()`, `values()` and `entries()`** return lists rather than iterators, since the language has no iterators.
+- **Entries aren't properties.** `map.x = 1` is an error (use `set`), and `Object.keys(map)` is `[]`. `Object.fromEntries(map)` turns a Map into an object.
+- **JSON** writes them in their natural shapes rather than as JavaScript's `{}` (see [JSON](#json)).
 
 ### Regular expressions
 
@@ -451,6 +479,7 @@ return data.tags.length;                     // 2
 - **`space`** indents the output: a number of spaces (up to 10), or a string (up to 10 characters).
 - **`replacer`** is either a function `(key, value)` returning the value to write (`undefined` leaves the property out), or a list of the property names to keep.
 - **A circular structure** throws `JSON.stringify can't convert a circular structure`. The same object appearing twice is fine.
+- **A `Set`** is written as an array of its values, and **a `Map`** as an object when every key is text, otherwise as an array of `[key, value]` pairs. (JavaScript writes both as `{}`, losing the contents.) An empty Map is `{}`. JSON has no Map or Set, so `JSON.parse` gives objects and lists; turn them back with `Map(...)` and `Set(...)`, or in a reviver: `function(k, v) { return k == "tags" ? Set(v) : v; }`.
 - **Dates** are written as ISO strings in UTC (`"2026-11-30T04:05:06.000Z"`), and invalid dates as `null`.
 - **.NET objects** from the host are converted by `System.Text.Json`: collections become arrays, dictionaries become objects, and other objects become their public properties.
 
@@ -492,6 +521,7 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 | `RegexValue` | A regular expression. Prints as `/ab+c/gi` |
 | `DateValue` | A date: milliseconds since 1970 UTC, or NaN when invalid. Prints like JavaScript's `toString()` |
 | `ErrorValue` | An error object, from `Error(...)` or a caught runtime or .NET error. Prints as `Error: message` |
+| `MapValue`, `SetValue` | A Map or Set. Print as `Map(2) {"a" => 1, "b" => 2}` and `Set(2) {1, 2}` |
 | `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`) |
 | `NativeFunction` | A function implemented in C#. Wrap a `Func<IValue, IReadOnlyList<IValue>, IValue>` (this, arguments) to give scripts your own functions |
 | `BaseValue` | Base class for values with a prototype chain. Missing keys are looked up on `Prototype` |
@@ -547,7 +577,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function, array and object literals |
 | `Values/` | Runtime value types, including `NativeFunction` for functions written in C# |
-| `Builtins/` | Built-in list, string, number, regular expression and date methods, and the `Math`, `Number`, `Object`, `JSON`, `RegExp` and `Date` globals |
+| `Builtins/` | Built-in list, string, number, regular expression and date methods, Map and Set, and the `Math`, `Number`, `Object`, `JSON`, `RegExp` and `Date` globals |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
 | `Context.cs` | Variable scope and return state |
 | `Utility/` | Reflection helpers |

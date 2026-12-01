@@ -158,6 +158,10 @@ namespace Mellow.Script.Builtins
                     case StringValue text: return Quote(text.Value);
                     case CharacterValue character: return Quote(character.Value.ToString());
                     case ListValue list: return WriteList(list, indent);
+                    // Not JavaScript, which writes both as {} and loses the contents: a Set is written as an array of its
+                    // values, and a Map as an object if every key is text, otherwise as an array of [key, value] pairs.
+                    case SetValue set: return WriteConverted(set, new ListValue(set.Items.ToArray()), indent);
+                    case MapValue map: return WriteConverted(map, JsonShape(map), indent);
                     // As in JavaScript, a regular expression has no enumerable properties.
                     case RegexValue: return "{}";
                     // As in JavaScript, via toJSON: the ISO string, or null for an invalid date.
@@ -203,6 +207,29 @@ namespace Mellow.Script.Builtins
                 }
                 inProgress.Remove(obj);
                 return Wrap("{", "}", properties, indent, inner);
+            }
+
+            /// <summary>
+            /// Writes a Map or Set by way of its JSON shape. The original is marked as in progress while the shape is
+            /// written, so a Map or Set that contains itself is still reported as circular.
+            /// </summary>
+            private string WriteConverted(IValue original, IValue shape, string indent)
+            {
+                Enter(original);
+                try { return Serialize(shape, indent)!; }
+                finally { inProgress.Remove(original); }
+            }
+
+            private static IValue JsonShape(MapValue map)
+            {
+                if (map.Entries.Keys.All(key => key is StringValue or CharacterValue))
+                {
+                    ObjectValue result = new ObjectValue(UndefinedValue.Instance);
+                    foreach (KeyValuePair<IValue, IValue> entry in map.Entries)
+                        result[new StringValue(entry.Key.AsString())] = entry.Value;
+                    return result;
+                }
+                return new ListValue(map.Entries.Select(entry => (IValue)new ListValue(new[] { entry.Key, entry.Value })).ToArray());
             }
 
             private void Enter(IValue container)
