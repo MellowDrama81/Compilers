@@ -55,7 +55,7 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 | Expression | `expression;`, for example `a = 1;` or `f(x);` |
 | Variable declaration | `var name;` or `var name = value;` |
 | Return | `return value;` or `return;` |
-| Function declaration | `function name(a, b) { ... }` (no `;` needed) |
+| Function declaration | `function name(a, b) { ... }` (no `;` needed). Hoisted: it can be called anywhere in its block |
 | If | `if (condition) statement`, optionally followed by `else statement` |
 | While | `while (condition) statement` |
 | Do-while | `do statement while (condition);`. The body runs at least once, and `continue` skips to the condition check |
@@ -107,7 +107,7 @@ switch (command) {
 
 Switches work as in JavaScript:
 - The value is evaluated once.
-- The `case` expressions, which can be any expressions, are evaluated in order until one equals it. Equality is the language's `==`, so `1` matches `1.0`.
+- The `case` expressions, which can be any expressions, are evaluated in order until one equals it. As in JavaScript, cases compare strictly (`===`), so `case 1` matches `1.0` but not `"1"`.
 - If no case matches, execution starts at `default`, which can appear anywhere in the list (at most one per switch).
 - From the starting clause, execution falls through into later clauses until a `break`, which leaves the switch. A labelled `break` goes to its label, passing through the switch.
 - `continue` and `return` pass through to the enclosing loop or function.
@@ -125,7 +125,7 @@ From loosest to tightest binding. Each level is an interface deriving from the o
 | `IBitwiseUnion` | `\|` | left |
 | `IBitwiseDifference` | `^` | left |
 | `IBitwiseIntersection` | `&` | left |
-| `IEquality` | `==` `!=` | left |
+| `IEquality` | `==` `!=` `===` `!==` | left |
 | `IRelational` | `<` `>` `<=` `>=` | left |
 | `IShift` | `<<` `>>` | left |
 | `ISum` | `+` `-` | left |
@@ -138,7 +138,9 @@ This is the same order as C and JavaScript.
 
 - `&&` and `||` short-circuit and always return a boolean.
 - `a &&= b` evaluates and assigns `b` only when `a` is truthy, and `a ||= b` only when `a` is falsy. `b` is assigned as it is, not converted to a boolean, so `count ||= 10` gives `10`.
-- **Integers and numbers:** integer with integer gives an integer, and a number on either side gives a number (`1 + 1.5` is `2.5`). That includes division, so **`7 / 2` is `3`**, rounded towards zero. Write `7.0 / 2` for `3.5`. Integer arithmetic wraps around on overflow.
+- **Integers and numbers:** integer with integer gives an integer, and a number on either side gives a number (`1 + 1.5` is `2.5`). Results match JavaScript's, which has a single number type:
+  - **dividing integers** gives an integer when the result is exact (`6 / 2` is `3`), and a number otherwise (`7 / 2` is `3.5`);
+  - **integer overflow** gives a number rather than wrapping around: `Number.MAX_INTEGER + 1` is about `9.2e18`, not a negative number. Integer literals too big for 64 bits are numbers too.
 - **Dividing by zero** gives `Infinity`, `-Infinity` or `NaN`, as in JavaScript, rather than an error. So does `%` by zero, which gives `NaN`. `%` works on numbers too (`5.5 % 2` is `1.5`).
 - **Operands are converted as in JavaScript:**
   - text is read as a number: `"5" - 1` is `4`, `"" - 1` is `-1`, and `"a" - 1` is `NaN`;
@@ -148,7 +150,15 @@ This is the same order as C and JavaScript.
   Arithmetic and bitwise operators never throw because of an operand's type. Bitwise operators truncate numbers to whole numbers (`7.9 | 0` is `7`).
 - **`+` concatenates** when either side is text, a character, a date, an error, a list, an object or a function. Lists and objects join using their printed form, so `"x" + [1, 2]` is `"x[1, 2]"`, where JavaScript gives `"x1,2"`.
 - **Numbers print as JavaScript prints them**, whatever the host's culture: `2.5`, `Infinity`, `NaN`, `1e+21`, `0.30000000000000004`. Number literals are also read the same way in every culture.
-- `==` compares numbers by value (`1 == 1.0` is true), and other values with `Equals`.
+- **Equality works as in JavaScript.** `===` and `!==` are strict: no conversion, so `1 === "1"` is false, while `1 === 1.0` is true because integers and numbers are one kind.
+
+  `==` and `!=` convert first, using JavaScript's rules:
+  - `1 == "1"` is true: text compares with a number as a number;
+  - `null == undefined` is true, but neither equals anything else;
+  - `true == 1` is true: booleans compare as 1/0;
+  - `[1, 2] == "1,2"` is true: an object compared with text or a number is first converted to text.
+
+  `NaN` equals nothing, not even itself. Objects, lists, functions and dates are only equal to themselves, so compare dates with `getTime()`. A character compares as a one-letter string (`"abc"[0] === "a"`).
 - `<`, `>`, `<=` and `>=` work on numbers, strings (ordinal) and characters.
 - Truthiness: `false`, `0`, `NaN`, `""`, `null` and `undefined` are falsy. Everything else is truthy.
 - The runtime rules live in [Operators/Operations.cs](Operators/Operations.cs).
@@ -260,6 +270,7 @@ Most of them behave as they do in JavaScript:
 - With a string to search for, `replace` replaces only the first occurrence. See [Regular expressions](#regular-expressions) for regex searches and replacement patterns.
 - Callbacks receive `(element, index, list)`, and `reduce` receives `(accumulator, element, index, list)`.
 - `some`, `every`, `find` and `findIndex` stop at the first decisive element.
+- `indexOf` and `lastIndexOf` compare strictly (`===`); `includes` does too, except that it also finds `NaN`.
 - String search arguments can be strings or characters (`"hello".indexOf('l')`).
 
 The differences from JavaScript:
@@ -444,6 +455,9 @@ Keywords are only recognised as whole words, so names that start with one are fi
 ### Scope and functions
 
 - Each `Block` creates a new `Context` whose parent is the enclosing one. Lookups walk up the chain, then fall back to the [built-in globals](#numbers-math-and-object). Looking up an unknown name gives `undefined`.
+- **Function declarations are hoisted** to the start of their block, as in JavaScript. Code can call a function declared further down, and functions can call each other (mutual recursion). They're scoped to their block, and declaring the same name twice in one block is an error.
+- **Closures share variables, they don't copy them.** Functions created in a loop all see the loop variable's final value, as with JavaScript's `var`. To capture each value, pass it through a function: `(function(j) { return function() { return j; }; })(i)`.
+- **`this`** is the object a function was called on (`o.f()`). Calling a method on its own (`var g = o.f; g()`) leaves `this` as `undefined`.
 - Assigning to an undeclared name throws `"<name> does not exist"`, and declaring a name twice in one scope throws `"<name> already declared"`.
 - `return` stops every enclosing block and loop, and stores the value in `Context.Return`. A pending `break` or `continue` is held in `Context.Jump` the same way, until a loop consumes it.
 - A function captures the scope it was defined in. When called, it binds its named parameters, plus an `args` list holding all the arguments, and returns the `return` value, or `null` if there isn't one.

@@ -9,9 +9,9 @@ namespace Mellow.Script.ControlFlow
     /// </summary>
     /// <remarks>
     /// <list type="bullet">
-    /// <item>The value is evaluated once. Case expressions are evaluated in order until one equals it (using the
-    /// language's <c>==</c>, so <c>1</c> matches <c>1.0</c>). If none does, execution starts at <c>default</c>, wherever
-    /// it appears.</item>
+    /// <item>The value is evaluated once. Case expressions are evaluated in order until one strictly equals it
+    /// (<c>===</c>, so <c>1</c> matches <c>1.0</c> but not <c>"1"</c>). If none does, execution starts at <c>default</c>,
+    /// wherever it appears.</item>
     /// <item>Execution falls through into later clauses until a <c>break</c>, which leaves the switch.
     /// <c>continue</c> and <c>return</c> pass through to the enclosing loop or function.</item>
     /// <item>The whole body is one scope.</item>
@@ -70,7 +70,8 @@ namespace Mellow.Script.ControlFlow
         {
             for (int i = 0; i < Clauses.Count; i++)
             {
-                if (Clauses[i].Test is IResolvable test && Operations.AreEqual(value, test.Resolve(scope)))
+                // As in JavaScript, cases compare strictly (===): case "1" doesn't match 1.
+                if (Clauses[i].Test is IResolvable test && Operations.StrictlyEquals(value, test.Resolve(scope)))
                     return i;
             }
 

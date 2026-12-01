@@ -29,8 +29,17 @@ namespace Mellow.Script
         public void Run(Context context)
         {
             Context innerContext = new Context(context);
+
+            // Function declarations are hoisted, as in JavaScript: they're created when the block starts, so code can
+            // call a function declared further down, and two functions can call each other.
             foreach (IBlock child in Children)
             {
+                if (child is FunctionDeclaration declaration) declaration.Run(innerContext);
+            }
+
+            foreach (IBlock child in Children)
+            {
+                if (child is FunctionDeclaration) continue;
                 child.Run(innerContext);
                 if (innerContext.Interrupted)
                 {

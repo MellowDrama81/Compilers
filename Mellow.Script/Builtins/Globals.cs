@@ -73,7 +73,10 @@ namespace Mellow.Script.Builtins
             Constant("E", new NumberValue(Math.E)),
 
             // These keep integers as integers.
-            Member("abs", args => Arguments.Get(args, 0) is IntegerValue integer ? new IntegerValue(Math.Abs(integer.Value)) : new NumberValue(Math.Abs(Number(args, 0)))),
+            // Math.Abs(long.MinValue) would overflow, so that one becomes a number.
+            Member("abs", args => Arguments.Get(args, 0) is IntegerValue integer && integer.Value != long.MinValue
+                ? new IntegerValue(Math.Abs(integer.Value))
+                : new NumberValue(Math.Abs(Number(args, 0)))),
             // .NET's Math.Sign throws for NaN; JavaScript returns NaN.
             Member("sign", args => double.IsNaN(Number(args, 0)) ? new NumberValue(double.NaN) : new IntegerValue(Math.Sign(Number(args, 0)))),
             Member("min", args => Extreme(args, preferLower: true)),

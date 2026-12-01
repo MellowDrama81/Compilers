@@ -12,7 +12,10 @@ namespace Mellow.Script.Operators
         public static IValue Negative(IValue value)
         {
             value = ToArithmetic(value);
-            return value is IntegerValue integer ? new IntegerValue(-integer.Value) : new NumberValue(-value.AsDouble());
+            // -long.MinValue doesn't fit in an integer.
+            return value is IntegerValue integer && integer.Value != long.MinValue
+                ? new IntegerValue(-integer.Value)
+                : new NumberValue(-value.AsDouble());
         }
 
         public static IValue Positive(IValue value) => ToArithmetic(value);
@@ -33,17 +36,18 @@ namespace Mellow.Script.Operators
             if (left is ListValue or ObjectValue or IFunction || right is ListValue or ObjectValue or IFunction)
                 return new StringValue(left.AsString() + right.AsString());
 
-            return Arithmetic(left, right, (a, b) => a + b, (a, b) => a + b);
+            return Arithmetic(left, right, (a, b) => checked(a + b), (a, b) => a + b);
         }
 
-        public static IValue Subtract(IValue left, IValue right) => Arithmetic(left, right, (a, b) => a - b, (a, b) => a - b);
+        public static IValue Subtract(IValue left, IValue right) => Arithmetic(left, right, (a, b) => checked(a - b), (a, b) => a - b);
 
 
-        public static IValue Multiply(IValue left, IValue right) => Arithmetic(left, right, (a, b) => a * b, (a, b) => a * b);
+        public static IValue Multiply(IValue left, IValue right) => Arithmetic(left, right, (a, b) => checked(a * b), (a, b) => a * b);
 
         /// <summary>
-        /// Integers divide to an integer (rounding towards zero); otherwise the result is a number. Dividing by zero gives
-        /// Infinity, -Infinity or NaN, as in JavaScript, rather than an error.
+        /// Dividing integers gives an integer when the result is exact (<c>6 / 2</c> is 3) and a number otherwise
+        /// (<c>7 / 2</c> is 3.5), so results match JavaScript's. Dividing by zero gives Infinity, -Infinity or NaN, as in
+        /// JavaScript, rather than an error.
         /// </summary>
         public static IValue Divide(IValue left, IValue right)
         {
@@ -52,9 +56,11 @@ namespace Mellow.Script.Operators
 
             if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
             {
-                return integerRight.Value == 0
-                    ? new NumberValue(integerLeft.Value / 0.0)
-                    : new IntegerValue(integerLeft.Value / integerRight.Value);
+                long dividend = integerLeft.Value, divisor = integerRight.Value;
+                if (divisor == 0) return new NumberValue(dividend / 0.0);
+                // long.MinValue / -1 doesn't fit in an integer.
+                if (divisor == -1 && dividend == long.MinValue) return new NumberValue(-(double)dividend);
+                return dividend % divisor == 0 ? new IntegerValue(dividend / divisor) : new NumberValue((double)dividend / divisor);
             }
 
             return new NumberValue(left.AsDouble() / right.AsDouble());
@@ -68,9 +74,10 @@ namespace Mellow.Script.Operators
 
             if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
             {
-                return integerRight.Value == 0
-                    ? new NumberValue(double.NaN)
-                    : new IntegerValue(integerLeft.Value % integerRight.Value);
+                if (integerRight.Value == 0) return new NumberValue(double.NaN);
+                // Any integer % -1 is 0, and long.MinValue % -1 would overflow.
+                if (integerRight.Value == -1) return new IntegerValue(0);
+                return new IntegerValue(integerLeft.Value % integerRight.Value);
             }
 
             return new NumberValue(left.AsDouble() % right.AsDouble());
@@ -96,9 +103,13 @@ namespace Mellow.Script.Operators
             return BooleanValue.From(left.AsBool() || right.AsBool());
         }
 
-        public static IValue Equal(IValue left, IValue right) => BooleanValue.From(AreEqual(left, right));
+        public static IValue Equal(IValue left, IValue right) => BooleanValue.From(LooselyEquals(left, right));
 
-        public static IValue NotEqual(IValue left, IValue right) => BooleanValue.From(!AreEqual(left, right));
+        public static IValue NotEqual(IValue left, IValue right) => BooleanValue.From(!LooselyEquals(left, right));
+
+        public static IValue StrictEqual(IValue left, IValue right) => BooleanValue.From(StrictlyEquals(left, right));
+
+        public static IValue StrictNotEqual(IValue left, IValue right) => BooleanValue.From(!StrictlyEquals(left, right));
 
         public static IValue LessThan(IValue left, IValue right) => BooleanValue.From(Compare(left, right) < 0);
 
@@ -110,16 +121,93 @@ namespace Mellow.Script.Operators
 
         private static bool IsNumeric(IValue value) => value is IntegerValue || value is NumberValue;
 
-        internal static bool AreEqual(IValue left, IValue right)
-        {
-            // 1 == 1.0
-            if (IsNumeric(left) && IsNumeric(right))
-                return left is IntegerValue integerLeft && right is IntegerValue integerRight
-                    ? integerLeft.Value == integerRight.Value
-                    : left.AsDouble() == right.AsDouble();
+        private enum Kind { Number, String, Boolean, Null, Undefined, Object }
 
-            return left.Equals(right);
+        // Characters behave as one-character strings, so "abc"[0] == "a".
+        private static IValue Normalise(IValue value) => value is CharacterValue character ? new StringValue(character.Value.ToString()) : value;
+
+        private static Kind KindOf(IValue value) => value switch
+        {
+            IntegerValue or NumberValue => Kind.Number,
+            StringValue => Kind.String,
+            BooleanValue => Kind.Boolean,
+            NullValue => Kind.Null,
+            UndefinedValue => Kind.Undefined,
+            _ => Kind.Object,
+        };
+
+        /// <summary>
+        /// <c>===</c>, as in JavaScript: the same kind and the same value, without converting either side. Integers and
+        /// numbers are one kind (<c>1 === 1.0</c>), NaN equals nothing, and objects, lists, functions and dates are only
+        /// equal to themselves.
+        /// </summary>
+        internal static bool StrictlyEquals(IValue left, IValue right)
+        {
+            left = Normalise(left);
+            right = Normalise(right);
+            if (KindOf(left) != KindOf(right)) return false;
+
+            return KindOf(left) switch
+            {
+                Kind.Number => left is IntegerValue integerLeft && right is IntegerValue integerRight
+                    ? integerLeft.Value == integerRight.Value
+                    : left.AsDouble() == right.AsDouble(),
+                Kind.String => ((StringValue)left).Value == ((StringValue)right).Value,
+                Kind.Boolean => ((BooleanValue)left).Value == ((BooleanValue)right).Value,
+                Kind.Null or Kind.Undefined => true,
+                _ => left.Equals(right),
+            };
         }
+
+        /// <summary>Like <see cref="StrictlyEquals"/>, except that NaN equals NaN, as JavaScript's <c>includes</c> compares.</summary>
+        internal static bool SameValueZero(IValue left, IValue right) =>
+            StrictlyEquals(left, right) || (IsNaN(left) && IsNaN(right));
+
+        private static bool IsNaN(IValue value) => value is NumberValue number && double.IsNaN(number.Value);
+
+        /// <summary>
+        /// <c>==</c>, following JavaScript's IsLooselyEqual: values of the same kind compare strictly; <c>null</c> and
+        /// <c>undefined</c> equal each other and nothing else; a number and text compare as numbers (<c>1 == "1"</c>);
+        /// <c>true</c>/<c>false</c> compare as 1/0; and an object compared with a number or text is first converted to
+        /// text (a list to its elements joined with commas, so <c>[1, 2] == "1,2"</c>).
+        /// </summary>
+        internal static bool LooselyEquals(IValue left, IValue right)
+        {
+            left = Normalise(left);
+            right = Normalise(right);
+            Kind leftKind = KindOf(left), rightKind = KindOf(right);
+
+            if (leftKind == rightKind) return StrictlyEquals(left, right);
+
+            bool leftNullish = leftKind is Kind.Null or Kind.Undefined, rightNullish = rightKind is Kind.Null or Kind.Undefined;
+            if (leftNullish || rightNullish) return leftNullish && rightNullish;
+
+            if (leftKind == Kind.Boolean) return LooselyEquals(ToArithmetic(left), right);
+            if (rightKind == Kind.Boolean) return LooselyEquals(left, ToArithmetic(right));
+
+            if (leftKind == Kind.Number && rightKind == Kind.String) return StrictlyEquals(left, ToArithmetic(right));
+            if (leftKind == Kind.String && rightKind == Kind.Number) return StrictlyEquals(ToArithmetic(left), right);
+
+            if (leftKind == Kind.Object && rightKind is Kind.Number or Kind.String) return LooselyEquals(ToPrimitive(left), right);
+            if (rightKind == Kind.Object && leftKind is Kind.Number or Kind.String) return LooselyEquals(left, ToPrimitive(right));
+
+            return false;
+        }
+
+        /// <summary>
+        /// An object as text for <c>==</c>, as JavaScript's ToPrimitive gives it: a list's elements joined with commas
+        /// (<c>null</c> and <c>undefined</c> as empty), a plain object as <c>[object Object]</c>, and anything else
+        /// (dates, errors, regular expressions) as its <c>toString()</c>.
+        /// </summary>
+        private static StringValue ToPrimitive(IValue value) => value switch
+        {
+            ListValue list => new StringValue(string.Join(",", list.Items.Select(item => item is NullValue or UndefinedValue ? "" : ToPrimitiveText(item)))),
+            ObjectValue => new StringValue("[object Object]"),
+            External.ObjectWrapper wrapper => new StringValue(wrapper.Instance.ToString() ?? ""),
+            _ => new StringValue(value.AsString()),
+        };
+
+        private static string ToPrimitiveText(IValue value) => KindOf(Normalise(value)) == Kind.Object ? ToPrimitive(value).Value : Normalise(value).AsString();
 
         internal static int Compare(IValue left, IValue right)
         {
@@ -165,14 +253,21 @@ namespace Mellow.Script.Operators
             _ => 0,
         };
 
-        /// <summary>Applies an arithmetic operator: on integers if both sides are integers, otherwise on numbers.</summary>
+        /// <summary>
+        /// Applies an arithmetic operator: on integers if both sides are integers, otherwise on numbers. An integer
+        /// result that doesn't fit in 64 bits becomes a number rather than wrapping around, as JavaScript (which only
+        /// has numbers) would compute it.
+        /// </summary>
         private static IValue Arithmetic(IValue left, IValue right, Func<long, long, long> integers, Func<double, double, double> numbers)
         {
             left = ToArithmetic(left);
             right = ToArithmetic(right);
-            return left is IntegerValue integerLeft && right is IntegerValue integerRight
-                ? new IntegerValue(integers(integerLeft.Value, integerRight.Value))
-                : new NumberValue(numbers(left.AsDouble(), right.AsDouble()));
+            if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
+            {
+                try { return new IntegerValue(integers(integerLeft.Value, integerRight.Value)); }
+                catch (OverflowException) { return new NumberValue(numbers(integerLeft.Value, integerRight.Value)); }
+            }
+            return new NumberValue(numbers(left.AsDouble(), right.AsDouble()));
         }
 
         /// <summary>A whole number within the safe integer range as an integer, anything else as a number.</summary>

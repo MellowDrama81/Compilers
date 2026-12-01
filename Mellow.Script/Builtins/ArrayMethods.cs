@@ -1,4 +1,4 @@
-using Mellow.Script.Operators;
+﻿using Mellow.Script.Operators;
 using Mellow.Script.Values;
 
 namespace Mellow.Script.Builtins
@@ -83,9 +83,10 @@ namespace Mellow.Script.Builtins
                 }
                 return new ListValue(result);
             }),
-            Method("indexOf", (list, args) => new IntegerValue(list.Items.FindIndex(item => Operations.AreEqual(item, Arguments.Get(args, 0))))),
-            Method("lastIndexOf", (list, args) => new IntegerValue(list.Items.FindLastIndex(item => Operations.AreEqual(item, Arguments.Get(args, 0))))),
-            Method("includes", (list, args) => BooleanValue.From(list.Items.Any(item => Operations.AreEqual(item, Arguments.Get(args, 0))))),
+            // indexOf and lastIndexOf compare strictly (===), and includes treats NaN as equal to itself, as in JavaScript.
+            Method("indexOf", (list, args) => new IntegerValue(list.Items.FindIndex(item => Operations.StrictlyEquals(item, Arguments.Get(args, 0))))),
+            Method("lastIndexOf", (list, args) => new IntegerValue(list.Items.FindLastIndex(item => Operations.StrictlyEquals(item, Arguments.Get(args, 0))))),
+            Method("includes", (list, args) => BooleanValue.From(list.Items.Any(item => Operations.SameValueZero(item, Arguments.Get(args, 0))))),
             Method("join", (list, args) =>
             {
                 string separator = Arguments.Text(args, 0, ",");
