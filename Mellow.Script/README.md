@@ -136,7 +136,7 @@ From loosest to tightest binding. Each level is an interface deriving from the o
 | `ISum` | `+` `-` | left |
 | `IProduct` | `*` `/` `%` | left |
 | `IUnary` | prefix `-` `+` `!` `~` | right |
-| `IPostfix` | calls `f(a, b)`, member access `a.b`, indexing `a[i]`, and their optional forms `f?.(a)`, `a?.b`, `a?.[i]` | left |
+| `IPostfix` | calls `f(a, b)`, member access `a.b`, indexing `a[i]`, their optional forms `f?.(a)`, `a?.b`, `a?.[i]`, and tagged templates `` tag`text` `` | left |
 | `IFactor` | literals (including `[...]` and `{...}`), variables, `( expression )`, `function(a) { ... }` | |
 
 This is the same order as C and JavaScript.
@@ -213,7 +213,17 @@ Template literals work as in JavaScript:
 - **Text** can span lines, and keeps its spaces, quotes and comment markers as they are. Line breaks become `\n` whatever the source file uses.
 - **`$`** is text unless it's followed by `{`: `` `$5` `` is `$5`. Write `` \` ``, `\${` or `\\` for a literal backtick, `${` or backslash.
 - **Nesting:** substitutions can contain anything, including braces, strings with `}` in them, and other templates (`` `a ${ok ? `yes` : `no`}` ``).
-- **Not supported:** tagged templates (`` tag`text` ``) and `String.raw`.
+- **Tagged templates:** `` tag`a ${x} b ${y}` `` calls `tag(strings, x, y)`, where `strings` is the list of text pieces (`["a ", " b ", ""]`, always one more than there are substitutions) with escapes resolved, and `strings.raw` lists them as written. The tag can return anything. As for calls, `` obj.tag`...` `` passes `obj` as `this`, and the tag is evaluated before the substitutions.
+
+  ```js
+  function html(strings, value) {
+      return strings[0] + String(value).replace("<", "&lt;") + strings[1];
+  }
+  html`<p>${"<b>"}</p>`;              // "<p>&lt;b></p>"
+  String.raw`C:\temp\new ${"file"}`;  // "C:\temp\new file": the backslashes are kept
+  ```
+
+  There are no rest parameters, so a tag declares a parameter for each substitution it uses. Unlike JavaScript, each call gets new `strings` lists rather than one frozen list per template.
 
 ### Exceptions
 
@@ -324,6 +334,7 @@ There are also built-in globals, available in every script:
 | `Math` | `PI`, `E`, `abs`, `sign`, `min`, `max`, `pow`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `cbrt`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `random` |
 | `Number` | `isInteger`, `isNaN`, `isFinite`, `parseInt`, `parseFloat`, `MAX_SAFE_INTEGER`, `MIN_SAFE_INTEGER`, `MAX_INTEGER`, `MIN_INTEGER`, `EPSILON`, `NaN`, `POSITIVE_INFINITY`, `NEGATIVE_INFINITY` |
 | `Object` | `keys`, `values`, `entries`, `fromEntries`, `assign`, `hasOwn` |
+| `String` | `String(value)` converts a value to text as `+` does. `String.raw` is the tag that keeps a template's escapes as written, and can also be called as `String.raw({raw: ["a", "b"]}, 1)` |
 | `JSON` | `parse`, `stringify` (see [JSON](#json)) |
 | `RegExp` | `RegExp(pattern, flags?)` builds a regular expression (see [Regular expressions](#regular-expressions)) |
 | `Date` | `Date(...)` builds a date. Also `Date.now`, `Date.parse` and `Date.UTC` (see [Dates](#dates)) |
@@ -594,7 +605,7 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
 | `ControlFlow/` | `if`/`else`, `while`, `do`/`while`, `for`, `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
 | `ScriptException.cs` | The exception an uncaught `throw` raises, and the conversion of .NET exceptions to error objects |
-| `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs` | Basic and postfix expressions |
+| `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs`, `TaggedTemplate.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function, array, object, regular expression and template literals |

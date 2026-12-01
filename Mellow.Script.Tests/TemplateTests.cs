@@ -70,6 +70,47 @@ namespace Mellow.Script.Tests
             // A backslash before a line break continues the line, in strings too.
             ("{ return \"one \\\ntwo\"; }", "one two"),
             ("{ return \"one \\\r\ntwo\"; }", "one two"),
+            // Tagged templates call the tag with the text pieces, then the substitutions' values.
+            ("{ var tag = function(s, a, b) { return [s, a, b]; }; return tag`x ${1} y ${2} z`; }", "[[\"x \", \" y \", \" z\"], 1, 2]"),
+            ("{ var tag = function(s, a) { return [s, a]; }; return tag`${1}`; }", "[[\"\", \"\"], 1]"),
+            ("{ var tag = function(s) { return [s, s.length]; }; return tag``; }", "[[\"\"], 1]"),
+            ("{ var tag = function(s, a, b) { return s.length + \":\" + a + \",\" + b; }; return tag`${1}${2}`; }", "3:1,2"),
+            ("{ var tag = function(s, a, b) { return b; }; return tag`${1}`; }", "undefined"),
+            // The pieces' raw list keeps escapes as written; the pieces themselves resolve them.
+            ("{ var tag = function(s) { return [s[0], s.raw[0], s[0].length, s.raw[0].length]; }; return tag`a\\tb`; }", "[\"a\tb\", \"a\\\\tb\", 3, 4]"),
+            ("{ var tag = function(s) { return s.raw; }; return tag`\\${x} \\` ${1} \\u0041`; }", "[\"\\\\${x} \\\\` \", \" \\\\u0041\"]"),
+            ("{ var tag = function(s) { return s.raw[0]; }; return tag`a\r\nb`; }", "a\nb"),
+            ("{ var tag = function(s) { return JSON.stringify(s); }; return tag`a${1}b`; }", "[\"a\",\"b\"]"),
+            // A tag can return anything.
+            ("{ var tag = function(s, x) { return {text: s.join(\"?\"), value: x}; }; return tag`a${5}b`; }", "{text: \"a?b\", value: 5}"),
+            ("{ var html = function(s, v) { return s[0] + String(v).replace(\"<\", \"&lt;\") + s[1]; }; return html`<p>${\"<b>\"}</p>`; }", "<p>&lt;b></p>"),
+            // The tag is evaluated first, then the substitutions in order, then the call is made.
+            ("{ var log = []; var tag = function() { log.push(\"call\"); }; var f = function(x) { log.push(x); return x; }; (function() { log.push(\"tag\"); return tag; })()`${f(1)}${f(2)}`; return log; }", "[\"tag\", 1, 2, \"call\"]"),
+            // Calling a property passes the object as this, as for calls.
+            ("{ var o = {v: 5, tag: function(s, x) { return this.v + x; }}; return [o.tag`${10}`, o[\"tag\"]`${20}`]; }", "[15, 25]"),
+            // Tags chain, and the template can be on the next line.
+            ("{ var tag = function(s) { return function(t) { return s[0] + t[0]; }; }; return tag`a``b`; }", "ab"),
+            ("{ var tag = function(s) { return s[0]; }; return tag\n  `next line`; }", "next line"),
+            ("{ var tag = function(s) { return s[0]; }; return tag`a`.length; }", "1"),
+            // Each call gets new lists, so changing them doesn't affect the next call.
+            ("{ var tag = function(s) { s.push(\"z\"); return s.length; }; var g = function() { return tag`a`; }; return [g(), g()]; }", "[2, 2]"),
+            ("{ var o = null; return o?.tag`x`; }", "undefined"),
+            ("{ var x = 3; return x`a`; }", "ERROR x is not a function, so it can't tag a template"),
+            ("{ var o = {}; return o.missing`a`; }", "ERROR o.missing is not a function, so it can't tag a template"),
+            // String.raw, and String
+            ("{ return String.raw`a\\nb ${1 + 1} c`; }", "a\\nb 2 c"),
+            ("{ return String.raw`C:\\temp\\new ${\"file\"}`; }", "C:\\temp\\new file"),
+            ("{ return String.raw`\\${1}`; }", "\\${1}"),
+            ("{ return String.raw`${1}${2}`; }", "12"),
+            ("{ return String.raw``; }", ""),
+            ("{ return String.raw({raw: [\"a\", \"b\", \"c\"]}, 1, 2, 3); }", "a1b2c"),
+            ("{ return String.raw({raw: [\"a\", \"b\", \"c\"]}, 1); }", "a1bc"),
+            ("{ return String.raw({raw: \"xyz\"}, 1, 2); }", "x1y2z"),
+            ("{ return String.raw({raw: []}); }", ""),
+            ("{ return String.raw(null); }", "ERROR String.raw expects a template, or an object with a raw list"),
+            ("{ return String.raw({}); }", "ERROR String.raw expects a template, or an object with a raw list"),
+            ("{ return [String(1), String(2.5), String(), String(null), String(undefined), String(true), String(\"s\"), String('c'), String([1, 2])]; }",
+             "[\"1\", \"2.5\", \"\", \"null\", \"undefined\", \"true\", \"s\", \"c\", \"[1, 2]\"]"),
             // Syntax errors
             ("{ return `unterminated; }", "ERROR Not complete"),
             ("{ return `${1`; }", "ERROR Not complete"),

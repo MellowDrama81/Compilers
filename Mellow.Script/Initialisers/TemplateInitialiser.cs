@@ -16,7 +16,8 @@ namespace Mellow.Script.Initialisers
         [Nonterminal]
         public TemplateInitialiser(Token<Patterns.Template> template)
         {
-            Texts = new[] { Cook(template.Value, 1, 1) };
+            Raws = new[] { Raw(template.Value, 1, 1) };
+            Texts = Raws.Select(raw => raw.Unescape()).ToArray();
             Substitutions = Array.Empty<IResolvable>();
         }
 
@@ -28,15 +29,19 @@ namespace Mellow.Script.Initialisers
         public TemplateInitialiser(Token<Patterns.TemplateHead> head, IResolvable substitution, IEnumerable<TemplateSpan> spans, Token<Patterns.TemplateTail> tail)
         {
             TemplateSpan[] middle = spans.ToArray();
-            Texts = new[] { Cook(head.Value, 1, 2) }
-                .Concat(middle.Select(span => span.Text))
-                .Append(Cook(tail.Value, 1, 1))
+            Raws = new[] { Raw(head.Value, 1, 2) }
+                .Concat(middle.Select(span => span.Raw))
+                .Append(Raw(tail.Value, 1, 1))
                 .ToArray();
+            Texts = Raws.Select(raw => raw.Unescape()).ToArray();
             Substitutions = new[] { substitution }.Concat(middle.Select(span => span.Substitution)).ToArray();
         }
 
         /// <summary>The text around the substitutions, with escapes resolved: one more than there are substitutions.</summary>
         public IReadOnlyList<string> Texts { get; }
+
+        /// <summary>The same text as written, with escapes left as they are, for tagged templates and <c>String.raw</c>.</summary>
+        public IReadOnlyList<string> Raws { get; }
 
         /// <summary>The <c>${...}</c> expressions, in order.</summary>
         public IReadOnlyList<IResolvable> Substitutions { get; }
@@ -55,17 +60,17 @@ namespace Mellow.Script.Initialisers
         }
 
         /// <summary>
-        /// A token's text without its delimiters, with escapes resolved. As in JavaScript, line breaks in the source
-        /// (<c>\r\n</c> or <c>\r</c>) become <c>\n</c>, whatever the file uses.
+        /// A token's text without its delimiters, with escapes left as they are. As in JavaScript, line breaks in the
+        /// source (<c>\r\n</c> or <c>\r</c>) become <c>\n</c>, whatever the file uses, even in the raw text.
         /// </summary>
-        internal static string Cook(string token, int start, int end) =>
-            token.Substring(start, token.Length - start - end).Replace("\r\n", "\n").Replace('\r', '\n').Unescape();
+        internal static string Raw(string token, int start, int end) =>
+            token.Substring(start, token.Length - start - end).Replace("\r\n", "\n").Replace('\r', '\n');
 
         public override string ToString()
         {
-            StringBuilder builder = new StringBuilder("`").Append(Texts[0]);
+            StringBuilder builder = new StringBuilder("`").Append(Raws[0]);
             for (int index = 0; index < Substitutions.Count; index++)
-                builder.Append("${").Append(Substitutions[index]).Append('}').Append(Texts[index + 1]);
+                builder.Append("${").Append(Substitutions[index]).Append('}').Append(Raws[index + 1]);
             return builder.Append('`').ToString();
         }
     }
@@ -76,12 +81,12 @@ namespace Mellow.Script.Initialisers
         [Nonterminal]
         public TemplateSpan(Token<Patterns.TemplateMiddle> text, IResolvable substitution)
         {
-            Text = TemplateInitialiser.Cook(text.Value, 1, 2);
+            Raw = TemplateInitialiser.Raw(text.Value, 1, 2);
             Substitution = substitution;
         }
 
-        /// <summary>The text before the substitution, with escapes resolved.</summary>
-        public string Text { get; }
+        /// <summary>The text before the substitution as written, with escapes left as they are.</summary>
+        public string Raw { get; }
         public IResolvable Substitution { get; }
     }
 }

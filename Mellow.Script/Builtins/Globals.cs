@@ -24,6 +24,7 @@ namespace Mellow.Script.Builtins
             ["JSON"] = Json.Create(),
             ["RegExp"] = RegexMethods.Constructor,
             ["Date"] = DateMethods.Constructor,
+            ["String"] = CreateString(),
             ["Map"] = CollectionMethods.MapConstructor,
             ["Set"] = CollectionMethods.SetConstructor,
             ["Infinity"] = new NumberValue(double.PositiveInfinity),
@@ -66,6 +67,46 @@ namespace Mellow.Script.Builtins
             new KeyValuePair<string, IValue>(name, Function(name, implementation));
 
         private static KeyValuePair<string, IValue> Constant(string name, IValue value) => new KeyValuePair<string, IValue>(name, value);
+
+        #region String
+
+        /// <summary>
+        /// <c>String(value)</c> converts a value to text as <c>+</c> does (<c>String()</c> is <c>""</c>), and
+        /// <c>String.raw</c> is the tag that builds a template's text as written, without resolving its escapes.
+        /// </summary>
+        private static NativeFunction CreateString() => new NativeFunction(
+            "String",
+            (thisValue, args) => new StringValue(args.Count == 0 ? "" : args[0].AsString()),
+            new[] { Member("raw", StringRaw) });
+
+        /// <summary>
+        /// <c>String.raw`a\n${x}`</c> gives <c>a\n</c> and the value of <c>x</c>, with the backslash kept. As in
+        /// JavaScript, it can also be called directly, with anything that has a <c>raw</c> list:
+        /// <c>String.raw({raw: ["a", "b"]}, 1)</c> is <c>"a1b"</c>.
+        /// </summary>
+        private static IValue StringRaw(IReadOnlyList<IValue> args)
+        {
+            IValue strings = Arguments.Get(args, 0);
+            if (Operations.IsNullish(strings))
+                throw new ScriptException(new ErrorValue("TypeError", "String.raw expects a template, or an object with a raw list"));
+
+            IValue raw = strings[new StringValue("raw")];
+            if (Operations.IsNullish(raw))
+                throw new ScriptException(new ErrorValue("TypeError", "String.raw expects a template, or an object with a raw list"));
+
+            double length = Coerce(raw[new StringValue("length")]);
+            int count = double.IsFinite(length) && length > 0 ? (int)Math.Min(length, int.MaxValue) : 0;
+
+            var builder = new System.Text.StringBuilder();
+            for (int index = 0; index < count; index++)
+            {
+                builder.Append(raw[new IntegerValue(index)].AsString());
+                if (index + 1 < count && index + 1 < args.Count) builder.Append(args[index + 1].AsString());
+            }
+            return new StringValue(builder.ToString());
+        }
+
+        #endregion
 
         #region Math
 
