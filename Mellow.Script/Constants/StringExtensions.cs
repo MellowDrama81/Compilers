@@ -8,7 +8,8 @@ namespace Mellow.Script.Constants
         /// <summary>
         /// Resolves the escape sequences in a string or character literal: <c>\n</c>, <c>\r</c>, <c>\t</c>, <c>\b</c>,
         /// <c>\f</c>, <c>\v</c>, <c>\0</c>, <c>\uXXXX</c>, and a backslash before any other character (such as <c>\"</c>,
-        /// <c>\'</c> or <c>\\</c>), which stands for that character.
+        /// <c>\'</c> or <c>\\</c>), which stands for that character. A backslash before a line break removes both, as in
+        /// JavaScript, so a long literal can be continued on the next line.
         /// </summary>
         public static string Unescape(this string source)
         {
@@ -32,6 +33,11 @@ namespace Mellow.Script.Constants
                     case 'f': builder.Append('\f'); break;
                     case 'v': builder.Append('\v'); break;
                     case '0': builder.Append('\0'); break;
+                    // A backslash at the end of a line continues the text on the next line, without a line break.
+                    case '\n': break;
+                    case '\r':
+                        if (index + 1 < source.Length && source[index + 1] == '\n') index++;
+                        break;
                     case 'u' when index + 4 < source.Length
                         && int.TryParse(source.AsSpan(index + 1, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int code):
                         builder.Append((char)code);

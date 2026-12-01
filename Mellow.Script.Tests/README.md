@@ -10,6 +10,7 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 | `ControlFlowTests.cs` | `break`/`continue` (including labels), `switch` (fall-through, `default` placement, strict matching) and `do`/`while` |
 | `FunctionTests.cs` | The recursion limit (including on a small-stack thread), hoisting, closures in loops, `this` |
 | `LiteralTests.cs` | Array and object literals, and string and character escapes |
+| `TemplateTests.cs` | Template literals: substitutions, multi-line text and line endings, escapes, `$` and braces, nesting, line continuations, syntax errors |
 | `BuiltinTests.cs` | Built-in list, string and number methods, and the `Math`, `Number` and `Object` globals |
 | `RegexTests.cs` | Regular expressions: literals beside division, group numbering, flags and `lastIndex`, replacement patterns, `split`, the match timeout |
 | `DateTests.cs` | Dates: UTC and local components, parsing, rollover in setters, arithmetic, formats checked against the host time zone, .NET conversion |

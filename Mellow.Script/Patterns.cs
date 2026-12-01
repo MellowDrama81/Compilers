@@ -41,6 +41,48 @@ namespace Mellow.Script
                 '/') { }
         }
 
+        /// <summary>
+        /// The pieces of a template literal, split at its substitutions as JavaScript's lexer does:
+        /// <c>`a ${x} b ${y} c`</c> is a <see cref="TemplateHead"/> (<c>`a ${</c>), a <see cref="TemplateMiddle"/>
+        /// (<c>} b ${</c>) and a <see cref="TemplateTail"/> (<c>} c`</c>), with the expressions between them, and
+        /// <c>`abc`</c> is one <see cref="Template"/>. Each piece is a single token, so the spaces, newlines and
+        /// <c>//</c> inside it are text rather than gaps. A <c>$</c> is text unless it's followed by <c>{</c>, so
+        /// <c>`$5`</c> and <c>`$$${x}`</c> work as in JavaScript.
+        /// </summary>
+        public class Template : SequencePattern
+        {
+            public Template() : base('`', TemplateText(), '`') { }
+
+            // Text, then any dollars that come just before the end (which can't be followed by anything else).
+            internal static Pattern TemplateText()
+            {
+                Pattern escape = Sequence('\\', Wildcard);
+                Pattern plain = Any(Not('`', '\\', '$'), escape);
+                Pattern dollars = Repeat('$');
+                return Sequence(
+                    Any(plain, Sequence(dollars, Any(Not('{', '`', '\\', '$'), escape))).Repeat().Optional(),
+                    dollars.Optional());
+            }
+        }
+
+        /// <summary>The start of a template literal with substitutions: <c>`text${</c>. See <see cref="Template"/>.</summary>
+        public class TemplateHead : SequencePattern
+        {
+            public TemplateHead() : base('`', Template.TemplateText(), "${") { }
+        }
+
+        /// <summary>The text between two substitutions: <c>}text${</c>. See <see cref="Template"/>.</summary>
+        public class TemplateMiddle : SequencePattern
+        {
+            public TemplateMiddle() : base('}', Template.TemplateText(), "${") { }
+        }
+
+        /// <summary>The end of a template literal with substitutions: <c>}text`</c>. See <see cref="Template"/>.</summary>
+        public class TemplateTail : SequencePattern
+        {
+            public TemplateTail() : base('}', Template.TemplateText(), '`') { }
+        }
+
         /// <summary>Whitespace and comments: what's skipped between tokens.</summary>
         public class Gap : Pattern
         {

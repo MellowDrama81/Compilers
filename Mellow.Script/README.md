@@ -180,13 +180,14 @@ This is the same order as C and JavaScript.
 | Number | `2.5`, `.5` | `NumberValue` (double) |
 | String | `"hello"`, `"say \"hi\"\n"` | `StringValue` |
 | Character | `'a'`, `'\n'` | `CharacterValue` |
-
-Strings and characters support the escapes `\n`, `\r`, `\t`, `\b`, `\f`, `\v`, `\0` and `\uXXXX`. A backslash before any other character stands for that character, so `\"`, `\'` and `\\` give a quote, an apostrophe and a backslash.
+| Template | `` `Hello, ${name}!` `` (see [Template literals](#template-literals)) | `StringValue` |
 | Boolean | `true`, `false` | `BooleanValue` |
 | Null / undefined | `null`, `undefined` | `NullValue`, `UndefinedValue` |
 | Array | `[1, "two", x + 3]`, `[]` | `ListValue` |
 | Object | `{ name: "Ann", "full name": x, 1: true }`, `{}` | `ObjectValue` |
 | Regular expression | `/ab+c/gi` (see [Regular expressions](#regular-expressions)) | `RegexValue` |
+
+Strings, characters and templates support the escapes `\n`, `\r`, `\t`, `\b`, `\f`, `\v`, `\0` and `\uXXXX`. A backslash before any other character stands for that character, so `\"`, `\'` and `\\` give a quote, an apostrophe and a backslash. A backslash at the end of a line continues the literal on the next line, without a line break, as in JavaScript.
 
 Array and object literals:
 - Accept a trailing comma: `[1, 2,]`.
@@ -196,6 +197,23 @@ Array and object literals:
 - Can hold functions, and `this` refers to the object when a function is called as `o.method()`.
 
 As in JavaScript, a statement that starts with `{` is a block: write `return {};`, `var o = {};` or `({ a: 1 }).a;` when you mean an object.
+
+### Template literals
+
+```js
+var user = {name: "Ann", tags: ["a", "b"]};
+`${user.name} has ${user.tags.length} tags`;   // "Ann has 2 tags"
+`Total: $${(19.5 * 2)}`;                       // "Total: $39"
+`first line
+second line`;                                  // the line break is part of the text
+```
+
+Template literals work as in JavaScript:
+- **Substitutions:** each `${expression}` is evaluated in order and converted to text as `+` converts it. So lists and objects appear in their printed form (`${[1, 2]}` gives `[1, 2]`, where JavaScript gives `1,2`).
+- **Text** can span lines, and keeps its spaces, quotes and comment markers as they are. Line breaks become `\n` whatever the source file uses.
+- **`$`** is text unless it's followed by `{`: `` `$5` `` is `$5`. Write `` \` ``, `\${` or `\\` for a literal backtick, `${` or backslash.
+- **Nesting:** substitutions can contain anything, including braces, strings with `}` in them, and other templates (`` `a ${ok ? `yes` : `no`}` ``).
+- **Not supported:** tagged templates (`` tag`text` ``) and `String.raw`.
 
 ### Exceptions
 
@@ -571,15 +589,15 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | Path | Contents |
 |---|---|
 | `Interpreter.cs` | `Run`, `Evaluate` and `Parse` entry points |
-| `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`), comments and the `Gap` skipped between tokens, and the keyword list |
+| `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`, and the pieces of a template literal), comments and the `Gap` skipped between tokens, and the keyword list |
 | `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IPostfix.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
 | `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
 | `ControlFlow/` | `if`/`else`, `while`, `do`/`while`, `for`, `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
 | `ScriptException.cs` | The exception an uncaught `throw` raises, and the conversion of .NET exceptions to error objects |
-| `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs` | Basic and postfix expressions |
+| `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
 | `Operators/` | Operator nodes, one folder per kind, plus `Operations.cs` (runtime semantics) |
-| `Initialisers/` | Function, array and object literals |
+| `Initialisers/` | Function, array, object, regular expression and template literals |
 | `Values/` | Runtime value types, including `NativeFunction` for functions written in C# |
 | `Builtins/` | Built-in list, string, number, regular expression and date methods, Map and Set, and the `Math`, `Number`, `Object`, `JSON`, `RegExp` and `Date` globals |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
