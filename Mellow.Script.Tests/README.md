@@ -8,7 +8,7 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 | `NullishTests.cs` | `??`, `??=` and optional chaining (`?.`): short-circuiting, `this` in optional calls, brackets ending a chain, mixing with `&&`/`||`, and the errors for reading properties of `null` and `undefined` |
 | `StatementTests.cs` | Blocks, variables, `if`/`else` (including dangling `else`), loops, function declarations, keyword-like names (`variable`, `returnValue`), syntax errors, a long program |
 | `ControlFlowTests.cs` | `break`/`continue` (including labels), `switch` (fall-through, `default` placement, strict matching) and `do`/`while` |
-| `FunctionTests.cs` | The recursion limit (including on a small-stack thread), hoisting, closures in loops, `this` |
+| `FunctionTests.cs` | The recursion limit (including on a small-stack thread), hoisting, closures in loops, `this`, rest parameters and `args` |
 | `LiteralTests.cs` | Array and object literals, and string and character escapes |
 | `TemplateTests.cs` | Template literals: substitutions, multi-line text and line endings, escapes, `$` and braces, nesting, line continuations, syntax errors; tagged templates (arguments, `raw`, evaluation order, `this`), `String.raw` and `String` |
 | `BuiltinTests.cs` | Built-in list, string and number methods, and the `Math`, `Number` and `Object` globals |

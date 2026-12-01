@@ -60,7 +60,7 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 | Expression | `expression;`, for example `a = 1;` or `f(x);` |
 | Variable declaration | `var name;` or `var name = value;` |
 | Return | `return value;` or `return;` |
-| Function declaration | `function name(a, b) { ... }` (no `;` needed). Hoisted: it can be called anywhere in its block |
+| Function declaration | `function name(a, b) { ... }` (no `;` needed). Hoisted: it can be called anywhere in its block. The last parameter can be a rest parameter: `function name(a, ...rest) { ... }` |
 | If | `if (condition) statement`, optionally followed by `else statement` |
 | While | `while (condition) statement` |
 | Do-while | `do statement while (condition);`. The body runs at least once, and `continue` skips to the condition check |
@@ -223,7 +223,7 @@ Template literals work as in JavaScript:
   String.raw`C:\temp\new ${"file"}`;  // "C:\temp\new file": the backslashes are kept
   ```
 
-  There are no rest parameters, so a tag declares a parameter for each substitution it uses. Unlike JavaScript, each call gets new `strings` lists rather than one frozen list per template.
+  A tag that takes any number of substitutions uses a rest parameter: `function tag(strings, ...values) { ... }`. Unlike JavaScript, each call gets new `strings` lists rather than one frozen list per template.
 
 ### Exceptions
 
@@ -536,7 +536,9 @@ Keywords are only recognised as whole words, so names that start with one are fi
 - **`this`** is the object a function was called on (`o.f()`). Calling a method on its own (`var g = o.f; g()`) leaves `this` as `undefined`.
 - Assigning to an undeclared name throws `"<name> does not exist"`, and declaring a name twice in one scope throws `"<name> already declared"`.
 - `return` stops every enclosing block and loop, and stores the value in `Context.Return`. A pending `break` or `continue` is held in `Context.Jump` the same way, until a loop consumes it.
-- A function captures the scope it was defined in. When called, it binds its named parameters, plus an `args` list holding all the arguments, and returns the `return` value, or `null` if there isn't one.
+- A function captures the scope it was defined in. When called, it binds its named parameters (`undefined` for any not passed), and returns the `return` value, or `null` if there isn't one.
+- **Rest parameters:** a last parameter written `...name` gets a list of the remaining arguments, which is empty when there are none. So `function sum(...xs)` called as `sum(1, 2, 3)` gets `xs` as `[1, 2, 3]`, and `function(a, ...rest)` called with one argument gets `rest` as `[]`. As in JavaScript, there can only be one, it must come last, and it can't have a trailing comma.
+- **`args`:** every function also gets an `args` list holding all its arguments, like JavaScript's `arguments`. A parameter called `args` takes its place.
 - Recursion is limited by the stack available. Going too deep throws a catchable `RangeError` (see [Exceptions](#exceptions)).
 - In `obj.method(x)`, `obj` is passed as `this`, and its members can be read by name inside the function.
 

@@ -4,29 +4,25 @@ using Mellow.Script.Values;
 
 namespace Mellow.Script.Initialisers
 {
-    /// <summary>An anonymous function expression: <c>function(a, b) { ... }</c>.</summary>
+    /// <summary>An anonymous function expression: <c>function(a, b) { ... }</c>, or <c>function(a, ...rest) { ... }</c>.</summary>
     public class FunctionInitialiser : IConstant
     {
         [Nonterminal]
-        public FunctionInitialiser([Keyword("function")] Token keyword, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<Token<Patterns.Identifier>> parameters, [Literal(")")] Token rightBracket, Block body)
+        public FunctionInitialiser([Keyword("function")] Token keyword, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
         {
             Keyword = keyword;
-            Parameters = parameters.Select(parameter => parameter.Value).ToArray();
+            Parameters = parameters;
             Body = body;
         }
 
         [Nonterminal]
         public FunctionInitialiser([Keyword("function")] Token keyword, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
-        {
-            Keyword = keyword;
-            Parameters = Array.Empty<string>();
-            Body = body;
-        }
+            : this(keyword, leftBracket, Parameters.None, rightBracket, body) { }
 
         public Token Keyword { get; }
-        public IReadOnlyList<string> Parameters { get; }
+        public Parameters Parameters { get; }
         public Block Body { get; }
 
-        public IValue Resolve(Context context) => new FunctionValue(context, Parameters, Body);
+        public IValue Resolve(Context context) => new FunctionValue(context, Parameters.Names, Body, Parameters.Rest);
     }
 }

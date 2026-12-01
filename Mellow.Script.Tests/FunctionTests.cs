@@ -6,7 +6,7 @@ using static Mellow.Script.Tests.ScriptRunner;
 
 namespace Mellow.Script.Tests
 {
-    /// <summary>Functions: the recursion limit, hoisting, closures and this.</summary>
+    /// <summary>Functions: the recursion limit, hoisting, closures, this, rest parameters and args.</summary>
     public class FunctionTests
     {
         private static readonly (string Source, string Expected)[] programs =
@@ -26,6 +26,28 @@ namespace Mellow.Script.Tests
             ("{ var fs = []; for (var i = 0; i < 3; i += 1) { fs.push(function() { return i; }); } return fs.map(function(f) { return f(); }); }", "[3, 3, 3]"),
             ("{ var fs = []; for (var i = 0; i < 3; i += 1) { fs.push((function(j) { return function() { return j; }; })(i)); } return fs.map(function(f) { return f(); }); }", "[0, 1, 2]"),
             ("{ var o = { name: \"o\", f: function() { return this; } }; var g = o.f; return [o.f() === o, g()]; }", "[true, undefined]"),
+            // Rest parameters collect the arguments after the named ones into a list, empty when there are none.
+            ("{ var f = function(a, ...rest) { return [a, rest]; }; return [f(), f(1), f(1, 2), f(1, 2, 3)]; }", "[[undefined, []], [1, []], [1, [2]], [1, [2, 3]]]"),
+            ("{ function sum(...xs) { return xs.reduce(function(t, x) { return t + x; }, 0); } return [sum(), sum(5), sum(1, 2, 3)]; }", "[0, 5, 6]"),
+            ("{ var f = function(a, b, ...c) { return [a, b, c]; }; return f(1); }", "[1, undefined, []]"),
+            ("{ var f = function(... r) { return r; }; return f(1, [2]); }", "[1, [2]]"),
+            ("{ var f = function(...r) { r.push(9); return r; }; return [f(), f()]; }", "[[9], [9]]"),
+            ("{ var f = function(...r) { return r; }; var list = [1, 2]; return f(list)[0] === list; }", "true"),
+            ("{ var tag = function(strings, ...values) { return values; }; return tag`a${1}b${2}c${3}`; }", "[1, 2, 3]"),
+            ("{ var o = {v: 1, f: function(...r) { return [this.v, r]; }}; return o.f(2, 3); }", "[1, [2, 3]]"),
+            // Every argument is also in args, unless a parameter is called args.
+            ("{ var f = function(a, ...r) { return args; }; return f(1, 2, 3); }", "[1, 2, 3]"),
+            ("{ var f = function(...args) { return args; }; return f(1, 2); }", "[1, 2]"),
+            ("{ var f = function(a, ...args) { return args; }; return f(1, 2); }", "[2]"),
+            ("{ var f = function(args) { return args; }; return f(5, 6); }", "5"),
+            ("{ function f(x, args) { return args; } return f(1, 2); }", "2"),
+            // The rest parameter must be last, with no trailing comma, and there can only be one.
+            ("{ var f = function(...r, a) { }; }", "ERROR Not complete"),
+            ("{ var f = function(a, ...r,) { }; }", "ERROR Not complete"),
+            ("{ var f = function(...a, ...b) { }; }", "ERROR Not complete"),
+            ("{ var f = function(...) { }; }", "ERROR Not complete"),
+            ("{ var f = function(.. r) { }; }", "ERROR Not complete"),
+            ("{ function f(a ...r) { } }", "ERROR Not complete"),
         };
 
         public static IEnumerable<object[]> Programs => Cases(programs);
