@@ -299,9 +299,10 @@ Left recursion (`Add` starting with `IExpression`) is fine, as the calculator ex
 
 A rough picture, useful when debugging:
 
-- `Parser<T>.Write(char)` feeds **one character at a time** to a tree of parsers. `ClassParser` tries each `[Nonterminal]` constructor, `TypeParser` tries each implementation of an interface, `ConstructorParser` works through the parameters, `TokenParser` runs a pattern matcher, and `MultipleParser` handles lists.
+- `Parser<T>.Write(char)` feeds **one character at a time** to a tree of parsers. `ClassParser` tries each `[Nonterminal]` constructor (a class with just one is parsed by its `ConstructorParser` directly), `TypeParser` tries each implementation of an interface, `ConstructorParser` works through the parameters, `TokenParser` runs a pattern matcher, and `MultipleParser` handles lists.
 - Every alternative is tracked **in parallel**. Each parser is `Valid` (could still match), `Complete` (matches the input so far) or `Invalid` (dropped).
 - Parsers are cached per (type, start position). That sharing is what makes left recursion terminate.
+- A parser is only created if it can take the character in front of it (`FirstCharacters`): a rule can start with a character if a chain of first parameters, or something the rule ignores, leads to a token that accepts it. Most parsers would otherwise die on their first character; after an operand, for instance, every operator that could follow it starts a path. A parser that goes invalid is dropped from its parent for good.
 - Left recursion makes the parser graph cyclic, so after each character the statuses are **settled** as a least fixpoint (`ParserContext.SettleStatuses`). Every parser written for that character starts at `Invalid`, and statuses are raised until nothing changes. This keeps results independent of traversal order, and lets cycles with nothing real behind them die.
 - A completion can be **conditional** on the next character (`BaseParser.Lookahead`), as a `[Keyword]`'s is. The paths that follow it carry the condition as a guard, which is checked on their first character. A rule reports the condition of the alternative it would read, and prefers an unconditional one, so the value read always matches the guard.
 - When two paths through a rule reach the same cached child parser at the same point, only the first is kept. For example, whitespace after a statement could belong to the statement or to the enclosing block. This is how Earley-style parsers merge states, and it keeps the number of live parsers constant instead of doubling with each ambiguity.
@@ -317,7 +318,7 @@ A rough picture, useful when debugging:
 - **Lists need at least one item**, and separated lists don't accept trailing separators (see [Lists](#lists)).
 - **Open generic rules** are supported: a generic class that implements a generic interface is closed over the requested type's arguments.
 - **Constructors run during parsing.** A node is built each time its sub-parse completes, which can be several times for different prefixes of the input. Keep constructors cheap and free of side effects, and don't change the nodes they're given: one node can be handed to several alternatives that are still being tried. Do validation and evaluation later, on the finished tree.
-- **Performance** is linear in input length for the grammars tested, but the constant is large: Mellow.Script parses about 4,000 characters per second, with roughly 430 parser steps per character.
+- **Performance** is linear in input length for the grammars tested, but the constant is large: Mellow.Script parses about 12,000 characters per second, with roughly 260 parser steps per character.
 - Parsing is thread-safe in the sense that separate `Parser<T>` instances can run concurrently. A single `Parser<T>` isn't thread-safe.
 
 ## Source layout

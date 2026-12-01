@@ -59,7 +59,18 @@ namespace Mellow.Compilers.Parsers
         public override Type? PatternType { get; }
         public override TypeSet Ignore { get; }
 
-        protected override IEnumerable<BaseParser> Children => parsers!.Where(parser => parser.Status != ParserStatus.Invalid).Select(parser => parser.Parser);
+        // The parser each path is waiting on, kept in step with the paths (which never include invalid ones once prepared).
+        private BaseParser[] children = [];
+
+        protected override BaseParser[] Children => children;
+
+        private static BaseParser[] ChildrenOf(PrefixedParser[] parsers)
+        {
+            BaseParser[] result = new BaseParser[parsers.Length];
+            for (int i = 0; i < parsers.Length; i++)
+                result[i] = parsers[i].Parser;
+            return result;
+        }
 
         protected override void PrepareChildren(ref ParserContext context)
         {
@@ -72,6 +83,7 @@ namespace Mellow.Compilers.Parsers
                 parsers = GetParsers(parsers, context).ToArray();
             }
 
+            children = ChildrenOf(parsers!);
             context.Paths += parsers!.Length;
         }
 
@@ -91,11 +103,18 @@ namespace Mellow.Compilers.Parsers
         protected override void Write(char character)
         {
             // Paths started this character after a conditional completion: drop them if the condition fails.
+            bool died = false;
             foreach (PrefixedParser parser in parsers!)
             {
                 if (parser.Guard is null) continue;
-                if (parser.Guard.Matches(character)) parser.Dead = true;
+                if (parser.Guard.Matches(character)) parser.Dead = died = true;
                 parser.Guard = null;
+            }
+
+            if (died)
+            {
+                parsers = parsers.Where(parser => !parser.Dead).ToArray();
+                children = ChildrenOf(parsers);
             }
         }
 
@@ -221,7 +240,18 @@ namespace Mellow.Compilers.Parsers
         public string? SeparatorLiteral { get; }
         public override TypeSet Ignore { get; }
 
-        protected override IEnumerable<BaseParser> Children => parsers!.Where(parser => parser.Status != ParserStatus.Invalid).Select(parser => parser.Parser);
+        // The parser each path is waiting on, kept in step with the paths (which never include invalid ones once prepared).
+        private BaseParser[] children = [];
+
+        protected override BaseParser[] Children => children;
+
+        private static BaseParser[] ChildrenOf(PrefixedParser[] parsers)
+        {
+            BaseParser[] result = new BaseParser[parsers.Length];
+            for (int i = 0; i < parsers.Length; i++)
+                result[i] = parsers[i].Parser;
+            return result;
+        }
 
         protected override void PrepareChildren(ref ParserContext context)
         {
@@ -234,6 +264,7 @@ namespace Mellow.Compilers.Parsers
                 parsers = GetParsers(parsers, context).ToArray();
             }
 
+            children = ChildrenOf(parsers!);
             context.Paths += parsers!.Length;
         }
 
@@ -252,11 +283,18 @@ namespace Mellow.Compilers.Parsers
         protected override void Write(char character)
         {
             // Paths started this character after a conditional completion: drop them if the condition fails.
+            bool died = false;
             foreach (PrefixedParser parser in parsers!)
             {
                 if (parser.Guard is null) continue;
-                if (parser.Guard.Matches(character)) parser.Dead = true;
+                if (parser.Guard.Matches(character)) parser.Dead = died = true;
                 parser.Guard = null;
+            }
+
+            if (died)
+            {
+                parsers = parsers.Where(parser => !parser.Dead).ToArray();
+                children = ChildrenOf(parsers);
             }
         }
 

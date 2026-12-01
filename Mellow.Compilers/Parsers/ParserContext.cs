@@ -14,7 +14,7 @@ namespace Mellow.Compilers.Parsers
     public class ParserContext
     {
         private readonly Dictionary<Type, BaseParser> typeParsers = new Dictionary<Type, BaseParser>();
-        private readonly Dictionary<Type, ClassParser> classParsers = new Dictionary<Type, ClassParser>();
+        private readonly Dictionary<Type, BaseParser> classParsers = new Dictionary<Type, BaseParser>();
         private readonly Dictionary<(IMatcher, Rule?), TokenParser> tokenParsers = new Dictionary<(IMatcher, Rule?), TokenParser>();
 
         public ParserContext(MatcherSource matcherSource, int index, char character)
@@ -130,11 +130,17 @@ namespace Mellow.Compilers.Parsers
             return GetTypeParser(type);
         }
 
-        public ClassParser GetClassParser(Type type)
+        /// <summary>
+        /// The parser for a class at this position: a <see cref="ClassParser"/> trying each of its constructors, or for
+        /// the usual class with just one, that constructor's parser. A ClassParser over one constructor would only pass
+        /// its status up, and it would be another parser to prepare, write and settle at every character.
+        /// </summary>
+        public BaseParser GetClassParser(Type type)
         {
-            if (!classParsers.TryGetValue(type, out ClassParser? parser))
+            if (!classParsers.TryGetValue(type, out BaseParser? parser))
             {
-                parser = new ClassParser(type);
+                ConstructorInfo[] constructors = ParserHelpers.GetNonterminalConstructors(type);
+                parser = constructors.Length == 1 ? new ConstructorParser(type, constructors[0]) : new ClassParser(type);
                 classParsers.Add(type, parser);
             }
             return parser;

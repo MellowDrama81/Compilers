@@ -1,18 +1,15 @@
 ﻿using Mellow.Compilers.Rules;
-using Mellow.Compilers.Matchers;
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Linq.Expressions;
-using System.Reflection;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Mellow.Compilers.Parsers
 {
+    /// <summary>Tries each implementation of an interface (or abstract class) in parallel.</summary>
     public class TypeParser : BaseParser
     {
-        private ClassParser[]? parsers;
+        // The implementations still alive, in their original order.
+        private BaseParser[]? parsers;
+
         public TypeParser(Type type)
         {
             Type = type;
@@ -21,28 +18,23 @@ namespace Mellow.Compilers.Parsers
 
         public Type Type { get; }
 
-        protected override IEnumerable<BaseParser> Children => parsers!.Where(parser => parser.Status != ParserStatus.Invalid);
+        protected override BaseParser[] Children => parsers!;
 
         protected override void PrepareChildren(ref ParserContext context)
         {
             if (parsers is null)
-                parsers = GetParsers(context).ToArray();
+            {
+                // Only the implementations that can start with this, the first character (see FirstCharacters).
+                Type[] implementations = FirstCharacters.Implementations(Type, context.Character);
+                parsers = new BaseParser[implementations.Length];
+                for (int i = 0; i < implementations.Length; i++)
+                    parsers[i] = context.GetClassParser(implementations[i]);
+            }
+            else
+                parsers = WithoutInvalid(parsers);
         }
 
-        public IEnumerable<ClassParser> GetParsers(ParserContext context) => 
-            ParserHelpers.GetNonterminalImplementations(Type).Select(context.GetClassParser);
-
-
-        protected override ParserStatus DetermineStatus()
-        {
-            if (parsers!.Any(parser=>parser.Status == ParserStatus.Complete))
-                return ParserStatus.Complete;
-
-            if(parsers!.Any(parsers=>parsers.Status == ParserStatus.Valid))
-                return ParserStatus.Valid;
-
-            return ParserStatus.Invalid;
-        }
+        protected override ParserStatus DetermineStatus() => BestStatus(parsers!);
 
         protected override void Write(char character)
         {
@@ -50,39 +42,15 @@ namespace Mellow.Compilers.Parsers
 
         protected override object ReadValue()
         {
-            //Console.WriteLine($"{INDENT}{this} ({ID}): READ");
-
-            BaseParser? completeParser = Chosen;
+            BaseParser? completeParser = ChooseComplete(parsers);
 
             if (completeParser is null) throw new Exception("Not complete");
 
             return completeParser.Read();
         }
 
-        /// <summary>
-        /// The complete alternative to read: one with no condition on what follows if there is one, so the value read
-        /// is never one whose condition fails while another alternative's holds.
-        /// </summary>
-        private BaseParser? Chosen
-        {
-            get
-            {
-                if (parsers is null) return null;
-
-                BaseParser? conditional = null;
-                foreach (BaseParser parser in parsers)
-                {
-                    if (parser.Status != ParserStatus.Complete) continue;
-                    if (parser.Lookahead is null) return parser;
-                    conditional ??= parser;
-                }
-                return conditional;
-            }
-        }
-
-        protected override Rule? DetermineLookahead() => Chosen?.Lookahead;
+        protected override Rule? DetermineLookahead() => ChooseComplete(parsers)?.Lookahead;
 
         public override string ToString() => Type.Name;
-
     }
 }

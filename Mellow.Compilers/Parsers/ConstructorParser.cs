@@ -18,21 +18,46 @@ namespace Mellow.Compilers.Parsers
     {
         private readonly ParameterInfo[] parameters;
         private IndexedParser[]? parsers;
-        private TypeSet ignore;
+        private readonly TypeSet ignore;
+        private readonly Info info;
 
-        // Reflection results per constructor, shared by every ConstructorParser created for it.
-        private static readonly ConcurrentDictionary<(Type, ConstructorInfo), (TypeSet Ignore, ParameterInfo[] Parameters)> constructorInfo = new();
+        /// <summary>What every ConstructorParser for one constructor shares: reflection results, and which characters each part can start with.</summary>
+        private sealed class Info
+        {
+            public Info(TypeSet ignore, ParameterInfo[] parameters)
+            {
+                Ignore = ignore;
+                Parameters = parameters;
+                IgnoreStarts = FirstCharacters.ForIgnore(ignore);
+                ParameterStarts = parameters.Select(parameter => FirstCharacters.ForParameter(parameter, ignore)).ToArray();
+            }
+
+            public TypeSet Ignore { get; }
+            public ParameterInfo[] Parameters { get; }
+            public FirstCharacters.Table<bool> IgnoreStarts { get; }
+            public FirstCharacters.Table<bool>[] ParameterStarts { get; }
+        }
+
+        private static readonly ConcurrentDictionary<(Type, ConstructorInfo), Info> constructorInfo = new();
 
         public ConstructorParser(Type type, ConstructorInfo constructor)
         {
-            (ignore, parameters) = constructorInfo.GetOrAdd((type, constructor), key => (GetIgnore(key.Item1, key.Item2), key.Item2.GetParameters()));
+            info = GetInfo(type, constructor);
+            ignore = info.Ignore;
+            parameters = info.Parameters;
 
             Type = type;
             Constructor = constructor;
             parsers = null;
         }
 
-        private static TypeSet GetIgnore(Type type, ConstructorInfo constructor)
+        private static Info GetInfo(Type type, ConstructorInfo constructor) =>
+            constructorInfo.GetOrAdd((type, constructor), key => new Info(ComputeIgnore(key.Item1, key.Item2), key.Item2.GetParameters()));
+
+        /// <summary>The patterns a rule skips between its parameters (and before the first), from <see cref="IgnoreAttribute"/> and <see cref="IIgnore{T}"/>.</summary>
+        internal static TypeSet GetIgnore(Type type, ConstructorInfo constructor) => GetInfo(type, constructor).Ignore;
+
+        private static TypeSet ComputeIgnore(Type type, ConstructorInfo constructor)
         {
             Type[] interfaces = type.GetInterfaces();
 
@@ -52,17 +77,21 @@ namespace Mellow.Compilers.Parsers
         public Type Type { get; }
         public ConstructorInfo Constructor { get; }
 
-        protected override IEnumerable<BaseParser> Children => parsers!.Where(parser => !parser.Dead).Select(parser => parser.Parser);
+        // The parser each path is waiting on, kept in step with the paths.
+        private BaseParser[] children = [];
+
+        protected override BaseParser[] Children => children;
 
         protected override void PrepareChildren(ref ParserContext context)
         {
             if (parsers == null)
             {
                 parsers = GetInitialParsers(context).ToArray();
+                children = ChildrenOf(parsers);
             }
             // While every path is still part-way through its parameter, none ends or branches, so the paths (already
             // distinct) stay as they are. That's most paths for most characters, so it's worth not rebuilding them.
-            else if (parsers.Any(parser => parser.Status != ParserStatus.Valid))
+            else if (!AllValid(parsers))
             {
                 // Paths that reach the same child parser (cached per type and position) at the same parameter have
                 // identical futures, e.g. when whitespace could belong to this rule or to its parent. Keep only the
@@ -71,9 +100,25 @@ namespace Mellow.Compilers.Parsers
                 parsers = GetParsers(parsers, context)
                     .DistinctBy(parser => (parser.Parser, parser.Index, parser.Ignore, parser.Guard))
                     .ToArray();
+                children = ChildrenOf(parsers);
             }
 
             context.Paths += parsers!.Length;
+        }
+
+        private static bool AllValid(IndexedParser[] parsers)
+        {
+            foreach (IndexedParser parser in parsers)
+                if (parser.Status != ParserStatus.Valid) return false;
+            return true;
+        }
+
+        private static BaseParser[] ChildrenOf(IndexedParser[] parsers)
+        {
+            BaseParser[] result = new BaseParser[parsers.Length];
+            for (int i = 0; i < parsers.Length; i++)
+                result[i] = parsers[i].Parser;
+            return result;
         }
 
         private IEnumerable<IndexedParser> GetInitialParsers(ParserContext context)
@@ -100,8 +145,9 @@ namespace Mellow.Compilers.Parsers
                         // If the completion depends on the next character (a keyword), so do the paths that follow it.
                         Rule? guard = parser.Parser.Lookahead;
 
-                        bool continuesWithIgnore = !parser.Ignore && ignore.Count > 0;
-                        bool continuesWithParameter = nextIndex < parameters.Length;
+                        // Only continuations that can take this character: the rest would die on it (see FirstCharacters).
+                        bool continuesWithIgnore = !parser.Ignore && ignore.Count > 0 && info.IgnoreStarts.Get(context.Character);
+                        bool continuesWithParameter = nextIndex < parameters.Length && info.ParameterStarts[nextIndex].Get(context.Character);
                         if (!continuesWithIgnore && !continuesWithParameter) continue;
 
                         // Both continuations carry the same values so far, so they're read once.
@@ -122,21 +168,31 @@ namespace Mellow.Compilers.Parsers
         protected override void Write(char character)
         {
             // Paths started this character after a conditional completion: drop them if the condition fails.
+            bool died = false;
             foreach (IndexedParser parser in parsers!)
             {
                 if (parser.Guard is null) continue;
-                if (parser.Guard.Matches(character)) parser.Dead = true;
+                if (parser.Guard.Matches(character)) parser.Dead = died = true;
                 parser.Guard = null;
+            }
+
+            if (died)
+            {
+                parsers = parsers.Where(parser => !parser.Dead).ToArray();
+                children = ChildrenOf(parsers);
             }
         }
 
         protected override ParserStatus DetermineStatus()
         {
-            if (parsers!.Any(parser => parser.Status == ParserStatus.Complete && parser.NextIndex == parameters.Length))
-                return ParserStatus.Complete;
-            if (parsers!.Any(parser => parser.Status != ParserStatus.Invalid))
-                return ParserStatus.Valid;
-            return ParserStatus.Invalid;
+            ParserStatus best = ParserStatus.Invalid;
+            foreach (IndexedParser parser in parsers!)
+            {
+                ParserStatus status = parser.Status;
+                if (status == ParserStatus.Complete && parser.NextIndex == parameters.Length) return ParserStatus.Complete;
+                if (status != ParserStatus.Invalid) best = ParserStatus.Valid;
+            }
+            return best;
         }
 
         protected override object ReadValue()

@@ -23,9 +23,62 @@ namespace Mellow.Compilers.Parsers
 
         public ParserStatus Status { get; private set; } = ParserStatus.Valid;
 
-        protected abstract IEnumerable<BaseParser> Children { get; }
+        /// <summary>
+        /// The parsers to prepare and write next: every live child, once <see cref="PrepareChildren"/> has dropped the
+        /// invalid ones. An array, iterated with a for loop, since this is read twice per parser per character and an
+        /// enumerator would be an allocation each time.
+        /// </summary>
+        protected abstract BaseParser[] Children { get; }
 
         protected abstract void PrepareChildren(ref ParserContext context);
+
+        /// <summary>
+        /// <paramref name="parsers"/> without the invalid ones, keeping their order; the same array if none is invalid.
+        /// A parser that's invalid stays so (it's never written again), so it can be dropped for good.
+        /// </summary>
+        protected static T[] WithoutInvalid<T>(T[] parsers) where T : BaseParser
+        {
+            int live = 0;
+            foreach (T parser in parsers)
+                if (parser.Status != ParserStatus.Invalid) live++;
+            if (live == parsers.Length) return parsers;
+
+            T[] result = new T[live];
+            int index = 0;
+            foreach (T parser in parsers)
+                if (parser.Status != ParserStatus.Invalid) result[index++] = parser;
+            return result;
+        }
+
+        /// <summary>Complete if any of <paramref name="parsers"/> is, otherwise valid if any is, otherwise invalid.</summary>
+        protected static ParserStatus BestStatus(BaseParser[] parsers)
+        {
+            ParserStatus best = ParserStatus.Invalid;
+            foreach (BaseParser parser in parsers)
+            {
+                if (parser.Status == ParserStatus.Complete) return ParserStatus.Complete;
+                if (parser.Status == ParserStatus.Valid) best = ParserStatus.Valid;
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// The complete one of <paramref name="parsers"/> to read: the first with no condition on what follows if there
+        /// is one, so the value read is never one whose condition fails while another alternative's holds.
+        /// </summary>
+        protected static BaseParser? ChooseComplete(BaseParser[]? parsers)
+        {
+            if (parsers is null) return null;
+
+            BaseParser? conditional = null;
+            foreach (BaseParser parser in parsers)
+            {
+                if (parser.Status != ParserStatus.Complete) continue;
+                if (parser.Lookahead is null) return parser;
+                conditional ??= parser;
+            }
+            return conditional;
+        }
         protected abstract void Write(char character);
         protected abstract ParserStatus DetermineStatus();
 
@@ -35,8 +88,9 @@ namespace Mellow.Compilers.Parsers
 
             prepareIndex = context.Index;
             PrepareChildren(ref context);
-            foreach (BaseParser child in Children)
-                child.Prepare(context);
+            BaseParser[] children = Children;
+            for (int i = 0; i < children.Length; i++)
+                children[i].Prepare(context);
         }
 
         public void Write(ParserContext context)
@@ -52,8 +106,9 @@ namespace Mellow.Compilers.Parsers
             //indent++;
             writeIndex = context.Index;
             Write(context.Character);
-            foreach (BaseParser child in Children)
-                child.Write(context);
+            BaseParser[] children = Children;
+            for (int i = 0; i < children.Length; i++)
+                children[i].Write(context);
             Status = DetermineStatus();
             context.Written.Add(this);
             //indent--;

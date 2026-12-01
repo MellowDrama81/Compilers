@@ -18,7 +18,12 @@ namespace Mellow.Compilers.Parsers
 
         static ParserHelpers()
         {
-            AppDomain.CurrentDomain.AssemblyLoad += (sender, args) => implementations.Clear();
+            AppDomain.CurrentDomain.AssemblyLoad += (sender, args) =>
+            {
+                implementations.Clear();
+                // Which rules can start with what depends on the implementations, so that's worked out again too.
+                FirstCharacters.Reset();
+            };
         }
 
         public static bool IsNonterminal(Type type) => GetNonterminalConstructors(type).Length > 0;

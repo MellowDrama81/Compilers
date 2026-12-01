@@ -25,7 +25,7 @@ namespace Mellow.Compilers.Parsers
             this.lookahead = lookahead;
             stringBuilder = new StringBuilder();
         }
-        protected override IEnumerable<BaseParser> Children => Enumerable.Empty<BaseParser>();
+        protected override BaseParser[] Children => [];
 
         protected override void Write(char character)
         {
