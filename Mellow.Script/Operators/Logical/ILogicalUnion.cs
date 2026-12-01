@@ -8,7 +8,7 @@ using Mellow.Script.Values;
 namespace Mellow.Script.Operators.Logical
 {
     /// <summary>Precedence level: ||. Each level derives from the next looser one.</summary>
-    public interface ILogicalUnion : IResolvable
+    public interface ILogicalUnion : IShortCircuit
     {
     }
 }

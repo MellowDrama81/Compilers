@@ -4,7 +4,7 @@ using Mellow.Script.Values;
 namespace Mellow.Script
 {
     /// <summary>Property access: <c>obj.name</c>. Can be assigned to.</summary>
-    public class MemberAccess : IPostfix, IAssignableResolvable
+    public class MemberAccess : IPostfix, IAssignableResolvable, IReference
     {
         [Nonterminal]
         public MemberAccess(IPostfix target, [Literal(".")] Token dot, Token<Patterns.Identifier> name)
@@ -20,7 +20,16 @@ namespace Mellow.Script
         public Token<Patterns.Identifier> Name { get; }
         public StringValue Key { get; }
 
-        public IValue Resolve(Context context) => Target.Resolve(context)[Key];
+        public IValue Resolve(Context context) => Chain.End(((IReference)this).ResolveReference(context, out _));
+
+        IValue? IChainLink.ResolveLink(Context context) => ((IReference)this).ResolveReference(context, out _);
+
+        IValue? IReference.ResolveReference(Context context, out IValue target)
+        {
+            IValue? value = Chain.Resolve(Target, context);
+            target = value ?? UndefinedValue.Instance;
+            return value?[Key];
+        }
 
         public void Assign(Context context, IValue value) => Target.Resolve(context)[Key] = value;
 

@@ -124,8 +124,8 @@ From loosest to tightest binding. Each level is an interface deriving from the o
 
 | Level (interface) | Operators | Associativity |
 |---|---|---|
-| `IResolvable` | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` `&&=` `\|\|=`, `? :` | right |
-| `ILogicalUnion` | `\|\|` | left |
+| `IResolvable` | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` `&&=` `\|\|=` `??=`, `? :` | right |
+| `ILogicalUnion`, or `NullishCoalescing` beside it (both `IShortCircuit`) | `\|\|`, or `??` | left |
 | `ILogicalIntersection` | `&&` | left |
 | `IBitwiseUnion` | `\|` | left |
 | `IBitwiseDifference` | `^` | left |
@@ -136,13 +136,17 @@ From loosest to tightest binding. Each level is an interface deriving from the o
 | `ISum` | `+` `-` | left |
 | `IProduct` | `*` `/` `%` | left |
 | `IUnary` | prefix `-` `+` `!` `~` | right |
-| `IPostfix` | calls `f(a, b)`, member access `a.b`, indexing `a[i]` | left |
+| `IPostfix` | calls `f(a, b)`, member access `a.b`, indexing `a[i]`, and their optional forms `f?.(a)`, `a?.b`, `a?.[i]` | left |
 | `IFactor` | literals (including `[...]` and `{...}`), variables, `( expression )`, `function(a) { ... }` | |
 
 This is the same order as C and JavaScript.
 
 - `&&` and `||` short-circuit and, as in JavaScript, return one of their operands rather than a boolean. `a && b` gives `a` when it's falsy, otherwise `b`; `a || b` gives `a` when it's truthy, otherwise `b`. So `name || "default"` and `user && user.name` work as usual, and `!!(a || b)` gives a boolean.
-- `a &&= b` evaluates and assigns `b` only when `a` is truthy, and `a ||= b` only when `a` is falsy. `b` is assigned as it is, not converted to a boolean, so `count ||= 10` gives `10`.
+- **`a ?? b`** gives `a` unless it's `null` or `undefined`, in which case it evaluates and gives `b`. Unlike `||`, it keeps other falsy values: `0 ?? 5` is `0`. As in JavaScript, it can't be mixed with `&&` or `||` without brackets: `a || b ?? c` is a syntax error, but `(a || b) ?? c` is fine. Its operands bind like those of `|`, so `x ?? 1 + 2` is `x ?? (1 + 2)`.
+- **Optional chaining:** `a?.b`, `a?.[i]` and `f?.(x)` give `undefined` when `a` (or `f`) is `null` or `undefined`, instead of an error. They skip the rest of the chain too, so `user?.address.street.trim()` is `undefined` when `user` is null, and the keys and arguments in the skipped part aren't evaluated. Brackets end the chain: `(user?.address).street` is an error when `user` is null. Calling something other than a function, null or undefined is still an error, and an optional chain can't be assigned to. A `?` followed by a number is still the conditional operator: `x?.5:1` is `x ? .5 : 1`.
+- **Reading or setting a property of `null` or `undefined`** throws a `TypeError` worded as in JavaScript: `Cannot read properties of null (reading 'name')`.
+- **`this`:** calling a property, whether as `obj.f()`, `obj["f"]()` or `obj?.f()`, passes the object as `this`.
+- `a &&= b` evaluates and assigns `b` only when `a` is truthy, `a ||= b` only when `a` is falsy, and `a ??= b` only when `a` is `null` or `undefined`. `b` is assigned as it is, not converted to a boolean, so `count ||= 10` gives `10`.
 - **Integers and numbers:** integer with integer gives an integer, and a number on either side gives a number (`1 + 1.5` is `2.5`). Results match JavaScript's, which has a single number type:
   - **dividing integers** gives an integer when the result is exact (`6 / 2` is `3`), and a number otherwise (`7 / 2` is `3.5`);
   - **integer overflow** gives a number rather than wrapping around: `Number.MAX_INTEGER + 1` is about `9.2e18`, not a negative number. Integer literals too big for 64 bits are numbers too.

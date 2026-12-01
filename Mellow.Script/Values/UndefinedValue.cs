@@ -14,8 +14,8 @@ namespace Mellow.Script.Values
 
         public IValue this[IValue key]
         {
-            get { throw new Exception(); }
-            set { throw new Exception(); }
+            get => throw NullValue.ReadError("undefined", key);
+            set => throw NullValue.WriteError("undefined", key);
         }
 
         public bool Equals(UndefinedValue? other) => other is not null;

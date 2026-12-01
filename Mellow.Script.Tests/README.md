@@ -5,6 +5,7 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 | File | Covers |
 |---|---|
 | `ExpressionTests.cs` | Operators and precedence, number conversion and formatting (division by zero, overflow, a non-English host culture), `==` and `===`, compound and logical assignment |
+| `NullishTests.cs` | `??`, `??=` and optional chaining (`?.`): short-circuiting, `this` in optional calls, brackets ending a chain, mixing with `&&`/`||`, and the errors for reading properties of `null` and `undefined` |
 | `StatementTests.cs` | Blocks, variables, `if`/`else` (including dangling `else`), loops, function declarations, keyword-like names (`variable`, `returnValue`), syntax errors, a long program |
 | `ControlFlowTests.cs` | `break`/`continue` (including labels), `switch` (fall-through, `default` placement, strict matching) and `do`/`while` |
 | `FunctionTests.cs` | The recursion limit (including on a small-stack thread), hoisting, closures in loops, `this` |

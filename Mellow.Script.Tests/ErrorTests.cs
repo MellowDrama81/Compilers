@@ -74,7 +74,7 @@ namespace Mellow.Script.Tests
             ("{ var e = Error(\"x\"); e.code = 42; e.code = undefined; return Object.keys(e); }", "[]"),
             ("{ try { try { throw Error(\"inner\"); } catch (e) { throw Error(\"outer\", {cause: e}); } } catch (e) { return [e.message, e.cause.message]; } }", "[\"outer\", \"inner\"]"),
             ("{ try { missing = 1; } catch (e) { return e.toString(); } }", "Error: missing does not exist"),
-            ("{ try { null.x(); } catch (e) { return e.name; } }", "Error"),
+            ("{ try { null.x(); } catch (e) { return e.name; } }", "TypeError"),
             ("{ throw TypeError(\"nope\"); }", "ERROR nope"),
             ("{ throw Error(); }", "ERROR Error"),
             ("{ var Error = 1; return Error; }", "1"),

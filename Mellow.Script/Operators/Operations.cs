@@ -98,6 +98,9 @@ namespace Mellow.Script.Operators
         public static IValue LogicalAnd(IValue left, IValue right) => left.AsBool() ? right : left;
         public static IValue LogicalOr(IValue left, IValue right) => left.AsBool() ? left : right;
 
+        /// <summary>Whether a value is <c>null</c> or <c>undefined</c>, which <c>??</c> and <c>?.</c> test for.</summary>
+        public static bool IsNullish(IValue value) => value is NullValue or UndefinedValue;
+
         public static IValue Equal(IValue left, IValue right) => BooleanValue.From(LooselyEquals(left, right));
 
         public static IValue NotEqual(IValue left, IValue right) => BooleanValue.From(!LooselyEquals(left, right));

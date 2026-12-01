@@ -14,9 +14,16 @@ namespace Mellow.Script.Values
 
         public IValue this[IValue key]
         {
-            get { throw new Exception(); }
-            set { throw new Exception(); }
+            get => throw ReadError("null", key);
+            set => throw WriteError("null", key);
         }
+
+        // As JavaScript words them. Optional chaining (a?.b) avoids them.
+        internal static ScriptException ReadError(string name, IValue key) =>
+            new ScriptException(new ErrorValue("TypeError", $"Cannot read properties of {name} (reading '{key}')"));
+
+        internal static ScriptException WriteError(string name, IValue key) =>
+            new ScriptException(new ErrorValue("TypeError", $"Cannot set properties of {name} (setting '{key}')"));
 
         public bool Equals(NullValue? other) => other is not null;
         public override bool Equals(object? obj) => Equals(obj as NullValue);
