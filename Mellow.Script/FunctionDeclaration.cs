@@ -9,25 +9,56 @@ namespace Mellow.Script
     {
         [Nonterminal]
         public FunctionDeclaration([Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : this(keyword, name, parameters, body, FunctionMode.Normal) { }
+
+        [Nonterminal]
+        public FunctionDeclaration([Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : this(keyword, name, Parameters.None, body, FunctionMode.Normal) { }
+
+        protected FunctionDeclaration(Token keyword, Token<Patterns.Identifier> name, Parameters parameters, Block body, FunctionMode mode)
         {
             Keyword = keyword;
             Name = name;
             Parameters = parameters;
             Body = body;
+            Mode = mode;
         }
-
-        [Nonterminal]
-        public FunctionDeclaration([Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
-            : this(keyword, name, leftBracket, Parameters.None, rightBracket, body) { }
 
         public Token Keyword { get; }
         public Token<Patterns.Identifier> Name { get; }
         public Parameters Parameters { get; }
         public Block Body { get; }
 
+        /// <summary>Whether it declares a generator or async function.</summary>
+        public FunctionMode Mode { get; }
+
         public void Run(Context context)
         {
-            context.Add(Name.Value, new FunctionValue(context, Parameters, Body, FunctionKind.Normal, Name.Value));
+            context.Add(Name.Value, new FunctionValue(context, Parameters, Body, FunctionKind.Normal, Name.Value, mode: Mode));
         }
+    }
+
+    /// <summary><c>function* name(a, b) { ... }</c>: a generator function (see <see cref="GeneratorValue"/>). Hoisted like any function declaration.</summary>
+    public class GeneratorDeclaration : FunctionDeclaration
+    {
+        [Nonterminal]
+        public GeneratorDeclaration([Keyword("function")] Token keyword, [Literal("*")] Token star, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, name, parameters, body, FunctionMode.Generator) { }
+
+        [Nonterminal]
+        public GeneratorDeclaration([Keyword("function")] Token keyword, [Literal("*")] Token star, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, name, Parameters.None, body, FunctionMode.Generator) { }
+    }
+
+    /// <summary><c>async function name(a, b) { ... }</c>: an async function, which gives a promise. Hoisted like any function declaration.</summary>
+    public class AsyncFunctionDeclaration : FunctionDeclaration
+    {
+        [Nonterminal]
+        public AsyncFunctionDeclaration([Keyword("async")] Token async, [Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, name, parameters, body, FunctionMode.Async) { }
+
+        [Nonterminal]
+        public AsyncFunctionDeclaration([Keyword("async")] Token async, [Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, name, Parameters.None, body, FunctionMode.Async) { }
     }
 }

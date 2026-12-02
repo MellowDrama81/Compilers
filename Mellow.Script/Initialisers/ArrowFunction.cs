@@ -39,25 +39,32 @@ namespace Mellow.Script.Initialisers
         public ArrowFunction([Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, IResolvable body)
             : this(Parameters.None, ExpressionBody.From(body)) { }
 
-        private ArrowFunction(Parameters parameters, IBlock body)
+        protected ArrowFunction(Parameters parameters, IBlock body, FunctionMode mode = FunctionMode.Normal)
         {
             Parameters = parameters;
             Body = body;
+            Mode = mode;
         }
 
         public Parameters Parameters { get; }
+
+        /// <summary><see cref="FunctionMode.Async"/> for an async arrow function.</summary>
+        public FunctionMode Mode { get; }
 
         /// <summary>The body: a <see cref="Block"/>, or an expression whose value is returned.</summary>
         public IBlock Body { get; }
 
         public IValue Resolve(Context context) => Resolve(context, "");
 
-        public IValue Resolve(Context context, string name) => new FunctionValue(context, Parameters, Body, FunctionKind.Arrow, name);
+        public IValue Resolve(Context context, string name) => new FunctionValue(context, Parameters, Body, FunctionKind.Arrow, name, mode: Mode);
 
-        public override string ToString() => $"({Parameters}) => {Body}";
+        public override string ToString() => $"{(Mode == FunctionMode.Async ? "async " : "")}({Parameters}) => {Body}";
+
+        /// <summary>The body for an expression; see <see cref="ExpressionBody.From"/>.</summary>
+        protected static IBlock BodyFor(IResolvable expression) => ExpressionBody.From(expression);
 
         /// <summary>An expression body, which returns its value.</summary>
-        private sealed class ExpressionBody : IBlock
+        internal sealed class ExpressionBody : IBlock
         {
             private static readonly IBlock empty = new ExpressionBody(null);
 
@@ -82,5 +89,37 @@ namespace Mellow.Script.Initialisers
 
             public override string ToString() => Expression?.ToString() ?? "{}";
         }
+    }
+
+    /// <summary>
+    /// An async arrow function: <c>async x => await f(x)</c>, <c>async (a, b) => { ... }</c>, <c>async () => 1</c>.
+    /// Like an <c>async function</c>, it gives a promise; like any arrow function, it shares <c>this</c> with the code
+    /// around it.
+    /// </summary>
+    public class AsyncArrowFunction : ArrowFunction
+    {
+        [Nonterminal]
+        public AsyncArrowFunction([Keyword("async")] Token async, BindingName parameter, [Literal("=>")] Token arrow, Block body)
+            : base(Parameters.Single(new BindingElement(parameter)), body, FunctionMode.Async) { }
+
+        [Nonterminal]
+        public AsyncArrowFunction([Keyword("async")] Token async, BindingName parameter, [Literal("=>")] Token arrow, IResolvable body)
+            : base(Parameters.Single(new BindingElement(parameter)), BodyFor(body), FunctionMode.Async) { }
+
+        [Nonterminal]
+        public AsyncArrowFunction([Keyword("async")] Token async, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, Block body)
+            : base(parameters, body, FunctionMode.Async) { }
+
+        [Nonterminal]
+        public AsyncArrowFunction([Keyword("async")] Token async, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, IResolvable body)
+            : base(parameters, BodyFor(body), FunctionMode.Async) { }
+
+        [Nonterminal]
+        public AsyncArrowFunction([Keyword("async")] Token async, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, Block body)
+            : base(Parameters.None, body, FunctionMode.Async) { }
+
+        [Nonterminal]
+        public AsyncArrowFunction([Keyword("async")] Token async, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, IResolvable body)
+            : base(Parameters.None, BodyFor(body), FunctionMode.Async) { }
     }
 }

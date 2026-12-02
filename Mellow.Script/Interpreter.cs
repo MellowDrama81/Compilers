@@ -27,8 +27,14 @@ namespace Mellow.Script
             return context.Return ?? UndefinedValue.Instance;
         }
 
-        /// <summary>Parses and evaluates an expression.</summary>
-        public static IValue Evaluate(string source, Context? context = null) =>
-            ParseExpression(source).Resolve(context ?? new Context());
+        /// <summary>Parses and evaluates an expression, then runs any jobs it scheduled, as <see cref="Run"/> does.</summary>
+        public static IValue Evaluate(string source, Context? context = null)
+        {
+            IExpression expression = ParseExpression(source);
+            using IDisposable loop = EventLoop.Begin();
+            IValue result = expression.Resolve(context ?? new Context());
+            EventLoop.Current.RunUntilIdle();
+            return result;
+        }
     }
 }

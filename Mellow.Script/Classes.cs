@@ -175,6 +175,7 @@ namespace Mellow.Script
             MethodDefinition[] constructors = Members.OfType<MethodDefinition>().Where(method => method.Name.Is("constructor")).ToArray();
             Constructor = constructors.FirstOrDefault();
             hasDuplicateConstructor = constructors.Length > 1;
+            hasPausingConstructor = Members.OfType<PausingMethodDefinition>().Any(method => method.Name.Is("constructor"));
         }
 
         public ClassHeritage? Heritage { get; }
@@ -182,6 +183,7 @@ namespace Mellow.Script
         public MethodDefinition? Constructor { get; }
 
         private readonly bool hasDuplicateConstructor;
+        private readonly bool hasPausingConstructor;
 
         /// <summary>
         /// Makes the class: evaluates the parent, defines the methods, getters and setters (and works out computed keys)
@@ -192,6 +194,8 @@ namespace Mellow.Script
         {
             if (hasDuplicateConstructor)
                 throw new ScriptException(new ErrorValue("SyntaxError", "A class may only have one constructor"));
+            if (hasPausingConstructor)
+                throw new ScriptException(new ErrorValue("SyntaxError", "A class constructor can't be a generator or async method"));
 
             IConstructor? parent = null;
             IValue parentPrototype = UndefinedValue.Instance;

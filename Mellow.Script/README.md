@@ -36,6 +36,7 @@ Some things to know when hosting scripts:
 - **A parsed program can be reused and shared.** The syntax tree holds no state from a run, so one `Block` can run many times, including on many threads at once, each with its own `Context`.
 - **Only variables you add to the `Context` are shared.** After a run you can read them back (`context["result"]`). Variables the script declares with `var`, `let` or `const` belong to the program's block and aren't visible afterwards.
 - **Scripts can be given their own time zone** with `DateValue.UseTimeZone` (see [Dates](#dates)).
+- **A program's asynchronous work is finished by the time `Run` returns.** Promise callbacks, and the code after each `await`, run as jobs once the program's own code has finished, and a promise rejection that nothing handles fails the run. Timers (`setTimeout`, `setInterval`) are off unless you turn them on with `EventLoop.UseTimers()`, since they make `Run` wait in real time. If you call a script's async function from C# yourself, run its jobs with `EventLoop.RunPendingJobs()`. See [Promises and async functions](#promises-and-async-functions).
 
 ## Language
 
@@ -60,7 +61,7 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 | Expression | `expression;`, for example `a = 1;`, `f(x);` or `i++, j--;` |
 | Variable declaration | `var name;`, `let name = value;` or `const name = value;`, or a destructuring pattern: `let [a, b] = list;`, `const {x, y} = point;` (see [Destructuring](#destructuring)). Several at once are separated by commas, `let a = 1, b, [c, d] = pair;`, and each is declared in turn, so later initialisers can use earlier names. A `const` needs a value for every name, and can't be assigned again (see [Scope and functions](#scope-and-functions)) |
 | Return | `return value;` or `return;` |
-| Function declaration | `function name(a, b) { ... }` (no `;` needed). Hoisted: it can be called anywhere in its block. Parameters can have defaults and be patterns, and the last can be a rest parameter: `function name(a, b = 1, {c}, ...rest) { ... }` |
+| Function declaration | `function name(a, b) { ... }` (no `;` needed). Hoisted: it can be called anywhere in its block. Parameters can have defaults and be patterns, and the last can be a rest parameter: `function name(a, b = 1, {c}, ...rest) { ... }`. `function* name() { ... }` declares a [generator](#generators), and `async function name() { ... }` an [async function](#promises-and-async-functions) |
 | Class declaration | `class Name { ... }` or `class Name extends Parent { ... }` (no `;` needed). Like `let`, the name can't be used before the declaration has run (see [Classes](#classes)) |
 | If | `if (condition) statement`, optionally followed by `else statement` |
 | While | `while (condition) statement` |
@@ -132,7 +133,7 @@ From loosest to tightest binding. Each level is an interface deriving from the o
 | Level (interface) | Operators | Associativity |
 |---|---|---|
 | `IExpression` | `,` (the comma operator) | left |
-| `IResolvable` | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `\|=` `^=` `<<=` `>>=` `>>>=` `&&=` `\|\|=` `??=`, `? :`, and [arrow functions](#arrow-functions) `x => ...` | right |
+| `IResolvable` | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `\|=` `^=` `<<=` `>>=` `>>>=` `&&=` `\|\|=` `??=`, `? :`, [arrow functions](#arrow-functions) `x => ...`, and `yield`, `yield*` | right |
 | `ILogicalUnion`, or `NullishCoalescing` beside it (both `IShortCircuit`) | `\|\|`, or `??` | left |
 | `ILogicalIntersection` | `&&` | left |
 | `IBitwiseUnion` | `\|` | left |
@@ -144,7 +145,7 @@ From loosest to tightest binding. Each level is an interface deriving from the o
 | `ISum` | `+` `-` | left |
 | `IProduct` | `*` `/` `%` | left |
 | `IExponent` | `**` | right |
-| `IUnary` | prefix `-` `+` `!` `~` `typeof` `void` `delete` | right |
+| `IUnary` | prefix `-` `+` `!` `~` `typeof` `void` `delete` `await` | right |
 | `IUpdate` | `++` `--`, prefix and postfix, and `new Foo` without arguments | |
 | `IPostfix` | calls `f(a, b)`, member access `a.b`, indexing `a[i]`, their optional forms `f?.(a)`, `a?.b`, `a?.[i]`, tagged templates `` tag`text` ``, `new Foo(a, b)`, `super(a)` and `super.name` | left |
 | `IFactor` | literals (including `[...]` and `{...}`), variables, `( expression )`, `function(a) { ... }`, `class { ... }` | |
@@ -356,6 +357,65 @@ temperature.celsius;                     // 100
 - Assigning to a property that has a getter but no setter is a `TypeError`. Reading one that has only a setter gives `undefined`.
 - An object literal's getters and setters are enumerable, as in JavaScript: `Object.values`, spread and `JSON.stringify` read them. Printed, they show as `[Getter]`, `[Setter]` or `[Getter/Setter]`.
 - `delete` removes a getter or setter like any property.
+
+### Generators
+
+```js
+function* range(start, end, step = 1) {
+    for (let i = start; i < end; i += step) yield i;
+}
+[...range(0, 10, 3)];                    // [0, 3, 6, 9]
+
+function* naturals() { let n = 0; while (true) yield n++; }
+const [a, b, c] = naturals();            // 0, 1, 2: only as many as needed
+
+function* conversation() {
+    const name = yield "What's your name?";
+    yield `Hello, ${name}!`;
+}
+const talk = conversation();
+talk.next().value;                       // "What's your name?"
+talk.next("Ann").value;                  // "Hello, Ann!"
+```
+
+Generators work as in JavaScript:
+- **Calling a generator function** (`function* f() { ... }`, `function*() { ... }`, or a method `*name() { ... }` in a class or object literal) binds its parameters but runs none of its body. It gives a generator, whose `next()` runs the body up to the next `yield` and gives `{value, done: false}`, or `{value, done: true}` once the body returns. After that, `next()` gives `{done: true}` (the `value` is `undefined`, and objects don't hold `undefined`).
+- **`yield value`** gives `value` to the caller of `next`, and the paused `yield` then gives whatever the next call passes: `next(x)` makes it `x`. A bare `yield` yields `undefined`.
+- **`yield* iterable`** yields every item of a list, string, Set, Map or another generator in turn. With a generator, what's passed to `next`, `throw` and `return` reaches it, and `yield*` gives its return value.
+- **`return(value)`** finishes the generator as if the paused `yield` were `return value`, running its `finally` blocks (a `catch` doesn't see it). **`throw(error)`** throws `error` at the paused `yield`, where the body can catch it. Calling `next` from inside the generator's own body is a `TypeError`.
+- **Generators are iterable**, so `for…of`, spread, array destructuring, `Map`, `Set` and `Promise.all` step through them. A loop that stops early, by `break`, `return` or an exception, or destructuring that needs no more items, calls `return()`, so the generator's `finally` blocks run.
+- A generator function can't be called with `new`, and `yield` only works directly in its body, not in a function nested in it.
+
+### Promises and async functions
+
+```js
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function load(id) {
+    const user = await fetchUser(id);            // pauses until the promise settles
+    if (!user) throw Error("no user " + id);     // rejects the promise load() gave
+    return user.name;
+}
+
+try {
+    const names = await Promise.all([1, 2].map(load));   // top-level await
+} catch (e) {
+    // the first rejection
+}
+```
+
+Promises, `async` and `await` work as in JavaScript:
+- **`new Promise((resolve, reject) => ...)`** runs the function straight away; the promise settles when it calls `resolve(value)` or `reject(reason)`, or throws. Only the first call counts, and resolving with another promise (or an object with a `then` method) makes it follow that one. `Promise.resolve(value)` and `Promise.reject(reason)` make settled ones.
+- **`then(onFulfilled, onRejected)`**, **`catch(onRejected)`** and **`finally(callback)`** give a new promise for what the callback returns or throws. Callbacks never run straight away: they run as jobs after the current code, in the order they were scheduled.
+- **`Promise.all`**, **`allSettled`**, **`race`** and **`any`** take anything iterable, and treat values that aren't promises as fulfilled ones. `any` rejects with an `AggregateError` whose `errors` lists every reason.
+- **An async function** (`async function f() { ... }`, `async (x) => ...`, `async x => ...`, or a method `async name() { ... }`) runs straight away, up to its first `await`, and gives a promise for what it returns, or for what it throws. Falling off the end resolves the promise with `null`, as an ordinary function returns `null`. Its parameters are bound when it's called; if that fails, the promise is rejected rather than the call throwing.
+- **`await value`** pauses until the promise settles, then gives its value or throws its reason, which `try`/`catch` can catch. A value that isn't a promise is treated as a fulfilled one. Other code, such as other async functions, runs while it waits. A value read before the `await` isn't read again afterwards, so `total += await next()` reads `total` before pausing, as in JavaScript.
+- **`await` at the top level** of a program makes the whole program wait: `Run` returns once it has finished, with its `return` value, or throws if it threw. Waiting for a promise that never settles is an error rather than a hang.
+- **Jobs run before `Run` returns.** Once the program's code has finished, its jobs run until there are none left, then any timers (see below). So `Run` gives a promise in its final state, and changes that callbacks make to the program's values have happened.
+- **A rejection that nothing handles** by the time the jobs run out fails the program with its reason, as it does in Node. Handle it with `catch`, `then(..., onRejected)`, `await` in a `try`, or `Promise.allSettled`.
+- **`queueMicrotask(callback)`** runs a callback as a job, as promise callbacks run.
+- **Timers:** `setTimeout(callback, ms, ...args)` and `setInterval(callback, ms, ...args)` give an id that `clearTimeout` and `clearInterval` cancel. Timers run in order of when they're due, after the jobs, and `Run` waits for them in real time. They're off unless the host turns them on with `EventLoop.UseTimers()`, which returns an `IDisposable`; calling `setTimeout` without that is an error, so a script can't keep its host waiting by accident.
+- `yield`, `await` and async generators can't be mixed: `async function*` and `for await` aren't supported.
 
 ### Exceptions
 
@@ -662,7 +722,7 @@ return data.tags.length;                     // 2
 
 ### Identifiers and keywords
 
-Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `let`, `const`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null`, `undefined`, `typeof`, `void`, `delete`, `in`, `instanceof`, `new`, `class`, `extends` and `super` can't be used as names. (`this` is a name the language gives a value; `of`, `get`, `set` and `static` are only keywords where they're expected, so they can be names too.) They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)). Property names are different: after `.`, and before `:` in an object literal or pattern, any word will do, as in JavaScript, so `map.delete(key)` and `{default: 1}` work.
+Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `let`, `const`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null`, `undefined`, `typeof`, `void`, `delete`, `in`, `instanceof`, `new`, `class`, `extends`, `super`, `yield` and `await` can't be used as names. (`this` is a name the language gives a value; `of`, `get`, `set`, `static` and `async` are only keywords where they're expected, so they can be names too.) They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)). Property names are different: after `.`, and before `:` in an object literal or pattern, any word will do, as in JavaScript, so `map.delete(key)` and `{default: 1}` work.
 
 Keywords are only recognised as whole words, so names that start with one are fine: `variable`, `returnValue`, `elsewhere` and `breakout` are ordinary names, not `var iable` or `return Value`. A keyword needs no space before punctuation: `return(x)`, `if(x)`, `else{`, `case"a":` and `throw(e)` all work. Nor can a keyword start straight after a letter or digit, so `Math.asin(1)` isn't `Math.as in (1)`. (The grammar uses the library's `[Keyword]` attribute for this.)
 
@@ -678,7 +738,7 @@ Keywords are only recognised as whole words, so names that start with one are fi
 - **Functions are objects:** they have a `name` (`""` for an anonymous one, unless it's assigned straight to a variable or property, which names it), can be given properties (`f.count = 0`), and, except for arrow functions and methods, have a `prototype` object for `new` to use.
 - Assigning to an undeclared name throws `"<name> does not exist"`, and declaring a name twice in one scope throws `"<name> already declared"`.
 - `return` stops every enclosing block and loop, and stores the value in `Context.Return`. A pending `break` or `continue` is held in `Context.Jump` the same way, until a loop consumes it.
-- A function captures the scope it was defined in. When called, it binds its parameters (`undefined` for any not passed), and returns the `return` value, or `null` if there isn't one.
+- A function captures the scope it was defined in. When called, it binds its parameters (`undefined` for any not passed), and returns the `return` value, or `null` if there isn't one. A [generator function](#generators) gives a generator instead, and an [async function](#promises-and-async-functions) a promise.
 - **Default parameters:** `function(a, b = a * 2)` uses the default when the argument is missing or `undefined` (not `null`). Defaults are evaluated at each call, in order, so they can use earlier parameters and `args`.
 - **Pattern parameters:** a parameter can be a destructuring pattern, `function({name, age = 0})` or `function([first, second])`, with its own default: `function({a} = {})`.
 - **Rest parameters:** a last parameter written `...name` gets a list of the remaining arguments, which is empty when there are none. So `function sum(...xs)` called as `sum(1, 2, 3)` gets `xs` as `[1, 2, 3]`, and `function(a, ...rest)` called with one argument gets `rest` as `[]`. As in JavaScript, there can only be one, it must come last, and it can't have a trailing comma.
@@ -704,8 +764,12 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 | `IIterable` | The iterator protocol: `Iterate()` gives the items that `for…of`, spread and array destructuring step through. `ListValue`, `StringValue`, `CharacterValue`, `MapValue` and `SetValue` implement it; implement it on your own value type to make it iterable |
 | `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`). `Kind` says whether it's a normal function, an arrow function, a method or a class. Normal functions and classes are `IConstructor`s, which `new` uses (`Construct(arguments, newTarget)`) |
 | `ClassValue` | A class: a `FunctionValue` whose body is its constructor, with its `Parent` class, if any. Its methods live on its `prototype` |
+| `GeneratorValue` | What a generator function gives: an iterator (`next`, `return`, `throw`) that's also `IIterable` |
+| `PromiseValue` | A promise: `IsPending`, `IsFulfilled`, `IsRejected` and `Result` tell a host how it settled. Prints as `Promise {1}`, `Promise {<pending>}` or `Promise {<rejected> Error: bad}` |
 | `NativeFunction` | A function implemented in C#. Wrap a `Func<IValue, IReadOnlyList<IValue>, IValue>` (this, arguments) to give scripts your own functions |
 | `BaseValue` | Base class for values with a prototype chain. Missing keys are looked up on `Prototype` |
+
+`EventLoop` runs the jobs that promises and timers schedule (see [Promises and async functions](#promises-and-async-functions)): `UseTimers()` turns timers on, and `RunPendingJobs()` runs the jobs waiting on the current thread.
 
 `Context` holds variables (`context["name"]`, `context.Add(name, value)`), the parent scope, the current `this` value and the `Return` value. `MakeConstant(name)` makes a variable read-only, as `const` does, so a host can give scripts values they can't reassign.
 
@@ -741,6 +805,9 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 - No `stack` traces, or `toPrecision`/`toExponential` on numbers.
 - Classes have no private members (`#x`), static blocks or `new.target`, and only the error constructors among the built-ins can be extended.
 - Parse errors only report "Not complete", with no position.
+- No async generators (`async function*`) or `for await`.
+- `yield` and `await` work in every statement, and in most expressions, but not inside `++` or `--`, `delete`, a tagged template, a destructuring pattern (in its defaults or assignment targets), `super[...]`'s key, `new`'s callee unless it's in brackets, or a class's `extends`, computed keys and fields. Using one there is a `SyntaxError` when the code runs. The rest of the function isn't affected.
+- Generators and async functions run on a slower, resumable interpreter, but only for the statements and expressions that contain a `yield` or `await`; the rest of their bodies, and all other code, runs at the usual speed.
 
 ## Source layout
 
@@ -749,7 +816,9 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Interpreter.cs` | `Run`, `Evaluate` and `Parse` entry points |
 | `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`, and the pieces of a template literal), comments and the `Gap` skipped between tokens, and the keyword list |
 | `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IPostfix.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
-| `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements |
+| `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements, including generator and async function declarations |
+| `Yield.cs` | `yield`, `yield*` and `await` |
+| `Coroutines/` | The resumable interpreter that generators and async functions run on (`Resumable.*.cs`, with `Suspendable.cs` deciding which nodes need it), the async function driver, and the `EventLoop` |
 | `Classes.cs` | Class declarations and expressions, class members, and how a class is made from them |
 | `New.cs` | `new`, `super(...)` and `super.name` |
 | `ControlFlow/` | `if`/`else`, `while`, `do`/`while`, `for`, `for…of`/`for…in` (`ForEach.cs`), `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
@@ -757,9 +826,9 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs`, `TaggedTemplate.cs`, `Spread.cs`, `Parameters.cs`, `Destructuring.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
 | `Operators/` | Operator nodes, one folder per kind, plus `CommaOperation.cs`, `KeywordOperations.cs` (`typeof`, `void`, `delete`, `in`, `instanceof`) and `Operations.cs` (runtime semantics) |
-| `Initialisers/` | Function, arrow function, array, object (with its methods, getters and setters), regular expression and template literals |
-| `Values/` | Runtime value types, including `NativeFunction` for functions written in C#, `ClassValue`, and `IIterable.cs`, the iterator protocol |
-| `Builtins/` | Built-in list, string, number, regular expression and date methods, Map and Set, the error constructors, and the `Math`, `Number`, `Object`, `JSON`, `RegExp` and `Date` globals |
+| `Initialisers/` | Function (including generator and async), arrow function, array, object (with its methods, getters and setters), regular expression and template literals |
+| `Values/` | Runtime value types, including `NativeFunction` for functions written in C#, `ClassValue`, `GeneratorValue`, `PromiseValue`, and `IIterable.cs`, the iterator protocol |
+| `Builtins/` | Built-in list, string, number, regular expression and date methods, Map and Set, the error constructors, `Promise` and the timers, and the `Math`, `Number`, `Object`, `JSON`, `RegExp` and `Date` globals |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
 | `Context.cs` | Variable scope and return state |
 | `Utility/` | Reflection helpers |

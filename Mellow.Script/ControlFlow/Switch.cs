@@ -39,6 +39,8 @@ namespace Mellow.Script.ControlFlow
         /// <summary>The <c>let</c> and <c>const</c> names declared directly in the clauses, worked out on first use.</summary>
         private string[]? lexicalNames;
 
+        internal string[] LexicalNames => lexicalNames ??= VariableDeclaration.LexicalNames(Clauses.SelectMany(clause => clause.Statements));
+
         public void Run(Context context)
         {
             // Checked when run rather than when parsed: constructors also run on partial parses, so they shouldn't throw.
@@ -50,7 +52,7 @@ namespace Mellow.Script.ControlFlow
 
             // The clauses share one scope, so their let and const names are hoisted together, as in a block. The value
             // was worked out first, outside their temporal dead zone.
-            VariableDeclaration.Hoist(scope, lexicalNames ??= VariableDeclaration.LexicalNames(Clauses.SelectMany(clause => clause.Statements)));
+            VariableDeclaration.Hoist(scope, LexicalNames);
 
             int start = FindStart(scope, value);
             if (start < 0) return;

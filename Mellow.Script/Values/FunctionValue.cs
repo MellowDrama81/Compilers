@@ -1,4 +1,5 @@
 ﻿using System.Runtime.CompilerServices;
+using Mellow.Script.Coroutines;
 
 namespace Mellow.Script.Values
 {
@@ -13,6 +14,17 @@ namespace Mellow.Script.Values
         Method,
         /// <summary>A class (see <see cref="ClassValue"/>): can only be called with <c>new</c>.</summary>
         Class,
+    }
+
+    /// <summary>Whether a function runs straight through, or can pause.</summary>
+    public enum FunctionMode
+    {
+        /// <summary>Runs its body when called, and returns its result.</summary>
+        Normal,
+        /// <summary><c>function* f() {}</c>: calling it gives a <see cref="GeneratorValue"/>, which runs the body a <c>yield</c> at a time.</summary>
+        Generator,
+        /// <summary><c>async function f() {}</c>: calling it runs the body up to its first <c>await</c>, and gives a <see cref="PromiseValue"/> for its result.</summary>
+        Async,
     }
 
     /// <summary>A value that <c>new</c> can create objects with.</summary>
@@ -34,7 +46,7 @@ namespace Mellow.Script.Values
         public FunctionValue(Context context, IEnumerable<string> argumentNames, IBlock body, string? restName = null)
             : this(context, Parameters.FromNames(argumentNames, restName), body) { }
 
-        public FunctionValue(Context context, Parameters parameters, IBlock body, FunctionKind kind, string name, IValue? homeObject = null)
+        public FunctionValue(Context context, Parameters parameters, IBlock body, FunctionKind kind, string name, IValue? homeObject = null, FunctionMode mode = FunctionMode.Normal)
         {
             Parameters = parameters;
             Context = context;
@@ -42,6 +54,7 @@ namespace Mellow.Script.Values
             Kind = kind;
             Name = name;
             this.homeObject = homeObject;
+            Mode = mode;
         }
 
         /// <summary>The parameters: names or patterns, with any defaults, and any rest parameter.</summary>
@@ -50,6 +63,9 @@ namespace Mellow.Script.Values
         public Context Context { get; }
         public IBlock Body { get; }
         public FunctionKind Kind { get; }
+
+        /// <summary>Whether it's a generator or async function.</summary>
+        public FunctionMode Mode { get; }
 
         /// <summary>The function's name, as <c>f.name</c> gives it: <c>""</c> for an anonymous function.</summary>
         public string Name { get; }
@@ -74,7 +90,7 @@ namespace Mellow.Script.Values
         {
             ObjectValue result = new ObjectValue(StaticParent ?? UndefinedValue.Instance);
             result.DefineOwn(new StringValue("name"), new StringValue(Name), enumerable: false);
-            if (Kind is FunctionKind.Normal or FunctionKind.Class)
+            if (Kind is FunctionKind.Normal or FunctionKind.Class && Mode == FunctionMode.Normal)
             {
                 ObjectValue prototype = CreatePrototype();
                 prototype.DefineOwn(new StringValue("constructor"), this, enumerable: false);
@@ -109,7 +125,39 @@ namespace Mellow.Script.Values
         public virtual IValue Call(IValue ThisValue, IEnumerable<IValue> arguments)
         {
             StackGuard.Check();
+            if (Mode != FunctionMode.Normal) return CallPausing(ThisValue, arguments);
             return Run(Bind(ThisValue, arguments, null)) ?? NullValue.Instance;
+        }
+
+        /// <summary>
+        /// Calls a generator or async function. It's separate from <see cref="Call"/>, and never inlined, so that its
+        /// locals don't make every ordinary call's stack frame bigger, which would limit how deep scripts can recurse.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private IValue CallPausing(IValue ThisValue, IEnumerable<IValue> arguments)
+        {
+            switch (Mode)
+            {
+                case FunctionMode.Generator:
+                    // The parameters are bound now, but the body doesn't start until the first next().
+                    return new GeneratorValue(this, Bind(ThisValue, arguments, null));
+
+                case FunctionMode.Async:
+                    Context scope;
+                    try
+                    {
+                        scope = Bind(ThisValue, arguments, null);
+                    }
+                    catch (Exception exception)
+                    {
+                        // As in JavaScript, an async function never throws: binding its parameters failing rejects its promise.
+                        return PromiseValue.Rejected(ScriptException.ToValue(exception));
+                    }
+                    return AsyncFunction.Start(Body, scope);
+
+                default:
+                    throw new InvalidOperationException("Not a generator or async function");
+            }
         }
 
         /// <summary>
@@ -118,7 +166,7 @@ namespace Mellow.Script.Values
         /// </summary>
         public virtual IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
         {
-            if (Kind != FunctionKind.Normal)
+            if (Kind != FunctionKind.Normal || Mode != FunctionMode.Normal)
                 throw new ScriptException(new ErrorValue("TypeError", $"{Describe()} is not a constructor"));
             StackGuard.Check();
             ObjectValue instance = new ObjectValue(PrototypeFor(newTarget));
@@ -183,9 +231,12 @@ namespace Mellow.Script.Values
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
 
-        public override string ToString() => Kind switch
+        public override string ToString() => (Kind, Mode) switch
         {
-            FunctionKind.Arrow => $"({Parameters}) => {{ ... }}",
+            (FunctionKind.Arrow, FunctionMode.Async) => $"async ({Parameters}) => {{ ... }}",
+            (FunctionKind.Arrow, _) => $"({Parameters}) => {{ ... }}",
+            (_, FunctionMode.Generator) => $"function* {Name}({Parameters}) {{ ... }}",
+            (_, FunctionMode.Async) => $"async function {Name}({Parameters}) {{ ... }}",
             _ => $"function {Name}({Parameters}) {{ ... }}",
         };
     }

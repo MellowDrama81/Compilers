@@ -191,8 +191,8 @@ namespace Mellow.Script.Initialisers
         /// </summary>
         internal abstract void Define(Context scope, IPropertyHolder target, bool enumerable);
 
-        protected FunctionValue CreateFunction(Context scope, IPropertyHolder home, string name) =>
-            new FunctionValue(scope, Parameters, Body, FunctionKind.Method, name, home);
+        protected FunctionValue CreateFunction(Context scope, IPropertyHolder home, string name, FunctionMode mode = FunctionMode.Normal) =>
+            new FunctionValue(scope, Parameters, Body, FunctionKind.Method, name, home, mode);
     }
 
     /// <summary><c>name(a, b) { ... }</c>: short for <c>name: function(a, b) { ... }</c>, but it can use <c>super</c>, and can't be called with <c>new</c>.</summary>
@@ -213,6 +213,52 @@ namespace Mellow.Script.Initialisers
         }
 
         public override string ToString() => $"{Name}({Parameters}) {{ ... }}";
+    }
+
+    /// <summary>
+    /// <c>*name(a, b) { ... }</c> or <c>async name(a, b) { ... }</c>: a generator or async method, in an object literal
+    /// or a class. A class's <c>constructor</c> can't be either.
+    /// </summary>
+    public abstract class PausingMethodDefinition : MethodLikeDefinition
+    {
+        protected PausingMethodDefinition(PropertyName name, Parameters parameters, Block body, FunctionMode mode) : base(name, parameters, body)
+        {
+            Mode = mode;
+        }
+
+        public FunctionMode Mode { get; }
+
+        internal override void Define(Context scope, IPropertyHolder target, bool enumerable)
+        {
+            IValue key = Name.Resolve(scope);
+            target.DefineOwn(key, CreateFunction(scope, target, PropertyName.FunctionName(key), Mode), enumerable);
+        }
+
+        public override string ToString() => $"{(Mode == FunctionMode.Async ? "async " : "*")}{Name}({Parameters}) {{ ... }}";
+    }
+
+    /// <summary><c>*name(a, b) { ... }</c>: a generator method.</summary>
+    public class GeneratorMethodDefinition : PausingMethodDefinition
+    {
+        [Nonterminal]
+        public GeneratorMethodDefinition([Literal("*")] Token star, PropertyName name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(name, parameters, body, FunctionMode.Generator) { }
+
+        [Nonterminal]
+        public GeneratorMethodDefinition([Literal("*")] Token star, PropertyName name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(name, Parameters.None, body, FunctionMode.Generator) { }
+    }
+
+    /// <summary><c>async name(a, b) { ... }</c>: an async method.</summary>
+    public class AsyncMethodDefinition : PausingMethodDefinition
+    {
+        [Nonterminal]
+        public AsyncMethodDefinition([Keyword("async")] Token async, PropertyName name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(name, parameters, body, FunctionMode.Async) { }
+
+        [Nonterminal]
+        public AsyncMethodDefinition([Keyword("async")] Token async, PropertyName name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(name, Parameters.None, body, FunctionMode.Async) { }
     }
 
     /// <summary><c>get name() { ... }</c>: reading the property calls the function, with the object as <c>this</c>.</summary>
