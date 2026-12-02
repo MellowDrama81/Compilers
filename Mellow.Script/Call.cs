@@ -24,6 +24,7 @@ namespace Mellow.Script
         public Call(IPostfix target, [Literal("?.")] Token? optional, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<Element> arguments, [Literal(")")] Token rightBracket)
         {
             Target = target;
+            namedEval = target is Variable { Key: "eval" };
             Optional = optional;
             LeftBracket = leftBracket;
             Arguments = arguments.ToArray();
@@ -59,6 +60,23 @@ namespace Mellow.Script
                 throw new Exception($"{Target} is not a function");
 
             IValue[] arguments = Element.ResolveAll(Arguments, context);
+            if (namedEval) return CallNamedEval(callable, thisValue, arguments, context);
+
+            CallStack.Enter(callable, LeftBracket);
+            return CallStack.Exit(callable.Call(thisValue, arguments));
+        }
+
+        /// <summary>Whether this is <c>eval(...)</c>, worked out once, so ordinary calls only test a field.</summary>
+        private readonly bool namedEval;
+
+        /// <summary>
+        /// <c>eval(code)</c> written as a call: if <c>eval</c> is the built-in one, the code runs in this scope, as
+        /// JavaScript's direct eval does. A separate method, so ordinary calls' stack frames stay small.
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private IValue CallNamedEval(IFunction callable, IValue thisValue, IValue[] arguments, Context context)
+        {
+            if (ReferenceEquals(callable, Builtins.Evaluation.Eval)) return Builtins.Evaluation.Direct(context, arguments);
             CallStack.Enter(callable, LeftBracket);
             return CallStack.Exit(callable.Call(thisValue, arguments));
         }

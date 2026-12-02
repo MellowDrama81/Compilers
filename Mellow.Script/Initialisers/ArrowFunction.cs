@@ -16,27 +16,27 @@ namespace Mellow.Script.Initialisers
     public class ArrowFunction : IResolvable, INamedDefinition
     {
         [Nonterminal]
-        public ArrowFunction(BindingName parameter, [Literal("=>")] Token arrow, Block body)
+        public ArrowFunction(BindingName parameter, [SameLine, Literal("=>")] Token arrow, Block body)
             : this(Parameters.Single(new BindingElement(parameter)), body) { }
 
         [Nonterminal]
-        public ArrowFunction(BindingName parameter, [Literal("=>")] Token arrow, IResolvable body)
+        public ArrowFunction(BindingName parameter, [SameLine, Literal("=>")] Token arrow, IResolvable body)
             : this(Parameters.Single(new BindingElement(parameter)), ExpressionBody.From(body)) { }
 
         [Nonterminal]
-        public ArrowFunction([Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, Block body)
+        public ArrowFunction([Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, [SameLine, Literal("=>")] Token arrow, Block body)
             : this(parameters, body) { }
 
         [Nonterminal]
-        public ArrowFunction([Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, IResolvable body)
+        public ArrowFunction([Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, [SameLine, Literal("=>")] Token arrow, IResolvable body)
             : this(parameters, ExpressionBody.From(body)) { }
 
         [Nonterminal]
-        public ArrowFunction([Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, Block body)
+        public ArrowFunction([Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, [SameLine, Literal("=>")] Token arrow, Block body)
             : this(Parameters.None, body) { }
 
         [Nonterminal]
-        public ArrowFunction([Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, IResolvable body)
+        public ArrowFunction([Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, [SameLine, Literal("=>")] Token arrow, IResolvable body)
             : this(Parameters.None, ExpressionBody.From(body)) { }
 
         protected ArrowFunction(Parameters parameters, IBlock body, FunctionMode mode = FunctionMode.Normal)
@@ -99,27 +99,27 @@ namespace Mellow.Script.Initialisers
     public class AsyncArrowFunction : ArrowFunction
     {
         [Nonterminal]
-        public AsyncArrowFunction([Keyword("async")] Token async, BindingName parameter, [Literal("=>")] Token arrow, Block body)
+        public AsyncArrowFunction([Keyword("async")] Token async, [SameLine] BindingName parameter, [SameLine, Literal("=>")] Token arrow, Block body)
             : base(Parameters.Single(new BindingElement(parameter)), body, FunctionMode.Async) { }
 
         [Nonterminal]
-        public AsyncArrowFunction([Keyword("async")] Token async, BindingName parameter, [Literal("=>")] Token arrow, IResolvable body)
+        public AsyncArrowFunction([Keyword("async")] Token async, [SameLine] BindingName parameter, [SameLine, Literal("=>")] Token arrow, IResolvable body)
             : base(Parameters.Single(new BindingElement(parameter)), BodyFor(body), FunctionMode.Async) { }
 
         [Nonterminal]
-        public AsyncArrowFunction([Keyword("async")] Token async, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, Block body)
+        public AsyncArrowFunction([Keyword("async")] Token async, [SameLine, Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, [SameLine, Literal("=>")] Token arrow, Block body)
             : base(parameters, body, FunctionMode.Async) { }
 
         [Nonterminal]
-        public AsyncArrowFunction([Keyword("async")] Token async, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, IResolvable body)
+        public AsyncArrowFunction([Keyword("async")] Token async, [SameLine, Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, [SameLine, Literal("=>")] Token arrow, IResolvable body)
             : base(parameters, BodyFor(body), FunctionMode.Async) { }
 
         [Nonterminal]
-        public AsyncArrowFunction([Keyword("async")] Token async, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, Block body)
+        public AsyncArrowFunction([Keyword("async")] Token async, [SameLine, Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, [SameLine, Literal("=>")] Token arrow, Block body)
             : base(Parameters.None, body, FunctionMode.Async) { }
 
         [Nonterminal]
-        public AsyncArrowFunction([Keyword("async")] Token async, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, [Literal("=>")] Token arrow, IResolvable body)
+        public AsyncArrowFunction([Keyword("async")] Token async, [SameLine, Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, [SameLine, Literal("=>")] Token arrow, IResolvable body)
             : base(Parameters.None, BodyFor(body), FunctionMode.Async) { }
     }
 }

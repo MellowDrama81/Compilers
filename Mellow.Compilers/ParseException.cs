@@ -34,10 +34,12 @@
         /// <summary>Whether the input ended before it was complete, rather than containing something wrong.</summary>
         public bool IsEndOfInput => Character is null;
 
-        internal static ParseException Unexpected(char character, int index, int line, int column) =>
+        /// <summary>An error for <paramref name="character"/>, which no way of parsing the input could take.</summary>
+        public static ParseException Unexpected(char character, int index, int line, int column) =>
             new ParseException($"Not complete: unexpected {Describe(character)} at line {line}, column {column}", index, line, column, character);
 
-        internal static ParseException EndOfInput(int index, int line, int column) =>
+        /// <summary>An error for input that ended before it was complete.</summary>
+        public static ParseException EndOfInput(int index, int line, int column) =>
             new ParseException($"Not complete: unexpected end of input at line {line}, column {column}", index, line, column, null);
 
         private static string Describe(char character) => character switch

@@ -33,7 +33,6 @@ namespace Mellow.Script.Values
         {
             get
             {
-                if (key == SymbolValue.Iterator) return Iteration.IteratorMethod;
                 if (key is StringValue stringKey)
                 {
                     switch (stringKey.Value)
@@ -42,13 +41,16 @@ namespace Mellow.Script.Values
                             return new IntegerValue(Value.Length);
                     }
 
-                    return Builtins.StringMethods.Get(stringKey.Value);
+                    // The methods are on String.prototype, which scripts can add to (see Realm).
+                    return Realm.Current.StringPrototype.Get(key, this);
                 }
+                if (key is SymbolValue) return Realm.Current.StringPrototype.Get(key, this);
                 else if (key is IntegerValue integerKey)
                 {
                     long index = integerKey.Value;
+                    // As in JavaScript, a string's elements are one-character strings.
                     if(index >= 0 && index < Value.Length)
-                        return new CharacterValue(Value[(int)index]);
+                        return new StringValue(Value[(int)index].ToString());
                 }
 
                 return UndefinedValue.Instance;

@@ -17,6 +17,14 @@ namespace Mellow.Script.Constants
             Value = new StringValue(source.Value.Substring(1, source.Value.Length - 2).Unescape());
         }
 
+        /// <summary><c>'abc'</c>, which is the same as <c>"abc"</c>.</summary>
+        [Nonterminal]
+        public StringConstant(Token<Patterns.SingleQuotedString> source)
+        {
+            Source = source;
+            Value = new StringValue(source.Value.Substring(1, source.Value.Length - 2).Unescape());
+        }
+
         public Token Source { get; }
 
         /// <summary>The literal as written, as error messages show it.</summary>

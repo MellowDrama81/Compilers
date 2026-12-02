@@ -138,7 +138,7 @@ namespace Mellow.Script.Values
         internal IValue DescribeProperty(IValue key)
         {
             if (!properties.TryGetValue(key, out IValue? value)) return UndefinedValue.Instance;
-            ObjectValue descriptor = new ObjectValue(UndefinedValue.Instance);
+            ObjectValue descriptor = Realm.NewObject();
             if (value is Accessor accessor)
             {
                 descriptor[new StringValue("get")] = (IValue?)accessor.Getter ?? UndefinedValue.Instance;
@@ -328,6 +328,6 @@ namespace Mellow.Script.Values
 
         /// <summary>Whether a value is an object rather than a primitive, so a constructor that returns it replaces <c>this</c>.</summary>
         public static bool IsObject(IValue? value) =>
-            value is not (null or NullValue or UndefinedValue or IntegerValue or NumberValue or StringValue or CharacterValue or BooleanValue);
+            value is not (null or NullValue or UndefinedValue or IntegerValue or NumberValue or StringValue or CharacterValue or BooleanValue or SymbolValue or BigIntValue);
     }
 }

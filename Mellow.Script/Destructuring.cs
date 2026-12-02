@@ -70,7 +70,7 @@ namespace Mellow.Script
                 element.Receive(context, value[key]);
 
             if (rest is null) return;
-            ObjectValue remaining = new ObjectValue(UndefinedValue.Instance);
+            ObjectValue remaining = Realm.NewObject();
             foreach (KeyValuePair<IValue, IValue> property in Spread.Properties(value))
                 if (!properties.Any(named => named.Key.Equals(property.Key)))
                     remaining[property.Key] = property.Value;

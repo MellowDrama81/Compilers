@@ -23,6 +23,15 @@
         /// <summary><c>Symbol.iterator</c>: the key of the method that gives an object's iterator.</summary>
         public static SymbolValue Iterator { get; } = new SymbolValue("Symbol.iterator");
 
+        /// <summary><c>Symbol.toPrimitive</c>: the key of the method that converts an object to a primitive, given a hint.</summary>
+        public static SymbolValue ToPrimitive { get; } = new SymbolValue("Symbol.toPrimitive");
+
+        /// <summary><c>Symbol.toStringTag</c>: the name <c>Object.prototype.toString</c> gives an object, as in <c>[object Name]</c>.</summary>
+        public static SymbolValue ToStringTag { get; } = new SymbolValue("Symbol.toStringTag");
+
+        /// <summary><c>Symbol.hasInstance</c>: the key of the method <c>instanceof</c> calls on its right-hand side.</summary>
+        public static SymbolValue HasInstance { get; } = new SymbolValue("Symbol.hasInstance");
+
         /// <summary>The description it was made with, or <c>null</c>.</summary>
         public string? Description { get; }
 

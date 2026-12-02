@@ -16,7 +16,7 @@ namespace Mellow.Script
         public Yield([Keyword("yield")] Token keyword) { }
 
         [Nonterminal]
-        public Yield([Keyword("yield")] Token keyword, IResolvable value)
+        public Yield([Keyword("yield")] Token keyword, [SameLine] IResolvable value)
         {
             Value = value;
         }
@@ -38,7 +38,7 @@ namespace Mellow.Script
     public class YieldDelegate : IResolvable
     {
         [Nonterminal]
-        public YieldDelegate([Keyword("yield")] Token keyword, [Literal("*")] Token star, IResolvable value)
+        public YieldDelegate([Keyword("yield")] Token keyword, [SameLine, Literal("*")] Token star, IResolvable value)
         {
             Value = value;
         }

@@ -23,7 +23,7 @@ namespace Mellow.Script.ControlFlow
         }
 
         [Nonterminal]
-        public Break([Keyword("break")] Token keyword, Token<Patterns.Identifier> label)
+        public Break([Keyword("break")] Token keyword, [SameLine] Token<Patterns.Identifier> label)
         {
             Keyword = keyword;
             Label = label.Value;
@@ -45,7 +45,7 @@ namespace Mellow.Script.ControlFlow
         }
 
         [Nonterminal]
-        public Continue([Keyword("continue")] Token keyword, Token<Patterns.Identifier> label)
+        public Continue([Keyword("continue")] Token keyword, [SameLine] Token<Patterns.Identifier> label)
         {
             Keyword = keyword;
             Label = label.Value;

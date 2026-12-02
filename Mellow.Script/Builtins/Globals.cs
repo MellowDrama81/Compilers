@@ -35,6 +35,9 @@ namespace Mellow.Script.Builtins
             ["WeakMap"] = WeakCollections.WeakMapConstructor,
             ["WeakSet"] = WeakCollections.WeakSetConstructor,
             ["Array"] = ArrayConstructor,
+            ["Boolean"] = CreateBoolean(),
+            ["eval"] = Evaluation.Eval,
+            ["Function"] = CreateFunction(),
             ["setTimeout"] = TimerMethods.SetTimeout,
             ["setInterval"] = TimerMethods.SetInterval,
             ["clearTimeout"] = TimerMethods.ClearTimeout,
@@ -79,7 +82,7 @@ namespace Mellow.Script.Builtins
         private static NativeFunction CreateString() => new NativeFunction(
             "String",
             (thisValue, args) => new StringValue(args.Count == 0 ? "" : args[0] is SymbolValue symbol ? symbol.ToString() : args[0].AsString()),
-            new[] { Member("raw", StringRaw) }.Concat(AddedString()));
+            new[] { Member("raw", StringRaw) }.Concat(AddedString())) { PrototypeObject = () => Realm.Current.StringPrototype };
 
         /// <summary>
         /// <c>String.raw`a\n${x}`</c> gives <c>a\n</c> and the value of <c>x</c>, with the backslash kept. As in
@@ -180,7 +183,13 @@ namespace Mellow.Script.Builtins
 
         #region Number and parsing
 
-        private static NamespaceValue CreateNumber() => new NamespaceValue("Number", new[]
+        /// <summary>
+        /// <c>Number(value)</c> converts a value to a number as <c>+value</c> does, except that a BigInt is allowed;
+        /// <c>Number()</c> is 0. Its members are the number helpers, and <c>Number.prototype</c> has the methods.
+        /// </summary>
+        private static NativeFunction CreateNumber() => new NativeFunction("Number", (thisValue, args) => args.Count == 0
+            ? new IntegerValue(0)
+            : args[0] is BigIntValue big ? NumberFromBigInt(big) : Operations.Positive(args[0]), new[]
         {
             Member("isInteger", args => BooleanValue.From(Arguments.Get(args, 0) switch
             {
@@ -207,7 +216,7 @@ namespace Mellow.Script.Builtins
             Constant("NaN", new NumberValue(double.NaN)),
             Constant("POSITIVE_INFINITY", new NumberValue(double.PositiveInfinity)),
             Constant("NEGATIVE_INFINITY", new NumberValue(double.NegativeInfinity)),
-        }.Concat(AddedNumber()));
+        }.Concat(AddedNumber())) { PrototypeObject = () => Realm.Current.NumberPrototype };
 
         /// <summary>
         /// <c>parseInt(text, radix?)</c>: reads an optional sign and as many digits as are valid in the radix, ignoring
@@ -288,7 +297,13 @@ namespace Mellow.Script.Builtins
 
         #region Object
 
-        private static NamespaceValue CreateObject() => new NamespaceValue("Object", new[]
+        /// <summary>
+        /// <c>Object(value)</c> gives the value if it's an object, or a new empty object for <c>null</c> and
+        /// <c>undefined</c>. (This language has no wrapper objects, so a primitive is given back as it is.) Its members
+        /// are the object helpers, and <c>Object.prototype</c> is what every object inherits.
+        /// </summary>
+        private static NativeFunction CreateObject() => new NativeFunction("Object", (thisValue, args) =>
+            Arguments.Get(args, 0) is NullValue or UndefinedValue ? Realm.NewObject() : Arguments.Get(args, 0), new[]
         {
             // As in JavaScript, these leave out symbol keys: see getOwnPropertySymbols.
             Member("keys", args => new ListValue(OwnProperties(args, "keys").Where(NotSymbol).Select(property => property.Key).ToArray())),
@@ -302,7 +317,7 @@ namespace Mellow.Script.Builtins
             })),
             Member("fromEntries", args =>
             {
-                ObjectValue result = new ObjectValue(UndefinedValue.Instance);
+                ObjectValue result = Realm.NewObject();
                 if (Arguments.Get(args, 0) is MapValue map)
                 {
                     foreach (KeyValuePair<IValue, IValue> entry in map.Entries) result[entry.Key] = entry.Value;
@@ -345,7 +360,7 @@ namespace Mellow.Script.Builtins
                 IValue prototype = PropertyAccess.PrototypeOf(Arguments.Get(args, 0));
                 return prototype is UndefinedValue ? NullValue.Instance : prototype;
             }),
-        }.Concat(AddedObject()));
+        }.Concat(AddedObject())) { PrototypeObject = () => Realm.Current.ObjectPrototype, InstanceTest = IsObjectInstance };
 
         private static bool NotSymbol(KeyValuePair<IValue, IValue> property) => property.Key is not SymbolValue;
 

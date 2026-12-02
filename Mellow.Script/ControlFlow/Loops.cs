@@ -75,7 +75,12 @@ namespace Mellow.Script.ControlFlow
     public class DoWhile : IClosedBlock, ILabelledLoop
     {
         [Nonterminal]
-        public DoWhile([Keyword("do")] Token keyword, IBlock body, [Keyword("while")] Token whileKeyword, [Literal("(")] Token leftBracket, IExpression condition, [Literal(")")] Token rightBracket, [Literal(";")] Token end)
+        public DoWhile([Keyword("do")] Token keyword, IBlock body, [Keyword("while")] Token whileKeyword, [Literal("(")] Token leftBracket, IExpression condition, [Literal(")")] Token rightBracket, StatementEnd end)
+            : this(body, condition) { }
+
+        /// <summary>As in JavaScript, a <c>do</c>/<c>while</c> needs no <c>;</c> or line break after it.</summary>
+        [Nonterminal(Cost = 1)]
+        public DoWhile([Keyword("do")] Token keyword, IBlock body, [Keyword("while")] Token whileKeyword, [Literal("(")] Token leftBracket, IExpression condition, [Literal(")")] Token rightBracket)
             : this(body, condition) { }
 
         private DoWhile(IBlock body, IExpression condition)

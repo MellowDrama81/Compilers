@@ -22,7 +22,8 @@ namespace Mellow.Script.Values
         {
             get
             {
-                return key == SymbolValue.Iterator ? Iteration.IteratorMethod : UndefinedValue.Instance;
+                // A character behaves as a one-character string.
+                return key is StringValue or SymbolValue ? Realm.Current.StringPrototype.Get(key, this) : UndefinedValue.Instance;
             }
             set
             {

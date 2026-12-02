@@ -27,6 +27,9 @@ namespace Mellow.Script.Builtins
         private static IEnumerable<KeyValuePair<string, IValue>> Members() => new[]
         {
             new KeyValuePair<string, IValue>("iterator", SymbolValue.Iterator),
+            new KeyValuePair<string, IValue>("toPrimitive", SymbolValue.ToPrimitive),
+            new KeyValuePair<string, IValue>("toStringTag", SymbolValue.ToStringTag),
+            new KeyValuePair<string, IValue>("hasInstance", SymbolValue.HasInstance),
             new KeyValuePair<string, IValue>("for", new NativeFunction("for", (thisValue, args) =>
             {
                 string key = Arguments.Get(args, 0).AsText();

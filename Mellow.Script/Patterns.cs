@@ -45,9 +45,10 @@ namespace Mellow.Script
 
             private static Pattern Grouped(Pattern digit) => Sequence(Repeat(digit), Repeat(Sequence('_', Repeat(digit))).Optional());
         }
-        public class Character : SequencePattern
+        /// <summary>A string in single quotes, <c>'abc'</c>: the same as one in double quotes, as in JavaScript.</summary>
+        public class SingleQuotedString : SequencePattern
         {
-            public Character() : base('\'', Any(Not('\'', '\\'), Sequence('\\', Wildcard)), '\'') { }
+            public SingleQuotedString() : base('\'', Any(Not('\'', '\\'), Sequence('\\', Wildcard)).Repeat().Optional(), '\'') { }
         }
 
         public class String : SequencePattern
@@ -118,6 +119,15 @@ namespace Mellow.Script
         public class TemplateTail : SequencePattern
         {
             public TemplateTail() : base('}', Template.TemplateText(), '`') { }
+        }
+
+        /// <summary>
+        /// A line break, which can end a statement (see <see cref="StatementEnd"/>): a newline, or a <c>//</c> comment,
+        /// which includes the newline that ends it.
+        /// </summary>
+        public class LineEnd : Pattern
+        {
+            public LineEnd() : base(Any('\n', new LineComment())) { }
         }
 
         /// <summary>Whitespace and comments: what's skipped between tokens.</summary>

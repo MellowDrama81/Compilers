@@ -8,7 +8,7 @@ namespace Mellow.Script
     public class Return : IExecutable
     {
         [Nonterminal]
-        public Return([Keyword("return")] Token keyword, IExpression source)
+        public Return([Keyword("return")] Token keyword, [SameLine] IExpression source)
         {
             Keyword = keyword;
             Source = source;
@@ -18,6 +18,13 @@ namespace Mellow.Script
         public Return([Keyword("return")] Token keyword)
         {
             Keyword = keyword;
+        }
+
+        /// <summary>A return made by the interpreter, for the value <c>eval</c> gives.</summary>
+        internal Return(IExpression source)
+        {
+            Keyword = null!;
+            Source = source;
         }
 
         public Token Keyword { get; }

@@ -63,21 +63,38 @@ namespace Mellow.Compilers.Parsers
         }
 
         /// <summary>
-        /// The complete one of <paramref name="parsers"/> to read: the first with no condition on what follows if there
-        /// is one, so the value read is never one whose condition fails while another alternative's holds.
+        /// The complete one of <paramref name="parsers"/> to read: the one that costs least (see
+        /// <see cref="NonterminalAttribute.Cost"/>); between those that cost the same, the first with no condition on
+        /// what follows, so the value read is never one whose condition fails while another alternative's holds.
         /// </summary>
         protected static BaseParser? ChooseComplete(BaseParser[]? parsers)
         {
             if (parsers is null) return null;
 
-            BaseParser? conditional = null;
+            // Usually only one alternative is complete, and then there's nothing to weigh.
+            BaseParser? only = null;
+            int complete = 0;
             foreach (BaseParser parser in parsers)
             {
                 if (parser.Status != ParserStatus.Complete) continue;
-                if (parser.Lookahead is null) return parser;
-                conditional ??= parser;
+                only = parser;
+                if (++complete > 1) break;
             }
-            return conditional;
+            if (complete <= 1) return only;
+
+            BaseParser? best = null;
+            int bestCost = 0;
+            foreach (BaseParser parser in parsers)
+            {
+                if (parser.Status != ParserStatus.Complete) continue;
+                int cost = parser.Cost;
+                if (best is null || cost < bestCost || cost == bestCost && best.Lookahead is not null && parser.Lookahead is null)
+                {
+                    best = parser;
+                    bestCost = cost;
+                }
+            }
+            return best;
         }
         protected abstract void Write(char character);
         protected abstract ParserStatus DetermineStatus();
@@ -93,6 +110,9 @@ namespace Mellow.Compilers.Parsers
                 children[i].Prepare(context);
         }
 
+        /// <summary>Called with each character this parser is written, before <see cref="Write(char)"/>, for parsers that need its position.</summary>
+        protected virtual void Locate(ParserContext context) { }
+
         public void Write(ParserContext context)
         {
             if (context.Index == writeIndex) 
@@ -105,6 +125,7 @@ namespace Mellow.Compilers.Parsers
             Status = ParserStatus.Valid;
             //indent++;
             writeIndex = context.Index;
+            Locate(context);
             Write(context.Character);
             BaseParser[] children = Children;
             for (int i = 0; i < children.Length; i++)
@@ -171,6 +192,42 @@ namespace Mellow.Compilers.Parsers
         }
 
         protected virtual Rule? DetermineLookahead() => null;
+
+        private int costIndex = -1;
+        private int cost;
+        private bool computingCost;
+
+        /// <summary>
+        /// While <see cref="Status"/> is Complete: the total cost of the rules in the alternative <see cref="Read"/> would
+        /// return (see <see cref="NonterminalAttribute.Cost"/>). Worked out at most once per character, as
+        /// <see cref="Lookahead"/> is, and a cycle back to a parser already being asked counts as costing nothing.
+        /// </summary>
+        public int Cost
+        {
+            get
+            {
+                if (CostsNothing) return 0;
+                if (costIndex == writeIndex) return cost;
+                if (computingCost) return 0;
+
+                computingCost = true;
+                try
+                {
+                    cost = DetermineCost();
+                    costIndex = writeIndex;
+                }
+                finally
+                {
+                    computingCost = false;
+                }
+                return cost;
+            }
+        }
+
+        protected virtual int DetermineCost() => 0;
+
+        /// <summary>Set by parsers that can never cost anything, such as tokens, so asking their cost is free.</summary>
+        protected bool CostsNothing { get; init; }
 
         internal void ResetStatus() => Status = ParserStatus.Invalid;
 

@@ -144,7 +144,7 @@ namespace Mellow.Script.Values
         /// <summary><c>{value, done}</c>, as <c>next()</c>, <c>return()</c> and <c>throw()</c> give.</summary>
         internal static ObjectValue Result(IValue value, bool done)
         {
-            ObjectValue result = new ObjectValue(UndefinedValue.Instance);
+            ObjectValue result = Realm.NewObject();
             result[new StringValue("value")] = value;
             result[new StringValue("done")] = BooleanValue.From(done);
             return result;

@@ -22,6 +22,7 @@ namespace Mellow.Compilers.Parsers
 
         public TokenParser(ITokenBuilder tokenBuilder, int index, int line, int column, IMatcher matcher, Rule? lookahead = null)
         {
+            CostsNothing = true;
             this.tokenBuilder = tokenBuilder;
             this.index = index;
             this.line = line;

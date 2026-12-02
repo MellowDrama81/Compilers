@@ -21,6 +21,29 @@ namespace Mellow.Compilers.Parsers
         public abstract string? Literal { get; }
         public abstract Type? PatternType { get; }
         public abstract TypeSet Ignore { get; }
+        /// <summary>
+        /// <paramref name="paths"/> without duplicates by <paramref name="key"/>: of each set of duplicates, the one with
+        /// the lowest <paramref name="cost"/> (the first, if they cost the same), in the first one's place.
+        /// </summary>
+        protected static List<T> KeepCheapest<T, TKey>(IEnumerable<T> paths, Func<T, TKey> key, Func<T, int> cost) where TKey : notnull
+        {
+            List<T> result = new List<T>();
+            Dictionary<TKey, int> seen = new Dictionary<TKey, int>();
+            foreach (T path in paths)
+            {
+                TKey pathKey = key(path);
+                if (seen.TryGetValue(pathKey, out int index))
+                {
+                    if (cost(path) < cost(result[index])) result[index] = path;
+                }
+                else
+                {
+                    seen.Add(pathKey, result.Count);
+                    result.Add(path);
+                }
+            }
+            return result;
+        }
 
 
         public static MultipleParser Create(
@@ -102,9 +125,9 @@ namespace Mellow.Compilers.Parsers
         }
 
         private IEnumerable<PrefixedParser> GetParsers(IEnumerable<PrefixedParser> parsers, ParserContext context)
-            => parsers.SelectMany(parser => parser.GetNextGeneration(context))
-                // Paths that reach the same child parser in the same role have identical futures; keep the first (see ConstructorParser).
-                .DistinctBy(parser => (parser.GetType(), parser.Parser, parser.Guard));
+            => KeepCheapest(parsers.SelectMany(parser => parser.GetNextGeneration(context)),
+                // Paths that reach the same child parser in the same role have identical futures; keep the cheapest (see ConstructorParser).
+                parser => (parser.GetType(), parser.Parser, parser.Guard), parser => parser.PrefixCost);
 
         protected override void Write(char character)
         {
@@ -146,10 +169,13 @@ namespace Mellow.Compilers.Parsers
 
         private PrefixedParser? Chosen =>
             parsers?.Where(parser => parser.Status == ParserStatus.Complete)
-                .OrderBy(parser => parser.Parser.Lookahead is null ? 0 : 1)
+                .OrderBy(parser => parser.PathCost)
+                .ThenBy(parser => parser.Parser.Lookahead is null ? 0 : 1)
                 .FirstOrDefault();
 
         protected override Rule? DetermineLookahead() => Chosen?.Parser.Lookahead;
+
+        protected override int DetermineCost() => Chosen?.PathCost ?? 0;
 
         private BaseParser CreateIgnoreParser(ParserContext context) => context.GetIgnoreParser(Ignore);
         private BaseParser CreateItemParser(ParserContext context) => context.GetParser(Literal, PatternType, null, ItemType, Ignore);
@@ -175,6 +201,12 @@ namespace Mellow.Compilers.Parsers
 
             public ParserStatus Status => Dead ? ParserStatus.Invalid : Parser.Status;
 
+            /// <summary>What the items before this one cost (see <see cref="NonterminalAttribute.Cost"/>).</summary>
+            public int PrefixCost { get; set; }
+
+            /// <summary>The cost including this item, once it's complete.</summary>
+            public virtual int PathCost => PrefixCost;
+
             public abstract IChain<Item> Read();
 
             protected abstract IEnumerable<PrefixedParser> GetNext(ParserContext context);
@@ -187,8 +219,13 @@ namespace Mellow.Compilers.Parsers
                     case ParserStatus.Complete:
                         // If the completion depends on the next character (a keyword), so do the paths that follow it.
                         Rule? guard = Parser.Lookahead;
+                        int cost = PathCost;
                         PrefixedParser[] next = GetNext(context).ToArray();
-                        foreach (PrefixedParser path in next) path.Guard = guard;
+                        foreach (PrefixedParser path in next)
+                        {
+                            path.Guard = guard;
+                            path.PrefixCost = cost;
+                        }
                         return next.Prepend(this);
                     default:
                         return this.Yield();
@@ -216,6 +253,8 @@ namespace Mellow.Compilers.Parsers
             }
 
             public override IChain<Item> Read() => new PrefixChain<Item>(Prefix, (Item)Parser.Read());
+
+            public override int PathCost => PrefixCost + Parser.Cost;
 
             protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
             {
@@ -289,8 +328,8 @@ namespace Mellow.Compilers.Parsers
         }
 
         private IEnumerable<PrefixedParser> GetParsers(IEnumerable<PrefixedParser> parsers, ParserContext context)
-            => parsers.SelectMany(parser => parser.GetNextGeneration(context))
-                .DistinctBy(parser => (parser.GetType(), parser.Parser, parser.End, parser.Guard));
+            => KeepCheapest(parsers.SelectMany(parser => parser.GetNextGeneration(context)),
+                parser => (parser.GetType(), parser.Parser, parser.End, parser.Guard), parser => parser.PrefixCost);
 
         protected override void Write(char character)
         {
@@ -332,10 +371,13 @@ namespace Mellow.Compilers.Parsers
 
         private PrefixedParser? Chosen =>
             parsers?.Where(parser => parser.EnumerableComplete)
-                .OrderBy(parser => parser.Parser.Lookahead is null ? 0 : 1)
+                .OrderBy(parser => parser.PathCost)
+                .ThenBy(parser => parser.Parser.Lookahead is null ? 0 : 1)
                 .FirstOrDefault();
 
         protected override Rule? DetermineLookahead() => Chosen?.Parser.Lookahead;
+
+        protected override int DetermineCost() => Chosen?.PathCost ?? 0;
 
         private BaseParser CreateIgnoreParser(ParserContext context) => context.GetIgnoreParser(Ignore);
         private BaseParser CreateSeparatorParser(ParserContext context) => context.GetParser(SeparatorLiteral, null, null, SeparatorType, Ignore);
@@ -368,6 +410,12 @@ namespace Mellow.Compilers.Parsers
 
             public bool EnumerableComplete => End && Status == ParserStatus.Complete;
 
+            /// <summary>What the items and separators before this one cost (see <see cref="NonterminalAttribute.Cost"/>).</summary>
+            public int PrefixCost { get; set; }
+
+            /// <summary>The cost including this item or separator, once it's complete.</summary>
+            public virtual int PathCost => PrefixCost;
+
             public abstract IChain<Item> ReadItems();
             public abstract IChain<Separator> ReadSeparators();
 
@@ -381,8 +429,13 @@ namespace Mellow.Compilers.Parsers
                     case ParserStatus.Complete:
                         // If the completion depends on the next character (a keyword), so do the paths that follow it.
                         Rule? guard = Parser.Lookahead;
+                        int cost = PathCost;
                         PrefixedParser[] next = GetNext(context).ToArray();
-                        foreach (PrefixedParser path in next) path.Guard = guard;
+                        foreach (PrefixedParser path in next)
+                        {
+                            path.Guard = guard;
+                            path.PrefixCost = cost;
+                        }
                         return next.Prepend(this);
                     default:
                         return this.Yield();
@@ -435,6 +488,8 @@ namespace Mellow.Compilers.Parsers
             public override IChain<Item> ReadItems() => PrefixItems;
             public override IChain<Separator> ReadSeparators() => new PrefixChain<Separator>(PrefixSeparators, (Separator)Parser.Read());
 
+            public override int PathCost => PrefixCost + Parser.Cost;
+
             protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
             {
                 if (Parent.Ignore.Count > 0) yield return new BeforeItemParser(Parent, ReadItems(), ReadSeparators(), context, false);
@@ -451,6 +506,8 @@ namespace Mellow.Compilers.Parsers
 
             public override IChain<Item> ReadItems() => new PrefixChain<Item>(PrefixItems, (Item)Parser.Read());
             public override IChain<Separator> ReadSeparators() => PrefixSeparators;
+
+            public override int PathCost => PrefixCost + Parser.Cost;
 
             protected override IEnumerable<PrefixedParser> GetNext(ParserContext context)
             {

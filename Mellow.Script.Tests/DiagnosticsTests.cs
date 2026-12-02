@@ -12,12 +12,12 @@ namespace Mellow.Script.Tests
         [Theory]
         [InlineData("{ var x = ; }", "Not complete: unexpected ';' at line 1, column 11", 10)]
         [InlineData("{\n  var a = 1;\n  a +* 2;\n}", "Not complete: unexpected '*' at line 3, column 6", 20)]
-        [InlineData("{ return 1 }", "Not complete: unexpected '}' at line 1, column 12", 11)]
+        [InlineData("{ return 1 2 }", "Not complete: unexpected '2' at line 1, column 12", 11)]
         [InlineData("{ var s = \"unfinished; }", "Not complete: unexpected end of input at line 1, column 25", 24)]
         [InlineData("{ if (x) {", "Not complete: unexpected end of input at line 1, column 11", 10)]
         [InlineData("{ var 1x = 2; }", "Not complete: unexpected '1' at line 1, column 7", 6)]
         [InlineData("{ f(a b); }", "Not complete: unexpected 'b' at line 1, column 7", 6)]
-        [InlineData("{ x = 'ab'; }", "Not complete: unexpected 'b' at line 1, column 9", 8)]
+        [InlineData("{ x = 'ab; }", "Not complete: unexpected end of input at line 1, column 13", 12)]
         public void SyntaxErrorsSayWhere(string source, string message, int index)
         {
             ParseException exception = Assert.Throws<ParseException>(() => Interpreter.Parse(source));

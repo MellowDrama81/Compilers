@@ -183,7 +183,8 @@ namespace Mellow.Script.Tests
             IValue result = RunWith(
                 "{ return [v.Describe(1), v.Describe(1.5), v.Describe(\"abc\"[0]), v.Describe(true), v.Describe(\"s\"), v.Describe(null), v.Describe(v)]; }",
                 "v", new Values());
-            Assert.Equal("[\"Int64\", \"Double\", \"Char\", \"Boolean\", \"String\", \"null\", \"Values\"]", result.ToString());
+            // Indexing a string gives a one-character string, as in JavaScript, so it reaches .NET as a string.
+            Assert.Equal("[\"Int64\", \"Double\", \"String\", \"Boolean\", \"String\", \"null\", \"Values\"]", result.ToString());
         }
 
         [Fact]

@@ -90,7 +90,17 @@ namespace Mellow.Script.Builtins
             Method("join", (list, args) =>
             {
                 string separator = Arguments.Text(args, 0, ",");
-                return new StringValue(string.Join(separator, list.Items.Select(JoinText)));
+                // A list being joined joins as nothing where it contains itself, as in JavaScript.
+                joining ??= new HashSet<IValue>(ReferenceEqualityComparer.Instance);
+                if (!joining.Add(list)) return new StringValue("");
+                try
+                {
+                    return new StringValue(string.Join(separator, list.Items.ToArray().Select(JoinText)));
+                }
+                finally
+                {
+                    joining.Remove(list);
+                }
             }),
 
             // Iteration. Callbacks receive (element, index, list).
@@ -192,12 +202,11 @@ namespace Mellow.Script.Builtins
             return result < 0 ? -1 : result > 0 ? 1 : 0;
         };
 
-        private static string JoinText(IValue value) => value switch
-        {
-            NullValue or UndefinedValue => "",
-            StringValue stringValue => stringValue.Value,
-            BooleanValue booleanValue => booleanValue.Value ? "true" : "false",
-            _ => value.ToString() ?? "",
-        };
+        /// <summary>The lists being joined on this thread, so a list that contains itself joins as empty there, as in JavaScript.</summary>
+        [ThreadStatic]
+        private static HashSet<IValue>? joining;
+
+        /// <summary>An item as <c>join</c> writes it: <c>null</c> and <c>undefined</c> as nothing, anything else as text, so a nested list's items are joined too.</summary>
+        private static string JoinText(IValue value) => value is NullValue or UndefinedValue ? "" : value.AsString();
     }
 }

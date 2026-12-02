@@ -89,7 +89,7 @@ namespace Mellow.Script.Tests
             ("{ var dox = 0; dox += 1; while (false); return dox; }", "1"),
             ("{ var done = 1; var dot = 2; var double = 3; return done + dot + double; }", "6"),
             ("{ var do = 1; }", "ERROR Not complete"),
-            ("{ do { } while (false) }", "ERROR Not complete"),
+            ("{ do { } while (false) }", "none"),
             ("{ do { } }", "ERROR Not complete"),
         };
 

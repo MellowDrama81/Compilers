@@ -48,6 +48,27 @@ namespace Mellow.Script
     /// </summary>
     public class ClassExpression : IFactor, INamedDefinition
     {
+        /// <summary>
+        /// <c>class Name { ... }</c> as a value. At the start of a statement the same text is a declaration, which costs
+        /// less and so wins. The name is in scope inside the class only.
+        /// </summary>
+        [Nonterminal(Cost = 1)]
+        public ClassExpression([Keyword("class")] Token keyword, Token<Patterns.Identifier> name, ClassBody body)
+        {
+            Definition = new ClassDefinition(null, body);
+            OwnName = name.Value;
+        }
+
+        [Nonterminal(Cost = 1)]
+        public ClassExpression([Keyword("class")] Token keyword, Token<Patterns.Identifier> name, ClassHeritage heritage, ClassBody body)
+        {
+            Definition = new ClassDefinition(heritage, body);
+            OwnName = name.Value;
+        }
+
+        /// <summary>The name written after <c>class</c>, or null for an anonymous class.</summary>
+        public string? OwnName { get; }
+
         [Nonterminal]
         public ClassExpression([Keyword("class")] Token keyword, ClassBody body)
         {
@@ -62,9 +83,9 @@ namespace Mellow.Script
 
         internal ClassDefinition Definition { get; }
 
-        public IValue Resolve(Context context) => Definition.Create(context, "");
+        public IValue Resolve(Context context) => Definition.Create(context, OwnName ?? "");
 
-        public IValue Resolve(Context context, string name) => Definition.Create(context, name);
+        public IValue Resolve(Context context, string name) => Definition.Create(context, OwnName ?? name);
 
         public override string ToString() => $"class {Definition}";
     }
@@ -136,14 +157,14 @@ namespace Mellow.Script
     public class FieldDefinition : IClassElement
     {
         [Nonterminal]
-        public FieldDefinition(PropertyName name, [Literal("=")] Token equals, IResolvable value, [Literal(";")] Token end)
+        public FieldDefinition(PropertyName name, [Literal("=")] Token equals, IResolvable value, StatementEnd end)
         {
             Name = name;
             Value = value;
         }
 
         [Nonterminal]
-        public FieldDefinition(PropertyName name, [Literal(";")] Token end)
+        public FieldDefinition(PropertyName name, StatementEnd end)
         {
             Name = name;
         }
@@ -198,7 +219,7 @@ namespace Mellow.Script
                 throw new ScriptException(new ErrorValue("SyntaxError", "A class constructor can't be a generator or async method"));
 
             IConstructor? parent = null;
-            IValue parentPrototype = UndefinedValue.Instance;
+            IValue parentPrototype = Realm.Current.ObjectPrototype;
             if (Heritage is not null)
             {
                 IValue parentValue = Heritage.Parent.Resolve(context);

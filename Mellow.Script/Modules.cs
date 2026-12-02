@@ -185,11 +185,11 @@ namespace Mellow.Script
     public class ImportDeclaration : IClosedBlock, IHoistedStatement
     {
         [Nonterminal]
-        public ImportDeclaration([Keyword("import")] Token keyword, StringConstant specifier, [Literal(";")] Token end)
+        public ImportDeclaration([Keyword("import")] Token keyword, StringConstant specifier, StatementEnd end)
             : this(null, specifier) { }
 
         [Nonterminal]
-        public ImportDeclaration([Keyword("import")] Token keyword, ImportClause clause, [Keyword("from")] Token from, StringConstant specifier, [Literal(";")] Token end)
+        public ImportDeclaration([Keyword("import")] Token keyword, ImportClause clause, [Keyword("from")] Token from, StringConstant specifier, StatementEnd end)
             : this(clause, specifier) { }
 
         private ImportDeclaration(ImportClause? clause, StringConstant specifier)
@@ -340,7 +340,7 @@ namespace Mellow.Script
     public class ExportDeclaration : IClosedBlock, IHoistedStatement
     {
         [Nonterminal]
-        public ExportDeclaration([Keyword("export")] Token keyword, VariableDeclaration declaration, [Literal(";")] Token end)
+        public ExportDeclaration([Keyword("export")] Token keyword, VariableDeclaration declaration, StatementEnd end)
         {
             Declaration = declaration;
         }
@@ -404,7 +404,7 @@ namespace Mellow.Script
     public class ExportDefault : IClosedBlock, IHoistedStatement
     {
         [Nonterminal]
-        public ExportDefault([Keyword("export")] Token keyword, [Keyword("default")] Token defaultKeyword, IResolvable value, [Literal(";")] Token end)
+        public ExportDefault([Keyword("export")] Token keyword, [Keyword("default")] Token defaultKeyword, IResolvable value, StatementEnd end)
         {
             Value = value;
         }
@@ -470,13 +470,13 @@ namespace Mellow.Script
     public class ExportList : IClosedBlock
     {
         [Nonterminal]
-        public ExportList([Keyword("export")] Token keyword, ExportSpecifiers specifiers, [Literal(";")] Token end)
+        public ExportList([Keyword("export")] Token keyword, ExportSpecifiers specifiers, StatementEnd end)
         {
             Specifiers = specifiers.Items;
         }
 
         [Nonterminal]
-        public ExportList([Keyword("export")] Token keyword, ExportSpecifiers specifiers, [Keyword("from")] Token from, StringConstant specifier, [Literal(";")] Token end)
+        public ExportList([Keyword("export")] Token keyword, ExportSpecifiers specifiers, [Keyword("from")] Token from, StringConstant specifier, StatementEnd end)
         {
             Specifiers = specifiers.Items;
             From = Modules.Text(specifier);
@@ -551,13 +551,13 @@ namespace Mellow.Script
     public class ExportAll : IClosedBlock
     {
         [Nonterminal]
-        public ExportAll([Keyword("export")] Token keyword, [Literal("*")] Token star, [Keyword("from")] Token from, StringConstant specifier, [Literal(";")] Token end)
+        public ExportAll([Keyword("export")] Token keyword, [Literal("*")] Token star, [Keyword("from")] Token from, StringConstant specifier, StatementEnd end)
         {
             From = Modules.Text(specifier);
         }
 
         [Nonterminal]
-        public ExportAll([Keyword("export")] Token keyword, [Literal("*")] Token star, [Keyword("as")] Token asKeyword, Token<Patterns.IdentifierName> name, [Keyword("from")] Token from, StringConstant specifier, [Literal(";")] Token end)
+        public ExportAll([Keyword("export")] Token keyword, [Literal("*")] Token star, [Keyword("as")] Token asKeyword, Token<Patterns.IdentifierName> name, [Keyword("from")] Token from, StringConstant specifier, StatementEnd end)
         {
             From = Modules.Text(specifier);
             Name = name.Value;

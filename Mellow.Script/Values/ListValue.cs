@@ -42,7 +42,6 @@ namespace Mellow.Script.Values
         { 
             get
             {                
-                if (key == SymbolValue.Iterator) return Iteration.IteratorMethod;
                 if(key is StringValue stringKey)
                 {
                     switch (stringKey.Value)
@@ -53,8 +52,10 @@ namespace Mellow.Script.Values
 
                     if (Extra is not null && Extra.TryGetValue(stringKey.Value, out IValue? extra)) return extra;
 
-                    return Builtins.ArrayMethods.Get(stringKey.Value);
+                    // The methods are on Array.prototype, which scripts can add to (see Realm).
+                    return Realm.Current.ArrayPrototype.Get(key, this);
                 }
+                if (key is SymbolValue) return Realm.Current.ArrayPrototype.Get(key, this);
                 else if (key is IntegerValue integerKey)
                 {
                     return this[(int)integerKey.Value];

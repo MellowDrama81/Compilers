@@ -111,7 +111,7 @@ namespace Mellow.Script.Builtins
                     Member("revocable", args =>
                     {
                         ProxyValue proxy = Create(args);
-                        ObjectValue result = new ObjectValue(UndefinedValue.Instance);
+                        ObjectValue result = Realm.NewObject();
                         result[new StringValue("proxy")] = proxy;
                         result[new StringValue("revoke")] = new NativeFunction("revoke", (thisValue, revokeArgs) => { proxy.Revoke(); return UndefinedValue.Instance; });
                         return result;

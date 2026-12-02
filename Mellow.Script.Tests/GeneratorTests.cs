@@ -127,7 +127,6 @@ namespace Mellow.Script.Tests
         {
             "var yield = 1;",
             "var await = 1;",
-            "function *() {}",
             "function* g() { yield* ; }",
         };
 

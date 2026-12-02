@@ -249,7 +249,7 @@ namespace Mellow.Script.Coroutines
         /// <summary>See <see cref="ObjectInitialiser.Resolve"/>.</summary>
         private static IEnumerable<Suspension> EvaluateObject(ObjectInitialiser initialiser, Context context, Slot<IValue> result)
         {
-            ObjectValue obj = new ObjectValue(UndefinedValue.Instance);
+            ObjectValue obj = Realm.NewObject();
             Slot<IValue> key = new Slot<IValue>(UndefinedValue.Instance), value = new Slot<IValue>(UndefinedValue.Instance);
             foreach (PropertyDefinition property in initialiser.Properties)
             {

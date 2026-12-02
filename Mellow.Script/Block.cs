@@ -22,8 +22,24 @@ namespace Mellow.Script
             Right = right;
         }
 
-        public Token Left { get; }
-        public Token Right { get; }
+        /// <summary><c>{ a(); return b }</c>: the last statement needs no <c>;</c> before the <c>}</c>, as in JavaScript.</summary>
+        [Nonterminal]
+        public Block([Literal("{")] Token left, IEnumerable<IBlock> children, FinalStatement last, [Literal("}")] Token right)
+            : this(left, children.Append(last.Statement), right) { }
+
+        [Nonterminal]
+        public Block([Literal("{")] Token left, FinalStatement last, [Literal("}")] Token right)
+            : this(left, new IBlock[] { last.Statement }, right) { }
+
+        /// <summary>A program's statements, which aren't in braces (see <see cref="Script"/>).</summary>
+        internal Block(IEnumerable<IBlock> children)
+        {
+            Children = children.ToArray().AsReadOnly();
+        }
+
+        /// <summary>The braces, or null for a program written without them.</summary>
+        public Token? Left { get; }
+        public Token? Right { get; }
         public IReadOnlyCollection<IBlock> Children { get; }
 
         /// <summary>The <c>let</c>, <c>const</c> and <c>class</c> names declared directly in this block, worked out on first use.</summary>
@@ -75,6 +91,7 @@ namespace Mellow.Script
         private void RunProgram(Context context)
         {
             using IDisposable loop = EventLoop.Begin();
+            using IDisposable realm = Realm.Begin();
             int depth = CallStack.Depth;
             try
             {

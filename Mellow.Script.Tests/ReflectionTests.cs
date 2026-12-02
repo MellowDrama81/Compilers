@@ -33,7 +33,7 @@ namespace Mellow.Script.Tests
 
             // Function proxies
             ("{ var p = new Proxy((a, b) => a + b, {apply(target, thisArg, args) { return target(...args) * 10; }}); return p(1, 2); }", "30"),
-            ("{ var log = []; var p = new Proxy(function(x) { return x; }, {apply(target, thisArg, args) { log.push(args.length); return target.apply ? 0 : args[0]; }}); return [p(7), log]; }", "[7, [1]]"),
+            ("{ var log = []; var p = new Proxy(function(x) { return x; }, {apply(target, thisArg, args) { log.push(args.length); return target.apply(thisArg, args); }}); return [p(7), log]; }", "[7, [1]]"),
             ("{ class Point { constructor(x) { this.x = x; } } var P = new Proxy(Point, {construct(target, args) { return new target(args[0] * 2); }}); return new P(4); }", "Point {x: 8}"),
             ("{ class Point { constructor(x) { this.x = x; } } var P = new Proxy(Point, {}); var p = new P(1); return [p, p instanceof Point]; }", "[Point {x: 1}, true]"),
             ("{ var P = new Proxy(function() {}, {construct() { return 1; }}); new P(); }", "ERROR The proxy's 'construct' trap must return an object"),
@@ -51,7 +51,7 @@ namespace Mellow.Script.Tests
             ("{ return Reflect.apply(Math.max, null, [1, 5, 3]); }", "5"),
             ("{ class A { constructor(x) { this.x = x; } } return Reflect.construct(A, [2]); }", "A {x: 2}"),
             ("{ class A {} class B extends A {} var b = Reflect.construct(A, [], B); return [b instanceof B, b instanceof A]; }", "[true, true]"),
-            ("{ var proto = {}; var o = {}; return [Reflect.setPrototypeOf(o, proto), Reflect.getPrototypeOf(o) === proto, Reflect.getPrototypeOf({})]; }", "[true, true, null]"),
+            ("{ var proto = {}; var o = {}; return [Reflect.setPrototypeOf(o, proto), Reflect.getPrototypeOf(o) === proto, Reflect.getPrototypeOf({}) === Object.prototype]; }", "[true, true, true]"),
             ("{ var o = {}; Reflect.preventExtensions(o); return [Reflect.isExtensible(o), Reflect.getOwnPropertyDescriptor({a: 1}, \"a\").value]; }", "[false, 1]"),
             ("{ var o = {get double() { return this.n * 2; }, n: 1}; return Reflect.get(o, \"double\", {n: 5}); }", "10"),
             ("{ Reflect.get(1, \"a\"); }", "ERROR Reflect.get called on non-object"),

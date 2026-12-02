@@ -143,8 +143,8 @@ namespace Mellow.Script.Tests
             ("{ return {} instanceof {}; }", "ERROR Right-hand side of 'instanceof' is not callable: {}"),
             ("{ function F() {} var o = Object.create(F.prototype); return o instanceof F; }", "true"),
             ("{ class A {} return Object.getPrototypeOf(new A()) === A.prototype; }", "true"),
-            ("{ return [Object.getPrototypeOf({}), Object.getPrototypeOf(Object.create(null))]; }", "[null, null]"),
-            ("{ return 1 instanceof Object; }", "ERROR Right-hand side of 'instanceof' is not callable: [Object]"),
+            ("{ return [Object.getPrototypeOf({}) === Object.prototype, Object.getPrototypeOf(Object.create(null))]; }", "[true, null]"),
+            ("{ return [1 instanceof Object, {} instanceof Object, [] instanceof Object, Object.create(null) instanceof Object]; }", "[false, true, true, false]"),
             ("{ class A {} var a = new A(); return a instanceof A && !(a instanceof Map) ? \"ok\" : \"no\"; }", "ok"),
 
             // The examples in the README
@@ -182,7 +182,6 @@ namespace Mellow.Script.Tests
 
         private static readonly string[] invalid =
         {
-            "class {}",
             "class A extends {}",
             "class A { x = 1 }",
             "class A { static static m() {} }",

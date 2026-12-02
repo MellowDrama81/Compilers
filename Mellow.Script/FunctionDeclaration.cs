@@ -59,11 +59,11 @@ namespace Mellow.Script
     public class AsyncFunctionDeclaration : FunctionDeclaration
     {
         [Nonterminal]
-        public AsyncFunctionDeclaration([Keyword("async")] Token async, [Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+        public AsyncFunctionDeclaration([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
             : base(keyword, name, parameters, body, FunctionMode.Async) { }
 
         [Nonterminal]
-        public AsyncFunctionDeclaration([Keyword("async")] Token async, [Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+        public AsyncFunctionDeclaration([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
             : base(keyword, name, Parameters.None, body, FunctionMode.Async) { }
     }
 }

@@ -9,7 +9,7 @@ namespace Mellow.Script.ControlFlow
     public class Throw : IExecutable
     {
         [Nonterminal]
-        public Throw([Keyword("throw")] Token keyword, IExpression value)
+        public Throw([Keyword("throw")] Token keyword, [SameLine] IExpression value)
         {
             Keyword = keyword;
             Value = value;

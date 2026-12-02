@@ -20,6 +20,9 @@ namespace Mellow.Compilers
         private char previous = '\0';
         private int line = 1, column = 1;
 
+        /// <summary>The line of the last character written that isn't whitespace, for <see cref="SameLineAttribute"/>.</summary>
+        private int previousLine;
+
         /// <summary>Where the input stops being valid, once it has: every parse path died at this character.</summary>
         private ParseException? failure;
 
@@ -44,7 +47,7 @@ namespace Mellow.Compilers
             // Once every path has died, no more input can make it valid, so there's nothing to do.
             if (failure is not null) return;
 
-            ParserContext context = new ParserContext(matcherSource, count, line, column, value, previous);
+            ParserContext context = new ParserContext(matcherSource, count, line, column, value, previous, previousLine);
             previous = value;
             if (parser is null)
                 parser = context.GetTypeParser(typeof(T));
@@ -68,7 +71,11 @@ namespace Mellow.Compilers
             {
                 column++;
             }
-            if (!char.IsWhiteSpace(value)) end = (count, line, column);
+            if (!char.IsWhiteSpace(value))
+            {
+                end = (count, line, column);
+                previousLine = line;
+            }
         }
 
         public void Write(string source)

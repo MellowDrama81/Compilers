@@ -31,11 +31,12 @@ namespace Mellow.Script.Operators
 
         public static IValue Add(IValue left, IValue right)
         {
-            if (left is StringValue || right is StringValue || left is CharacterValue || right is CharacterValue || left is DateValue || right is DateValue)
-                return new StringValue(left.AsString() + right.AsString());
+            // As in JavaScript, objects become primitives first: [1, 2] + "" is "1,2", a date is its text, and an object
+            // with a valueOf method can be added as a number.
+            left = Conversions.ToPrimitive(left, PrimitiveHint.Default);
+            right = Conversions.ToPrimitive(right, PrimitiveHint.Default);
 
-            // Lists, objects and functions join as text too, as in JavaScript.
-            if (left is ListValue or ObjectValue or IFunction || right is ListValue or ObjectValue or IFunction)
+            if (left is StringValue || right is StringValue || left is CharacterValue || right is CharacterValue)
                 return new StringValue(left.AsString() + right.AsString());
 
             return BigIntOperations.Binary(left, right, (a, b) => a + b)
@@ -180,10 +181,16 @@ namespace Mellow.Script.Operators
         /// <summary><c>value instanceof type</c>: see <see cref="InstanceOf"/>.</summary>
         public static bool InstanceOf(IValue value, IValue type)
         {
+            // A class or object can decide for itself with a [Symbol.hasInstance] method.
+            if (type is ObjectValue or FunctionValue && type[SymbolValue.HasInstance] is IFunction custom)
+                return custom.Call(type, new[] { value }).AsBool();
+
             switch (type)
             {
                 case NativeFunction native:
                     return native.InstanceTest?.Invoke(value) ?? false;
+                case BoundFunction bound:
+                    return InstanceOf(value, bound.Target);
                 case FunctionValue function:
                     if (function.PrototypeObject is not ObjectValue prototype)
                         throw new ScriptException(new ErrorValue("TypeError", $"{function.Describe()} has no prototype, so it can't be used with instanceof"));
@@ -330,29 +337,18 @@ namespace Mellow.Script.Operators
             if (leftKind == Kind.Number && rightKind == Kind.String) return StrictlyEquals(left, ToArithmetic(right));
             if (leftKind == Kind.String && rightKind == Kind.Number) return StrictlyEquals(ToArithmetic(left), right);
 
-            if (leftKind == Kind.Object && rightKind is Kind.Number or Kind.String) return LooselyEquals(ToPrimitive(left), right);
-            if (rightKind == Kind.Object && leftKind is Kind.Number or Kind.String) return LooselyEquals(left, ToPrimitive(right));
+            if (leftKind == Kind.Object && rightKind is Kind.Number or Kind.String) return LooselyEquals(Conversions.ToPrimitive(left, PrimitiveHint.Default), right);
+            if (rightKind == Kind.Object && leftKind is Kind.Number or Kind.String) return LooselyEquals(left, Conversions.ToPrimitive(right, PrimitiveHint.Default));
 
             return false;
         }
 
-        /// <summary>
-        /// An object as text for <c>==</c>, as JavaScript's ToPrimitive gives it: a list's elements joined with commas
-        /// (<c>null</c> and <c>undefined</c> as empty), a plain object as <c>[object Object]</c>, and anything else
-        /// (dates, errors, regular expressions) as its <c>toString()</c>.
-        /// </summary>
-        private static StringValue ToPrimitive(IValue value) => value switch
-        {
-            ListValue list => new StringValue(string.Join(",", list.Items.Select(item => item is NullValue or UndefinedValue ? "" : ToPrimitiveText(item)))),
-            ObjectValue => new StringValue("[object Object]"),
-            External.ObjectWrapper wrapper => new StringValue(wrapper.Instance.ToString() ?? ""),
-            _ => new StringValue(value.AsString()),
-        };
-
-        private static string ToPrimitiveText(IValue value) => KindOf(Normalise(value)) == Kind.Object ? ToPrimitive(value).Value : Normalise(value).AsString();
-
         internal static int Compare(IValue left, IValue right)
         {
+            // Objects become primitives first, numbers if they can: an object with valueOf compares by it.
+            left = Conversions.ToPrimitive(left, PrimitiveHint.Number);
+            right = Conversions.ToPrimitive(right, PrimitiveHint.Number);
+
             // Characters compare as one-character strings, so 'a' < "b", as they do for ==.
             left = Normalise(left);
             right = Normalise(right);
@@ -390,6 +386,9 @@ namespace Mellow.Script.Operators
             CharacterValue character => FromDouble(StringToNumber(character.Value.ToString())),
             // As in JavaScript, a BigInt never quietly becomes a number: 1n + 1 and Math.abs(1n) are errors.
             BigIntValue => throw new ScriptException(new ErrorValue("TypeError", "Cannot convert a BigInt value to a number")),
+            SymbolValue => throw new ScriptException(new ErrorValue("TypeError", "Cannot convert a Symbol value to a number")),
+            // An object becomes a primitive first: +[] is 0, +[5] is 5, and valueOf() can give a number.
+            _ when PropertyAccess.IsObject(value) => ToArithmetic(Conversions.ToPrimitive(value, PrimitiveHint.Number)),
             _ => new NumberValue(double.NaN),
         };
 
@@ -552,16 +551,10 @@ namespace Mellow.Script.Operators
             if (value is SymbolValue)
                 throw new ScriptException(new ErrorValue("TypeError", "Cannot convert a Symbol value to a string"));
 
-            if (value is DateValue dateValue)
-                return dateValue.ToString();
-
-            // An object, or an error made by a class, can say how it converts to text with a toString method.
-            if (value is ObjectValue or ErrorValue { Prototype: ObjectValue }
-                && value[new StringValue("toString")] is FunctionValue toString)
-                return toString.Call(value, Array.Empty<IValue>()).AsString();
-
-            if (value is ErrorValue errorValue)
-                return errorValue.ToString();
+            // An object becomes text through its toString (or Symbol.toPrimitive, or valueOf), as in JavaScript: a list is
+            // its items joined with commas, a plain object "[object Object]", an error "Name: message".
+            if (PropertyAccess.IsObject(value))
+                return Conversions.ToPrimitive(value, PrimitiveHint.String).AsString();
 
             return value.ToString() ?? "";
         }

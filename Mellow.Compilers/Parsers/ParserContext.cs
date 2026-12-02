@@ -23,8 +23,9 @@ namespace Mellow.Compilers.Parsers
 
         /// <param name="line">The line of <paramref name="character"/>, counting from 1.</param>
         /// <param name="column">The column of <paramref name="character"/>, counting from 1.</param>
-        public ParserContext(MatcherSource matcherSource, int index, int line, int column, char character, char previous = '\0')
+        public ParserContext(MatcherSource matcherSource, int index, int line, int column, char character, char previous = '\0', int previousLine = 0)
         {
+            PreviousLine = previousLine;
             MatcherSource = matcherSource;
             Index = index;
             Line = line;
@@ -41,6 +42,9 @@ namespace Mellow.Compilers.Parsers
 
         /// <summary>The column of <see cref="Character"/>, counting from 1.</summary>
         public int Column { get; }
+
+        /// <summary>The line of the last character before this one that isn't whitespace, or 0 if there's none (see <see cref="SameLineAttribute"/>).</summary>
+        public int PreviousLine { get; }
         public char Character { get; }
 
         /// <summary>The character before <see cref="Character"/>, or <c>'\0'</c> at the start of the input.</summary>

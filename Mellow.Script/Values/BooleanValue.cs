@@ -21,6 +21,13 @@ namespace Mellow.Script.Values
 
         public static BooleanValue From(bool value) => value ? True : False;
 
+        /// <summary>The methods are on <c>Boolean.prototype</c> (see <see cref="Realm"/>).</summary>
+        public override IValue Get(string key)
+        {
+            IValue method = Realm.Current.BooleanPrototype.Get(new StringValue(key), this);
+            return method is UndefinedValue ? base.Get(key) : method;
+        }
+
         public bool Equals(BooleanValue? other) => other is not null && other.Value == this.Value;
         public override int HashCode => Value.GetHashCode();
         public override string ToString() => Value ? "true" : "false";

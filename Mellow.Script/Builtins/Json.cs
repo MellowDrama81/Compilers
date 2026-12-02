@@ -52,7 +52,7 @@ namespace Mellow.Script.Builtins
             switch (element.ValueKind)
             {
                 case JsonValueKind.Object:
-                    ObjectValue result = new ObjectValue(UndefinedValue.Instance);
+                    ObjectValue result = Realm.NewObject();
                     foreach (JsonProperty property in element.EnumerateObject())
                         result[new StringValue(property.Name)] = FromElement(property.Value);
                     return result;

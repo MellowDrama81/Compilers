@@ -24,6 +24,7 @@ The project targets **.NET 9** and has no dependencies.
 - [Ignoring whitespace](#ignoring-whitespace)
 - [Patterns (tokens)](#patterns-tokens)
 - [Precedence and associativity](#precedence-and-associativity)
+- [Ambiguity, costs and line breaks](#ambiguity-costs-and-line-breaks)
 - [How it works](#how-it-works)
 - [Limitations and gotchas](#limitations-and-gotchas)
 - [Source layout](#source-layout)
@@ -310,6 +311,32 @@ Precedence and associativity come from the **types** of the parameters:
 
 Left recursion (`Add` starting with `IExpression`) is fine, as the calculator example shows.
 
+## Ambiguity, costs and line breaks
+
+Grammars should usually be unambiguous: when input can be read more than one way, which reading wins is otherwise arbitrary. Some languages resolve an ambiguity with a preference instead, and `Cost` expresses that:
+
+```csharp
+public class StatementEnd
+{
+    [Nonterminal] public StatementEnd([Literal(";")] Token semicolon) { }
+
+    // A line break can end a statement too, but costs more, so it's only read that way when nothing cheaper fits.
+    [Nonterminal(Cost = 1)] public StatementEnd(Token<LineBreakPattern> lineBreak) { }
+}
+```
+
+- **The reading whose rules add up to the lowest cost wins.** A rule's cost counts once for each time the reading uses it; most rules cost 0. Between readings that cost the same, which wins is still arbitrary.
+- So a costly rule acts as a fallback. Mellow.Script uses this for JavaScript's semicolon insertion (above), and to prefer a function declaration to a named function expression where both fit.
+- Costs only affect which reading is chosen, not what's accepted: input the grammar accepts with a costly rule is still accepted.
+
+`[SameLine]` on a parameter says it must start on the line the previous parameter ended on, whatever the ignored text allows in between:
+
+```csharp
+[Nonterminal] public Return([Keyword("return")] Token keyword, [SameLine] IExpression value) { ... }
+```
+
+The check is on the parameter's first character that isn't whitespace, against the last character before it that isn't whitespace, so neither a rule's trailing whitespace nor its own leading whitespace can hide a line break. A comment counts as part of the line it's on.
+
 ## How it works
 
 A rough picture, useful when debugging:
@@ -320,20 +347,21 @@ A rough picture, useful when debugging:
 - A parser is only created if it can take the character in front of it (`FirstCharacters`): a rule can start with a character if a chain of first parameters, or something the rule ignores, leads to a token that accepts it. Most parsers would otherwise die on their first character; after an operand, for instance, every operator that could follow it starts a path. A parser that goes invalid is dropped from its parent for good.
 - Left recursion makes the parser graph cyclic, so after each character the statuses are **settled** as a least fixpoint (`ParserContext.SettleStatuses`). Every parser written for that character starts at `Invalid`, and statuses are raised until nothing changes. This keeps results independent of traversal order, and lets cycles with nothing real behind them die.
 - A completion can be **conditional** on the next character (`BaseParser.Lookahead`), as a `[Keyword]`'s is. The paths that follow it carry the condition as a guard, which is checked on their first character. A rule reports the condition of the alternative it would read, and prefers an unconditional one, so the value read always matches the guard.
-- When two paths through a rule reach the same cached child parser at the same point, only the first is kept. For example, whitespace after a statement could belong to the statement or to the enclosing block. This is how Earley-style parsers merge states, and it keeps the number of live parsers constant instead of doubling with each ambiguity.
+- When two paths through a rule reach the same cached child parser at the same point, only one is kept: the one that has cost less so far, or the first. For example, whitespace after a statement could belong to the statement or to the enclosing block. This is how Earley-style parsers merge states, and it keeps the number of live parsers constant instead of doubling with each ambiguity.
+- Each parser can report the **cost** of the alternative it would read (`BaseParser.Cost`), worked out at most once per character, as its lookahead is. A path records what it has cost so far when it moves on to its next parameter, since the child it read keeps changing afterwards.
 - Reflection results (implementations of each type, constructors, parameter attributes) are cached in thread-safe caches. Loading an assembly clears the implementation cache.
 - Patterns compile to immutable **matchers** (`Mellow.Compilers.Matchers`). Each character produces a new matcher state, much like stepping a non-deterministic automaton.
-- `Read()` takes the first complete alternative and calls the constructors bottom-up with the parsed values. Each parser remembers the value it read until the next character, because every rule that could continue from a completed child reads that child.
+- `Read()` takes the cheapest complete alternative (the first, if they cost the same) and calls the constructors bottom-up with the parsed values. Each parser remembers the value it read until the next character, because every rule that could continue from a completed child reads that child.
 
 ## Limitations and gotchas
 
 - **Implementations must be loaded.** The search for implementations covers assemblies already loaded in the `AppDomain`. If your grammar types live in an assembly nothing has touched yet, they won't be found. The search is also global, so any loaded class implementing your interface becomes part of the grammar.
-- **Ambiguity is resolved arbitrarily.** If the input can be parsed more than one way, the first complete alternative found wins, and that order depends on reflection order. Design grammars to be unambiguous.
+- **Ambiguity is resolved arbitrarily**, unless costs decide it (see [Ambiguity, costs and line breaks](#ambiguity-costs-and-line-breaks)). If the input can be parsed more than one way at the same cost, the first complete alternative found wins, and that order depends on reflection order. Design grammars to be unambiguous, or give the less likely reading a cost.
 - **Error reporting is basic.** A failed parse says where it failed (see [Parsing API](#parsing-api)), but not what was expected there.
 - **Lists need at least one item**, and separated lists don't accept trailing separators (see [Lists](#lists)).
 - **Open generic rules** are supported: a generic class that implements a generic interface is closed over the requested type's arguments.
 - **Constructors run during parsing.** A node is built each time its sub-parse completes, which can be several times for different prefixes of the input. Keep constructors cheap and free of side effects, and don't change the nodes they're given: one node can be handed to several alternatives that are still being tried. Do validation and evaluation later, on the finished tree.
-- **Performance** is linear in input length for the grammars tested, but the constant is large: Mellow.Script parses about 20,000 characters per second, with roughly 260 parser steps per character.
+- **Performance** is linear in input length for the grammars tested, but the constant is large: Mellow.Script parses about 12,000 characters per second, with roughly 330 parser steps per character.
 - Parsing is thread-safe in the sense that separate `Parser<T>` instances can run concurrently. A single `Parser<T>` isn't thread-safe.
 
 ## Source layout

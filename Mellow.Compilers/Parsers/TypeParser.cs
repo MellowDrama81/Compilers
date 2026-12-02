@@ -51,6 +51,8 @@ namespace Mellow.Compilers.Parsers
 
         protected override Rule? DetermineLookahead() => ChooseComplete(parsers)?.Lookahead;
 
+        protected override int DetermineCost() => ChooseComplete(parsers)?.Cost ?? 0;
+
         public override string ToString() => Type.Name;
     }
 }

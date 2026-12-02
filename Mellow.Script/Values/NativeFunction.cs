@@ -24,9 +24,25 @@ namespace Mellow.Script.Values
         /// </summary>
         public Func<IValue, bool>? InstanceTest { get; init; }
 
+        /// <summary>
+        /// The constructor's <c>prototype</c>, for a built-in constructor such as <c>Array</c>, worked out when it's asked
+        /// for, since each program has its own (see <see cref="Realm"/>).
+        /// </summary>
+        public Func<IValue>? PrototypeObject { get; init; }
+
         public IValue this[IValue key]
         {
-            get => members is not null && key is StringValue name && members.TryGetValue(name.Value, out IValue? member) ? member : UndefinedValue.Instance;
+            get
+            {
+                if (members is not null && key is StringValue name && members.TryGetValue(name.Value, out IValue? member)) return member;
+                return key switch
+                {
+                    StringValue { Value: "prototype" } when PrototypeObject is not null => PrototypeObject(),
+                    StringValue { Value: "name" } => new StringValue(Name),
+                    // Every function has Function.prototype's call, apply and bind.
+                    _ => Realm.Current.FunctionPrototype.Get(key, this),
+                };
+            }
             set => throw new Exception("Functions have no settable properties");
         }
 

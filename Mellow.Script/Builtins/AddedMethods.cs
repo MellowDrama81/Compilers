@@ -104,6 +104,10 @@ namespace Mellow.Script.Builtins
                 return new ListValue(copy);
             }),
 
+            // As in JavaScript, a list as text is its items joined with commas: [1, [2, 3]] + "" is "1,2,3".
+            Method("toString", (list, args) => ((IFunction)Get("join")).Call(list, Array.Empty<IValue>())),
+            Method("toLocaleString", (list, args) => ((IFunction)Get("join")).Call(list, Array.Empty<IValue>())),
+
             // Iterators over the indexes, the items, and [index, item] pairs.
             Method("keys", (list, args) => new IteratorValue(Enumerable.Range(0, list.Items.Count).Select(i => (IValue)new IntegerValue(i)))),
             Method("values", (list, args) => new IteratorValue(list.Iterate())),
@@ -288,7 +292,40 @@ namespace Mellow.Script.Builtins
                     ? items.ToList()
                     : items.Select((item, index) => map.Call(UndefinedValue.Instance, new[] { item, new IntegerValue(index) })).ToList());
             }),
-        }) { InstanceTest = value => value is ListValue };
+        }) { InstanceTest = value => value is ListValue, PrototypeObject = () => Realm.Current.ArrayPrototype };
+
+        /// <summary><c>Boolean(value)</c>: whether the value is truthy. <c>Boolean.prototype</c> has <c>toString</c> and <c>valueOf</c>.</summary>
+        private static NativeFunction CreateBoolean() => new NativeFunction("Boolean", (thisValue, args) => BooleanValue.From(Arguments.Get(args, 0).AsBool()))
+        {
+            PrototypeObject = () => Realm.Current.BooleanPrototype,
+            InstanceTest = value => false,
+        };
+
+        /// <summary>
+        /// <c>Function</c>: <c>Function.prototype</c> is what every function inherits (<c>call</c>, <c>apply</c>,
+        /// <c>bind</c>), and <c>f instanceof Function</c> tells whether <c>f</c> is a function.
+        /// </summary>
+        private static NativeFunction CreateFunction() => new NativeFunction("Function", (thisValue, args) => Evaluation.NewFunction(args))
+        {
+            PrototypeObject = () => Realm.Current.FunctionPrototype,
+            InstanceTest = value => value is IFunction,
+        };
+
+        /// <summary>
+        /// <c>x instanceof Object</c>: true for anything that's an object rather than a primitive, unless it's an object
+        /// whose prototype chain doesn't reach <c>Object.prototype</c> (one made by <c>Object.create(null)</c>).
+        /// </summary>
+        private static bool IsObjectInstance(IValue value)
+        {
+            if (value is not ObjectValue obj) return PropertyAccess.IsObject(value);
+            for (IValue current = obj.Prototype; current is ObjectValue owner; current = owner.Prototype)
+                if (ReferenceEquals(owner, Realm.Current.ObjectPrototype)) return true;
+            return false;
+        }
+
+        private static IValue NumberFromBigInt(BigIntValue big) => (double)big.Value is double value && value == Math.Floor(value) && Math.Abs(value) < 9e15
+            ? new IntegerValue((long)value)
+            : new NumberValue((double)big.Value);
 
         private static IEnumerable<IValue> ArrayLike(IValue source)
         {
@@ -372,7 +409,7 @@ namespace Mellow.Script.Builtins
             Member("getOwnPropertyDescriptor", args => Store(Arguments.Get(args, 0))?.DescribeProperty(Arguments.Get(args, 1)) ?? UndefinedValue.Instance),
             Member("getOwnPropertyDescriptors", args =>
             {
-                ObjectValue result = new ObjectValue(UndefinedValue.Instance);
+                ObjectValue result = Realm.NewObject();
                 if (Store(Arguments.Get(args, 0)) is ObjectValue source)
                     foreach ((IValue key, bool _) in source.AllOwnKeys.ToArray()) result[key] = source.DescribeProperty(key);
                 return result;

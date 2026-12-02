@@ -37,7 +37,7 @@ namespace Mellow.Script.Initialisers
 
         public IValue Resolve(Context context)
         {
-            ObjectValue result = new ObjectValue(UndefinedValue.Instance);
+            ObjectValue result = Realm.NewObject();
             foreach (PropertyDefinition property in Properties)
                 property.Apply(context, result);
             return result;
@@ -259,11 +259,11 @@ namespace Mellow.Script.Initialisers
     public class AsyncMethodDefinition : PausingMethodDefinition
     {
         [Nonterminal]
-        public AsyncMethodDefinition([Keyword("async")] Token async, PropertyName name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+        public AsyncMethodDefinition([Keyword("async")] Token async, [SameLine] PropertyName name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
             : base(name, parameters, body, FunctionMode.Async) { }
 
         [Nonterminal]
-        public AsyncMethodDefinition([Keyword("async")] Token async, PropertyName name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+        public AsyncMethodDefinition([Keyword("async")] Token async, [SameLine] PropertyName name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
             : base(name, Parameters.None, body, FunctionMode.Async) { }
     }
 

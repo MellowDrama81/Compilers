@@ -20,7 +20,11 @@ IValue result = Interpreter.Run(@"{
 }");                                                    // IntegerValue 120
 
 IValue sum = Interpreter.Evaluate("(1 + 2) * 3");      // IntegerValue 9
+
+IValue same = Interpreter.Run("const x = 6\nreturn x * 7");   // IntegerValue 42: braces and semicolons are optional
 ```
+
+A program can be written as in a JavaScript file, as statements one after another, or as a `{ ... }` block, which is the same thing with braces round it. Semicolons are optional, as in JavaScript (see [Semicolons and line breaks](#semicolons-and-line-breaks)).
 
 `Run` returns the program's `return` value, or `undefined`. To give a script variables, or to read them afterwards, pass in a `Context`:
 
@@ -30,7 +34,7 @@ context.Add("limit", new IntegerValue(10));
 Interpreter.Run("{ return limit * 2; }", context);     // IntegerValue 20
 ```
 
-To keep a parsed program and run it several times, use `Interpreter.Parse` (or `Parser.Parse<Block>` directly) and call `Run(context)` on the result. Prefer the `Interpreter` methods to `Parser.Parse`: they add a trailing newline, which a `//` comment on the last line needs (see [Comments](#comments)).
+To keep a parsed program and run it several times, use `Interpreter.Parse` and call `Run(context)` on the result. Prefer it to `Parser.Parse<Block>`, which needs the braces, doesn't add the trailing newline a `//` comment on the last line needs (see [Comments](#comments)), and doesn't put in the semicolon before a `}` that JavaScript allows in some places.
 
 Some things to know when hosting scripts:
 - **A parsed program can be reused and shared.** The syntax tree holds no state from a run, so one `Block` can run many times, including on many threads at once, each with its own `Context`.
@@ -39,6 +43,8 @@ Some things to know when hosting scripts:
 - **Syntax errors say where they are.** Parsing throws a `ParseException` (from Mellow.Compilers) whose message gives the line and column: `Not complete: unexpected ')' at line 3, column 14`. Its `Line`, `Column` and `Index` say the same for a host to use.
 - **Script errors have stack traces.** An error object's `stack` lists the calls in progress when it was created, with the line and column of each (see [Error objects](#error-objects)). When one reaches the host, `ScriptException.ScriptStackTrace` gives it.
 - **Programs can import modules** if you give the context a `ModuleLoader`, which finds a module's source from its name: `new Context { Modules = new ModuleLoader(name => File.ReadAllText(name + ".js")) }`. See [Modules](#modules).
+- **Each program has its own built-in prototypes**, so one that adds to `Array.prototype` doesn't change another (see [Prototypes and conversions](#prototypes-and-conversions)).
+- **`eval` and `Function(...)` are off** unless you allow them with `Interpreter.AllowEval()`, which returns an `IDisposable`, since they let a script run code it builds.
 - **A program's asynchronous work is finished by the time `Run` returns.** Promise callbacks, and the code after each `await`, run as jobs once the program's own code has finished, and a promise rejection that nothing handles fails the run. Timers (`setTimeout`, `setInterval`) are off unless you turn them on with `EventLoop.UseTimers()`, since they make `Run` wait in real time. If you call a script's async function from C# yourself, run its jobs with `EventLoop.RunPendingJobs()`. See [Promises and async functions](#promises-and-async-functions).
 
 ## Language
@@ -88,6 +94,28 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 - **The left side of `for…of` and `for…in`** is a declaration without a value (`const x`, `let [a, b]`, `var {name}`), which declares new names for each iteration, or an existing variable, property, element or pattern (`x`, `obj.last`, `[a, b]`), which is assigned each item. `of` is only a keyword here, so it can still be used as a name.
 - Unlabelled `break` and `continue` affect the innermost loop. `break` also leaves a switch, while `continue` passes through it to the enclosing loop. Using either outside a loop throws `'break' outside a loop` (or `'continue'`). That includes inside a function called from a loop: a jump never crosses a function boundary.
 - `return` exits all enclosing loops.
+
+### Semicolons and line breaks
+
+```js
+let total = 0
+for (const n of [1, 2, 3]) total += n
+const doubled = [1, 2, 3]
+  .map(n => n * 2)          // a line starting with . carries the statement on
+return total
+```
+
+As in JavaScript, a `;` can be left out at the end of a statement:
+- **At a line break, if the next line can't carry the statement on.** `a = b` followed by `(c)` on the next line is one statement, `a = b(c)`, as in JavaScript; and a line starting with `.`, an operator or `[` carries on the statement before it.
+- **Before a `}`**, as in `{ return x }` or `if (done) return }`, and **at the end of the program**.
+- **After `do ... while (...)`**, which never needs one.
+
+Some places can't have a line break, as in JavaScript, so a line break there ends the statement:
+- between `return`, `throw`, `break`, `continue` or `yield` and what follows, so `return` on a line of its own returns `undefined`;
+- before a postfix `++` or `--`, so `a` then `++b` on the next line is two statements;
+- before `=>`, and between `async` and the function after it.
+
+How it works: a line break is a way to end a statement, but one that costs more than a `;` (see Mellow.Compilers' `Cost`), so the parser only reads it that way when nothing cheaper fits. A `}` that can't be parsed is handled by `Interpreter.Parse`, which puts a `;` before it and parses again. The grammar is a little more lenient than JavaScript: an expression statement may start with `function` or `class`.
 
 ### Labels
 
@@ -179,10 +207,10 @@ This is the same order as JavaScript. Statements, conditions, brackets, indexes 
 - **Operands are converted as in JavaScript:**
   - text is read as a number: `"5" - 1` is `4`, `"" - 1` is `-1`, and `"a" - 1` is `NaN`;
   - `true`/`false` are 1/0 and `null` is 0;
-  - `undefined`, lists and objects are `NaN`.
+  - `undefined` is `NaN`, and an object is first converted to a primitive, as below: `+[]` is `0`, `+[7]` is `7`, and `+{}` is `NaN`.
 
   Arithmetic and bitwise operators never throw because of an operand's type. Bitwise operators truncate numbers to whole numbers (`7.9 | 0` is `7`).
-- **`+` concatenates** when either side is text, a character, a date, an error, a list, an object or a function. Lists and objects join using their printed form, so `"x" + [1, 2]` is `"x[1, 2]"`, where JavaScript gives `"x1,2"`. An object (or an error made by a class) with a `toString` method is converted by calling it, as in JavaScript, in `+` and template literals alike.
+- **`+`** first converts any object to a primitive, as JavaScript does (see [Prototypes and conversions](#prototypes-and-conversions)): a list becomes its items joined with commas, a plain object `"[object Object]"`, a date its text, and an object with `valueOf` or `Symbol.toPrimitive` whatever that gives. Then it concatenates if either side is text, and adds otherwise. So `"x" + [1, 2]` is `"x1,2"` and `[] + []` is `""`.
 - **Numbers print as JavaScript prints them**, whatever the host's culture: `2.5`, `Infinity`, `NaN`, `1e+21`, `0.30000000000000004`. Number literals are also read the same way in every culture.
 - **Equality works as in JavaScript.** `===` and `!==` are strict: no conversion, so `1 === "1"` is false, while `1 === 1.0` is true because integers and numbers are one kind.
 
@@ -190,7 +218,7 @@ This is the same order as JavaScript. Statements, conditions, brackets, indexes 
   - `1 == "1"` is true: text compares with a number as a number;
   - `null == undefined` is true, but neither equals anything else;
   - `true == 1` is true: booleans compare as 1/0;
-  - `[1, 2] == "1,2"` is true: an object compared with text or a number is first converted to text.
+  - `[1, 2] == "1,2"` is true: an object compared with text or a number is first converted to a primitive, as for `+`.
 
   `NaN` equals nothing, not even itself. Objects, lists, functions and dates are only equal to themselves, so compare dates with `getTime()`. A character compares as a one-letter string, in equality and in `<` and `>` (`"abc"[0] === "a"`, `'a' < "b"`).
 - `<`, `>`, `<=` and `>=` work on numbers, strings (ordinal) and characters.
@@ -205,7 +233,7 @@ This is the same order as JavaScript. Statements, conditions, brackets, indexes 
 | Number | `2.5`, `.5`, `1e3`, `6.02e+23`, `1E-7` | `NumberValue` (double) |
 | BigInt | `123n`, `1_000n` (see [BigInt](#bigint)) | `BigIntValue` |
 | String | `"hello"`, `"say \"hi\"\n"` | `StringValue` |
-| Character | `'a'`, `'\n'` | `CharacterValue` |
+| String (single quotes) | `'hello'`, `'it\'s'`: the same as double quotes | `StringValue` |
 | Template | `` `Hello, ${name}!` `` (see [Template literals](#template-literals)) | `StringValue` |
 | Boolean | `true`, `false` | `BooleanValue` |
 | Null / undefined | `null`, `undefined` | `NullValue`, `UndefinedValue` |
@@ -215,7 +243,7 @@ This is the same order as JavaScript. Statements, conditions, brackets, indexes 
 
 Number literals can group digits with single underscores, as in JavaScript (`1_000`, `0xFF_FF`). An integer literal too big for 64 bits is a number.
 
-Strings, characters and templates support the escapes `\n`, `\r`, `\t`, `\b`, `\f`, `\v`, `\0` and `\uXXXX`. A backslash before any other character stands for that character, so `\"`, `\'` and `\\` give a quote, an apostrophe and a backslash. A backslash at the end of a line continues the literal on the next line, without a line break, as in JavaScript.
+Strings and templates support the escapes `\n`, `\r`, `\t`, `\b`, `\f`, `\v`, `\0`, `\xHH`, `\uXXXX` and `\u{X...}` (any code point, such as `\u{1F600}`). A backslash before any other character stands for that character, so `\"`, `\'` and `\\` give a quote, an apostrophe and a backslash. A backslash at the end of a line continues the literal on the next line, without a line break, as in JavaScript.
 
 Array and object literals:
 - Accept a trailing comma: `[1, 2,]`.
@@ -239,7 +267,7 @@ second line`;                                  // the line break is part of the 
 ```
 
 Template literals work as in JavaScript:
-- **Substitutions:** each `${expression}` is evaluated in order and converted to text as `+` converts it. So lists and objects appear in their printed form (`${[1, 2]}` gives `[1, 2]`, where JavaScript gives `1,2`).
+- **Substitutions:** each `${expression}` is evaluated in order and converted to text as `String(x)` converts it, as in JavaScript: `${[1, 2]}` gives `1,2`.
 - **Text** can span lines, and keeps its spaces, quotes and comment markers as they are. Line breaks become `\n` whatever the source file uses.
 - **`$`** is text unless it's followed by `{`: `` `$5` `` is `$5`. Write `` \` ``, `\${` or `\\` for a literal backtick, `${` or backslash.
 - **Nesting:** substitutions can contain anything, including braces, strings with `}` in them, and other templates (`` `a ${ok ? `yes` : `no`}` ``).
@@ -337,13 +365,13 @@ s;                            // Square {sides: 4, name: "square", size: 3}
 Classes work as in JavaScript:
 - **`new Name(...)`** makes an object whose prototype is the class's `prototype`, sets the instance fields on it in order, then runs `constructor`. If the constructor returns an object, that's the result instead. A class can only be called with `new`.
 - **Methods, getters and setters** go on the prototype, where every instance shares them. They aren't enumerable, so `Object.keys`, `for…in`, spread and `JSON.stringify` only see an instance's own properties. Their names can be strings, integers, keywords or computed (`[key]() { ... }`).
-- **Fields** (`name = value;` or `name;`) are evaluated for each new object, with `this` as that object, so `handler = () => this.run();` keeps its `this`. As for statements, the `;` is required.
+- **Fields** (`name = value` or `name`, with a `;` or a line break after) are evaluated for each new object, with `this` as that object, so `handler = () => this.run()` keeps its `this`.
 - **`static`** members belong to the class itself. Static fields are evaluated once the class is defined, with `this` as the class.
 - **`extends`** takes any expression up to a call or member access: `class B extends A`, `class C extends mixin(A)`. The subclass's prototype inherits from the parent's, and the subclass inherits the parent's static members.
 - **`super(...)`**, in a subclass's constructor, has the parent create the object, which then becomes `this`. Using `this` before it, calling it twice, or returning without calling it is a `ReferenceError`. A subclass with no constructor passes its arguments straight to the parent's. The subclass's fields are set when `super(...)` returns.
 - **`super.name`** in a method reads the parent's member, with the same `this`: `super.describe()`. In a static method it reads the parent class's static member.
 - **The class's name** is in scope inside it, read-only, so methods can refer to the class even if the variable holding it changes. A class declaration is scoped to its block, and, like `let`, can't be used before it has run.
-- **Class expressions** (`const Point = class { ... };`) are anonymous, and take their name from the variable. (A named class expression, `class Name { ... }` as a value, isn't supported, because as a statement it would read as a declaration.)
+- **Class expressions:** `const Point = class { ... }` takes its name from the variable, and a named one, `class Point { ... }` as a value, has its own name in scope inside it only. At the start of a statement, `class Name { ... }` is a declaration.
 - **A class can extend a constructor function**, or `Error` and its subtypes (see [Error objects](#error-objects)). Other built-ins, such as `Map`, can't be extended.
 - **Constructor functions** work with `new` as in JavaScript too: `function Point(x) { this.x = x; }`, with methods added to `Point.prototype`.
 - **`new` binds as in JavaScript:** `new Foo(1).bar()` calls `bar` on the new object, and `new a.b.Foo()` and `new Foo` (no argument list) work. To use a call's result as the constructor, add brackets: `new (factory())()`. The built-ins `Map`, `Set`, `Date`, `RegExp` and the error constructors work with or without `new`; using `new` on anything that isn't a function, or on an arrow function or method, is a `TypeError`.
@@ -496,6 +524,41 @@ try {
   The first line inside a function points at the call that made the error (`RangeError(...)`). An error the interpreter raises itself, such as reading a property of `null`, is only known to be in its function, so that line has no position. Calls made by built-ins (a `map` callback, say) aren't listed. `stack` can be replaced, as in JavaScript, and a host reads it from `ScriptException.ScriptStackTrace`.
 - **Runaway recursion** throws a catchable `RangeError: Maximum call stack size exceeded` before the .NET stack overflows. (A .NET stack overflow can't be caught, and would end the host process.) The check measures the stack actually left, so it also protects hosts that run scripts on threads with small stacks.
 
+### Prototypes and conversions
+
+```js
+function greet(greeting) { return greeting + ", " + this.name }
+const hi = greet.call({name: "Ann"}, "Hi")        // "Hi, Ann"
+const hiBob = greet.bind({name: "Bob"}, "Hi")     // hiBob() is "Hi, Bob"
+
+Array.prototype.last = function () { return this[this.length - 1] }
+const three = [1, 2, 3].last()                    // 3
+
+const price = { amount: 5, valueOf() { return this.amount }, toString() { return "$" + this.amount } }
+const doubled = price * 2                         // 10
+const text = `${price}`                           // "$5"
+```
+
+Built-in values have JavaScript's prototypes:
+- **`Object.prototype`** is what objects inherit: `hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `toString` (`[object Object]`, `[object Array]` and so on, or an object's `Symbol.toStringTag`), `toLocaleString`, `valueOf` and `constructor`. Object literals, class instances and `new` objects inherit from it; `Object.create(null)` makes one that doesn't.
+- **`Function.prototype`** gives every function `call(thisValue, ...args)`, `apply(thisValue, list)` and `bind(thisValue, ...args)`. A bound function always uses its `this` and leading arguments, works with `new` (which ignores the bound `this`), and is named `bound f`.
+- **`Array.prototype`, `String.prototype`, `Number.prototype` and `Boolean.prototype`** hold the [built-in methods](#built-in-methods), so scripts can add their own (`String.prototype.shout = function () { ... }`) or borrow them (`Array.prototype.map.call(...)`).
+- **Each program has its own prototypes**, made when it first needs them: what one program adds isn't seen by another, even one running at the same time. A module shares its importer's, as in JavaScript. Code a host calls outside any program uses a shared set.
+- **`Object`, `Number`, `Boolean`, `String`, `Array` and `Function`** are functions with a `prototype`. `Number(x)` and `Boolean(x)` convert, `Object(x)` gives `x` (or a new object for `null` and `undefined`), and `x instanceof Object`, `Array` or `Function` work. There are no wrapper objects: `new Number(5)` is just `5`.
+
+**Converting objects to primitives** works as in JavaScript, wherever a primitive is needed (`+`, arithmetic, `==`, `<`, templates, `String(x)`, property keys):
+1. An object's `[Symbol.toPrimitive](hint)` method, if it has one, is called with `"number"`, `"string"` or `"default"`.
+2. Otherwise `valueOf()` and `toString()` are tried, `toString` first when text is wanted, and the first to give a primitive wins.
+3. If neither does, it's a `TypeError`, `Cannot convert object to primitive value`.
+
+So a list converts to its items joined with commas (`String([1, [2, 3]])` is `"1,2,3"`), a plain object to `"[object Object]"`, an error to `"Name: message"`, and a date to its text, or its time for arithmetic. Printing a value (as the host or a REPL shows it) is unchanged: `[1, 2]` still prints as `[1, 2]`.
+
+**`Symbol.hasInstance`**: a class with a static `[Symbol.hasInstance](value)` method decides what `instanceof` it means.
+
+**`globalThis`** is the globals as an object. A script can add to it (`globalThis.config = {...}`), and what it adds can then be read and assigned by name anywhere in the program. Each program has its own. Unlike JavaScript, top-level variables aren't its properties.
+
+**`eval(code)`** runs text as code and gives the value of its last expression statement. Written as `eval(...)`, it runs in the caller's scope, so it can use and change local variables; called any other way, it runs in a scope of its own. **`Function("a", "b", "return a + b")`** makes a function from text, which only sees the globals. Both are off unless the host allows them with `Interpreter.AllowEval()`; otherwise they're an `EvalError`.
+
 ### Built-in methods
 
 Lists and strings have JavaScript's most common methods. They're called like any method, and they chain:
@@ -526,7 +589,7 @@ Most of them behave as they do in JavaScript:
 
 The differences from JavaScript:
 - **`sort()` with no comparer** orders values with the language's `<`: numbers numerically, strings ordinally. JavaScript compares everything as strings, so there `[10, 9].sort()` stays `[10, 9]`; here it's `[9, 10]`. The sort is stable.
-- **`s[i]`** gives a character (`'e'`), whereas `s.charAt(i)` gives a one-character string (`"e"`).
+- **`s[i]`** gives a one-character string, as `s.charAt(i)` does.
 
 `Array(n)` makes a list of `n` `undefined`s (`Array(1, 2)` is `[1, 2]`), and `Array.isArray(x)`, `Array.from(iterableOrArrayLike, map?)` and `Array.of(...items)` work as in JavaScript. `String.fromCharCode` and `String.fromCodePoint` build strings from character codes.
 
@@ -839,7 +902,8 @@ Keywords are only recognised as whole words, so names that start with one are fi
 - **`const` can't be assigned again**, by `=`, a compound assignment, `++`/`--` or destructuring: that's a `TypeError`, `Assignment to constant variable 'x'`. The value it holds can still change, so `const list = []; list.push(1)` is fine.
 - **Closures share variables, they don't copy them.** A function sees the variable's current value when it runs, not the one it had when the function was made. The exception is a loop with `let` or `const`, where [each iteration has its own variables](#statements).
 - **`this`** is the object a function was called on (`o.f()`), or the new object in a constructor called with `new`. Calling a method on its own (`var g = o.f; g()`) leaves `this` as `undefined`. An arrow function has no `this`, `args` or `super` of its own: it uses those of the code around it.
-- **Functions are objects:** they have a `name` (`""` for an anonymous one, unless it's assigned straight to a variable or property, which names it), can be given properties (`f.count = 0`), and, except for arrow functions and methods, have a `prototype` object for `new` to use.
+- **Functions are objects:** they have a `name` (`""` for an anonymous one, unless it's assigned straight to a variable or property, which names it), a `length` (the parameters before the first default or rest one), and `call`, `apply` and `bind`. They can be given properties (`f.count = 0`), and, except for arrow functions and methods, have a `prototype` object for `new` to use.
+- **Named function expressions:** `const fact = function f(n) { return n < 2 ? 1 : n * f(n - 1) }`. The name is in scope inside the function only, read-only. At the start of a statement, `function f() {}` is a declaration, as in JavaScript.
 - Assigning to an undeclared name throws `"<name> does not exist"`, and declaring a name twice in one scope throws `"<name> already declared"`.
 - `return` stops every enclosing block and loop, and stores the value in `Context.Return`. A pending `break` or `continue` is held in `Context.Jump` the same way, until a loop consumes it.
 - A function captures the scope it was defined in. When called, it binds its parameters (`undefined` for any not passed), and returns the `return` value, or `null` if there isn't one. A [generator function](#generators) gives a generator instead, and an [async function](#promises-and-async-functions) a promise.
@@ -856,7 +920,10 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 
 | Type | Notes |
 |---|---|
-| `IntegerValue`, `NumberValue`, `StringValue`, `CharacterValue`, `BooleanValue` | Primitives. Strings support `.length`, `[index]` and the [built-in methods](#built-in-methods) |
+| `IntegerValue`, `NumberValue`, `StringValue`, `BooleanValue` | Primitives. Strings support `.length`, `[index]` and the [built-in methods](#built-in-methods) |
+| `CharacterValue` | A .NET `char` passed to a script. It behaves as a one-character string; scripts can't write one, since `'a'` is a string |
+| `Realm` | A program's built-in prototypes and `globalThis` (`Realm.Current`). `Realm.NewObject()` makes an object as an object literal does |
+| `BoundFunction` | What `f.bind(...)` gives |
 | `NullValue.Instance`, `UndefinedValue.Instance` | Singletons |
 | `ListValue` | Indexed list, with `length` and the [built-in methods](#built-in-methods). Prints as `[1, "a"]` |
 | `ObjectValue` | Key/value object with a prototype. Keeps properties in the order they were added. A property can be a getter and setter, and can be hidden from listings (`DefineOwn` and `DefineAccessor`). Prints as `{a: 1}`, or `Point {x: 1}` for an instance of a class or constructor function |
@@ -913,7 +980,8 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 ## Limitations
 
 - Classes have no private members (`#x`), static blocks or `new.target`, and only the error constructors among the built-ins can be extended.
-- Function and class expressions are anonymous (`function f() {}` as a value isn't supported), since as a statement it would read as a declaration. They take the name of the variable or property they're assigned to.
+- No wrapper objects (`new Number(5)` is `5`), and top-level variables aren't properties of `globalThis`.
+- An expression statement may start with `function` or `class`, which JavaScript doesn't allow.
 - Syntax errors say where they are, but not what was expected there.
 - No typed arrays (`Uint8Array` and the like) or `ArrayBuffer`, no dynamic `import()`, and proxies have no `getOwnPropertyDescriptor`, `defineProperty`, `setPrototypeOf`, `isExtensible` or `preventExtensions` traps.
 - No async generators (`async function*`) or `for await`.
@@ -925,9 +993,11 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | Path | Contents |
 |---|---|
 | `Interpreter.cs` | `Run`, `Evaluate` and `Parse` entry points |
-| `Patterns.cs` | Token patterns (`Identifier`, `Number`, `String`, `Character`, and the pieces of a template literal), comments and the `Gap` skipped between tokens, and the keyword list |
+| `Interpreter.cs`, `Script.cs` | Parsing a program (with or without braces), with the semicolon put in before a `}` |
+| `Patterns.cs` | Token patterns (`Identifier`, numbers, `String` and `SingleQuotedString`, the pieces of a template literal, and `LineEnd`), comments and the `Gap` skipped between tokens, and the keyword list |
 | `ISourceNode.cs`, `IResolvable.cs`, `IExecutable.cs`, `IBlock.cs`, `IPostfix.cs`, `IFactor.cs`, `IAssignable*.cs` | The grammar's interface hierarchy |
-| `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements, including generator and async function declarations |
+| `Block.cs`, `Statement.cs`, `Return.cs`, `Declaration.cs`, `FunctionDeclaration.cs` | Statements (including `StatementEnd`, a `;` or line break), and generator and async function declarations |
+| `Operators/Conversions.cs` | Converting objects to primitives |
 | `Yield.cs` | `yield`, `yield*` and `await` |
 | `Coroutines/` | The resumable interpreter that generators and async functions run on (`Resumable.*.cs`, with `Suspendable.cs` deciding which nodes need it), the async function driver, and the `EventLoop` |
 | `Classes.cs` | Class declarations and expressions, class members, and how a class is made from them |

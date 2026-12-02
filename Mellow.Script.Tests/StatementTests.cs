@@ -40,7 +40,7 @@ namespace Mellow.Script.Tests
             ("{ var a = 1; var b = 2; a = b = 5; return a + b; }","10"),
             ("{ var f = function(n) { return n > 0 && g(); }; return f(0); }","false"),
             ("{ var s = \"ab\"; return s.length + s[0]; }","2a"),
-            ("{ return 1 }","ERROR Not complete"),
+            ("{ return 1 }","1"),
             ("{ var = 1; }","ERROR Not complete"),
             ("{ return true + 1; }","2"),
             ("{ return(1 + 2); }", "3"),

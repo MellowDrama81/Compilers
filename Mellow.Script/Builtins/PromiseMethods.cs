@@ -89,7 +89,7 @@ namespace Mellow.Script.Builtins
                 int index = i;
                 void Settled(string status, string key, IValue value)
                 {
-                    ObjectValue outcome = new ObjectValue(UndefinedValue.Instance);
+                    ObjectValue outcome = Realm.NewObject();
                     outcome[new StringValue("status")] = new StringValue(status);
                     outcome[new StringValue(key)] = value;
                     outcomes[index] = outcome;

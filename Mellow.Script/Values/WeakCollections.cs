@@ -54,7 +54,7 @@ namespace Mellow.Script.Values
     {
         /// <summary>Whether a value can be a weak key: anything with an identity, as in JavaScript.</summary>
         public static bool CanBeKey(IValue value) =>
-            PropertyAccess.IsObject(value) && value is not (BigIntValue or SymbolValue { RegistryKey: not null });
+            PropertyAccess.IsObject(value) || value is SymbolValue { RegistryKey: null };
 
         public static IValue CheckKey(IValue value, string kind) => CanBeKey(value)
             ? value

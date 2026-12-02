@@ -87,7 +87,7 @@ namespace Mellow.Script
                 }
                 
                 // Built-ins (Math, Object, parseInt...) are found last, so a script's own variables shadow them.
-                if (Parent is null) return Builtins.Globals.Get(key);
+                if (Parent is null) return key == "globalThis" ? Realm.Current.Global : Realm.Current.Global.Get(key);
 
                 return Parent[key];
             } 
@@ -103,6 +103,12 @@ namespace Mellow.Script
                 }
                 else if (Parent is null)
                 {
+                    // A global a script added to globalThis can be assigned by name.
+                    if (Realm.Current.Global.HasAdded(key))
+                    {
+                        Realm.Current.Global[new StringValue(key)] = value;
+                        return;
+                    }
                     if (Builtins.Globals.Get(key) is not UndefinedValue)
                         throw new Exception($"{key} is built in and can't be assigned; declare it with var to shadow it");
                     throw new Exception($"{key} does not exist");

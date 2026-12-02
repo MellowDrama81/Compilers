@@ -88,8 +88,9 @@ namespace Mellow.Script.Values
 
         private ObjectValue CreateProperties()
         {
-            ObjectValue result = new ObjectValue(StaticParent ?? UndefinedValue.Instance);
+            ObjectValue result = new ObjectValue(StaticParent ?? Realm.Current.FunctionPrototype);
             result.DefineOwn(new StringValue("name"), new StringValue(Name), enumerable: false);
+            result.DefineOwn(new StringValue("length"), new IntegerValue(Length), enumerable: false);
             if (Kind is FunctionKind.Normal or FunctionKind.Class && Mode == FunctionMode.Normal)
             {
                 ObjectValue prototype = CreatePrototype();
@@ -100,7 +101,22 @@ namespace Mellow.Script.Values
         }
 
         /// <summary>The object that becomes the prototype of objects this function creates with <c>new</c>.</summary>
-        protected virtual ObjectValue CreatePrototype() => new ObjectValue(UndefinedValue.Instance);
+        protected virtual ObjectValue CreatePrototype() => Realm.NewObject();
+
+        /// <summary><c>f.length</c>: how many parameters come before the first with a default, or the rest parameter.</summary>
+        public int Length
+        {
+            get
+            {
+                int count = 0;
+                foreach (BindingElement element in Parameters.Elements)
+                {
+                    if (element.Default is not null) break;
+                    count++;
+                }
+                return count;
+            }
+        }
 
         /// <summary>The <c>prototype</c> property, if it's an object.</summary>
         internal ObjectValue? PrototypeObject => Properties.Get(new StringValue("prototype"), this) as ObjectValue;

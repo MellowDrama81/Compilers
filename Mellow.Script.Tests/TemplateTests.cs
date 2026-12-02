@@ -21,7 +21,7 @@ namespace Mellow.Script.Tests
             ("`a\nb`", "a\nb"),
             // Values are converted to text as + converts them.
             ("`${null} ${undefined} ${true} ${2.5} ${NaN}`", "null undefined true 2.5 NaN"),
-            ("`${[1, 2]} ${ {a: 1} }`", "[1, 2] {a: 1}"),
+            ("`${[1, 2]} ${ {a: 1} }`", "1,2 [object Object]"),
             ("`${\"text\"} ${'c'}`", "text c"),
             // A $ is text unless it's followed by {.
             ("`$5`", "$5"),
@@ -110,7 +110,7 @@ namespace Mellow.Script.Tests
             ("{ return String.raw(null); }", "ERROR String.raw expects a template, or an object with a raw list"),
             ("{ return String.raw({}); }", "ERROR String.raw expects a template, or an object with a raw list"),
             ("{ return [String(1), String(2.5), String(), String(null), String(undefined), String(true), String(\"s\"), String('c'), String([1, 2])]; }",
-             "[\"1\", \"2.5\", \"\", \"null\", \"undefined\", \"true\", \"s\", \"c\", \"[1, 2]\"]"),
+             "[\"1\", \"2.5\", \"\", \"null\", \"undefined\", \"true\", \"s\", \"c\", \"1,2\"]"),
             // Syntax errors
             ("{ return `unterminated; }", "ERROR Not complete"),
             ("{ return `${1`; }", "ERROR Not complete"),

@@ -15,13 +15,17 @@ namespace Mellow.Script.Initialisers
         public FunctionInitialiser([Keyword("function")] Token keyword, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
             : this(keyword, Parameters.None, body, FunctionMode.Normal) { }
 
-        protected FunctionInitialiser(Token keyword, Parameters parameters, Block body, FunctionMode mode)
+        protected FunctionInitialiser(Token keyword, Parameters parameters, Block body, FunctionMode mode, string? ownName = null)
         {
             Keyword = keyword;
             Parameters = parameters;
             Body = body;
             Mode = mode;
+            OwnName = ownName;
         }
+
+        /// <summary>The name written after <c>function</c>, for a named function expression, or null.</summary>
+        public string? OwnName { get; }
 
         public Token Keyword { get; }
         public Parameters Parameters { get; }
@@ -32,7 +36,53 @@ namespace Mellow.Script.Initialisers
 
         public IValue Resolve(Context context) => Resolve(context, "");
 
-        public IValue Resolve(Context context, string name) => new FunctionValue(context, Parameters, Body, FunctionKind.Normal, name, mode: Mode);
+        public IValue Resolve(Context context, string name)
+        {
+            if (OwnName is null) return new FunctionValue(context, Parameters, Body, FunctionKind.Normal, name, mode: Mode);
+
+            // A named function expression sees its own name, in a scope of its own between it and the code around it.
+            Context scope = new Context(context);
+            FunctionValue function = new FunctionValue(scope, Parameters, Body, FunctionKind.Normal, OwnName, mode: Mode);
+            scope.Add(OwnName, function);
+            scope.MakeConstant(OwnName);
+            return function;
+        }
+    }
+
+    /// <summary>
+    /// <c>function name(a, b) { ... }</c> as a value: a named function expression. The name is in scope inside the
+    /// function, read-only, so it can call itself even if the variable it's assigned to changes; it isn't declared
+    /// outside. At the start of a statement the same text is a declaration, which costs less and so wins.
+    /// </summary>
+    public class NamedFunctionInitialiser : FunctionInitialiser
+    {
+        [Nonterminal(Cost = 1)]
+        public NamedFunctionInitialiser([Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, parameters, body, FunctionMode.Normal, name.Value) { }
+
+        [Nonterminal(Cost = 1)]
+        public NamedFunctionInitialiser([Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, Parameters.None, body, FunctionMode.Normal, name.Value) { }
+
+        [Nonterminal(Cost = 1)]
+        public NamedFunctionInitialiser([Keyword("function")] Token keyword, [Literal("*")] Token star, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, parameters, body, FunctionMode.Generator, name.Value) { }
+
+        [Nonterminal(Cost = 1)]
+        public NamedFunctionInitialiser([Keyword("function")] Token keyword, [Literal("*")] Token star, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, Parameters.None, body, FunctionMode.Generator, name.Value) { }
+    }
+
+    /// <summary><c>async function name(a, b) { ... }</c> as a value (see <see cref="NamedFunctionInitialiser"/>).</summary>
+    public class NamedAsyncFunctionInitialiser : FunctionInitialiser
+    {
+        [Nonterminal(Cost = 1)]
+        public NamedAsyncFunctionInitialiser([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, parameters, body, FunctionMode.Async, name.Value) { }
+
+        [Nonterminal(Cost = 1)]
+        public NamedAsyncFunctionInitialiser([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, Parameters.None, body, FunctionMode.Async, name.Value) { }
     }
 
     /// <summary><c>function* (a, b) { ... }</c>: an anonymous generator function.</summary>
@@ -51,11 +101,11 @@ namespace Mellow.Script.Initialisers
     public class AsyncFunctionInitialiser : FunctionInitialiser
     {
         [Nonterminal]
-        public AsyncFunctionInitialiser([Keyword("async")] Token async, [Keyword("function")] Token keyword, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+        public AsyncFunctionInitialiser([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
             : base(keyword, parameters, body, FunctionMode.Async) { }
 
         [Nonterminal]
-        public AsyncFunctionInitialiser([Keyword("async")] Token async, [Keyword("function")] Token keyword, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+        public AsyncFunctionInitialiser([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
             : base(keyword, Parameters.None, body, FunctionMode.Async) { }
     }
 }

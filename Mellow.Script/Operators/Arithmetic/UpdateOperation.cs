@@ -56,12 +56,12 @@ namespace Mellow.Script.Operators.Arithmetic
     public class PostfixIncrement : UpdateOperation
     {
         [Nonterminal]
-        public PostfixIncrement(IAssignableResolvable target, [Literal("++")] Token op) : base(target, op, 1, false) { }
+        public PostfixIncrement(IAssignableResolvable target, [SameLine, Literal("++")] Token op) : base(target, op, 1, false) { }
     }
 
     public class PostfixDecrement : UpdateOperation
     {
         [Nonterminal]
-        public PostfixDecrement(IAssignableResolvable target, [Literal("--")] Token op) : base(target, op, -1, false) { }
+        public PostfixDecrement(IAssignableResolvable target, [SameLine, Literal("--")] Token op) : base(target, op, -1, false) { }
     }
 }

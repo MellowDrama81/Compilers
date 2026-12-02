@@ -20,7 +20,8 @@ namespace Mellow.Script.Values
         {
             get
             {
-                if (key is StringValue name) return Builtins.NumberMethods.Get(name.Value);
+                // The methods are on Number.prototype, which scripts can add to (see Realm).
+                if (key is StringValue or SymbolValue) return Realm.Current.NumberPrototype.Get(key, this);
                 return UndefinedValue.Instance;
             }
             set
