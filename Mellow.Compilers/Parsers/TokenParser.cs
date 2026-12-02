@@ -11,16 +11,21 @@ namespace Mellow.Compilers.Parsers
     public class TokenParser : BaseParser
     {
         private readonly ITokenBuilder tokenBuilder;
-        private readonly int index;
+        private readonly int index, line, column;
         private readonly StringBuilder stringBuilder;
         private IMatcher matcher;        
 
         private readonly Rule? lookahead;
 
         public TokenParser(ITokenBuilder tokenBuilder, int index, IMatcher matcher, Rule? lookahead = null)
+            : this(tokenBuilder, index, 0, 0, matcher, lookahead) { }
+
+        public TokenParser(ITokenBuilder tokenBuilder, int index, int line, int column, IMatcher matcher, Rule? lookahead = null)
         {
             this.tokenBuilder = tokenBuilder;
             this.index = index;
+            this.line = line;
+            this.column = column;
             this.matcher = matcher;
             this.lookahead = lookahead;
             stringBuilder = new StringBuilder();
@@ -38,7 +43,7 @@ namespace Mellow.Compilers.Parsers
             //Console.WriteLine($"{INDENT}{this} ({ID}): READ: '{stringBuilder.ToString()}'");
 
             if (!matcher.Complete) throw new Exception("Not complete");
-            return tokenBuilder.Build(index, stringBuilder.ToString());
+            return tokenBuilder.Build(index, line, column, stringBuilder.ToString());
         }
 
         protected override Rule? DetermineLookahead() => lookahead;

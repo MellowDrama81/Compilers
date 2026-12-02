@@ -50,8 +50,26 @@ namespace Mellow.Script.Coroutines
                 Switch choice => RunSwitch(choice, context),
                 Try attempt => RunTry(attempt, context),
                 Initialisers.ArrowFunction.ExpressionBody body => RunExpressionBody(body, context),
+                ExportDeclaration { Declaration: VariableDeclaration } export => RunExport(export, context),
+                ExportDefault { Value: not null } export => RunExportDefault(export, context),
                 _ => throw Unsupported(statement),
             };
+        }
+
+        /// <summary><c>export const x = await f();</c>: see <see cref="ExportDeclaration.Run"/>.</summary>
+        private static IEnumerable<Suspension> RunExport(ExportDeclaration export, Context context)
+        {
+            foreach (Suspension suspension in Declare((VariableDeclaration)export.Declaration, context)) yield return suspension;
+            export.Register(context);
+        }
+
+        /// <summary><c>export default await f();</c>: see <see cref="ExportDefault.Run"/>.</summary>
+        private static IEnumerable<Suspension> RunExportDefault(ExportDefault export, Context context)
+        {
+            Slot<IValue> value = new Slot<IValue>(UndefinedValue.Instance);
+            foreach (Suspension suspension in Evaluate(export.Value!, context, value)) yield return suspension;
+            IValue exported = value.Value;
+            ExportDefault.Register(context, () => exported);
         }
 
         /// <summary>An arrow function's expression body, whose value is returned.</summary>
@@ -69,12 +87,12 @@ namespace Mellow.Script.Coroutines
             VariableDeclaration.Hoist(inner, block.LexicalNames);
             foreach (IBlock child in block.Children)
             {
-                if (child is FunctionDeclaration declaration) declaration.Run(inner);
+                if (child is IHoistedStatement { IsHoisted: true } hoisted) hoisted.Hoist(inner);
             }
 
             foreach (IBlock child in block.Children)
             {
-                if (child is FunctionDeclaration) continue;
+                if (child is IHoistedStatement { IsHoisted: true }) continue;
                 foreach (Suspension suspension in Run(child, inner)) yield return suspension;
                 if (inner.Interrupted)
                 {
@@ -327,7 +345,9 @@ namespace Mellow.Script.Coroutines
         private static IEnumerable<Suspension> RunTry(Try attempt, Context context)
         {
             Slot<Exception?> thrown = new Slot<Exception?>(null);
+            int depth = CallStack.Depth;
             foreach (Suspension suspension in Guard(() => Run(attempt.Body, context), thrown)) yield return suspension;
+            CallStack.TrimTo(depth);
 
             // An exception still to be rethrown once the finally block has run. generator.return(v) isn't caught, but
             // its finally blocks still run.
@@ -338,6 +358,7 @@ namespace Mellow.Script.Coroutines
                 {
                     Slot<Exception?> fromCatch = new Slot<Exception?>(null);
                     foreach (Suspension suspension in Guard(() => RunCatch(attempt.Catch, context, exception), fromCatch)) yield return suspension;
+                    CallStack.TrimTo(depth);
                     pending = fromCatch.Value;
                 }
                 else

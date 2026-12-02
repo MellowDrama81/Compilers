@@ -23,6 +23,7 @@ namespace Mellow.Script.Values
             BooleanValue boolean => boolean.Value ? 1 : 2,
             NullValue => 3,
             UndefinedValue => 4,
+            BigIntValue big => big.Value.GetHashCode(),
             // Objects are equal only to themselves (or, for .NET objects, to wrappers of the same instance), which
             // their own hash codes already follow.
             _ => value.GetHashCode(),
@@ -53,7 +54,7 @@ namespace Mellow.Script.Values
 
         public IValue this[IValue key]
         {
-            get => key is StringValue { Value: "size" }
+            get => key == SymbolValue.Iterator ? Iteration.IteratorMethod : key is StringValue { Value: "size" }
                 ? new IntegerValue(Entries.Count)
                 : key is StringValue name ? Builtins.CollectionMethods.GetMapMethod(name.Value) : UndefinedValue.Instance;
             set => throw new Exception("Use map.set(key, value) to add entries to a Map");
@@ -99,7 +100,7 @@ namespace Mellow.Script.Values
 
         public IValue this[IValue key]
         {
-            get => key is StringValue { Value: "size" }
+            get => key == SymbolValue.Iterator ? Iteration.IteratorMethod : key is StringValue { Value: "size" }
                 ? new IntegerValue(items.Count)
                 : key is StringValue name ? Builtins.CollectionMethods.GetSetMethod(name.Value) : UndefinedValue.Instance;
             set => throw new Exception("Use set.add(value) to add values to a Set");

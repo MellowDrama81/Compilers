@@ -36,6 +36,9 @@ Some things to know when hosting scripts:
 - **A parsed program can be reused and shared.** The syntax tree holds no state from a run, so one `Block` can run many times, including on many threads at once, each with its own `Context`.
 - **Only variables you add to the `Context` are shared.** After a run you can read them back (`context["result"]`). Variables the script declares with `var`, `let` or `const` belong to the program's block and aren't visible afterwards.
 - **Scripts can be given their own time zone** with `DateValue.UseTimeZone` (see [Dates](#dates)).
+- **Syntax errors say where they are.** Parsing throws a `ParseException` (from Mellow.Compilers) whose message gives the line and column: `Not complete: unexpected ')' at line 3, column 14`. Its `Line`, `Column` and `Index` say the same for a host to use.
+- **Script errors have stack traces.** An error object's `stack` lists the calls in progress when it was created, with the line and column of each (see [Error objects](#error-objects)). When one reaches the host, `ScriptException.ScriptStackTrace` gives it.
+- **Programs can import modules** if you give the context a `ModuleLoader`, which finds a module's source from its name: `new Context { Modules = new ModuleLoader(name => File.ReadAllText(name + ".js")) }`. See [Modules](#modules).
 - **A program's asynchronous work is finished by the time `Run` returns.** Promise callbacks, and the code after each `await`, run as jobs once the program's own code has finished, and a promise rejection that nothing handles fails the run. Timers (`setTimeout`, `setInterval`) are off unless you turn them on with `EventLoop.UseTimers()`, since they make `Run` wait in real time. If you call a script's async function from C# yourself, run its jobs with `EventLoop.RunPendingJobs()`. See [Promises and async functions](#promises-and-async-functions).
 
 ## Language
@@ -62,6 +65,7 @@ A line comment includes the newline that ends it. Without that, the parser (whic
 | Variable declaration | `var name;`, `let name = value;` or `const name = value;`, or a destructuring pattern: `let [a, b] = list;`, `const {x, y} = point;` (see [Destructuring](#destructuring)). Several at once are separated by commas, `let a = 1, b, [c, d] = pair;`, and each is declared in turn, so later initialisers can use earlier names. A `const` needs a value for every name, and can't be assigned again (see [Scope and functions](#scope-and-functions)) |
 | Return | `return value;` or `return;` |
 | Function declaration | `function name(a, b) { ... }` (no `;` needed). Hoisted: it can be called anywhere in its block. Parameters can have defaults and be patterns, and the last can be a rest parameter: `function name(a, b = 1, {c}, ...rest) { ... }`. `function* name() { ... }` declares a [generator](#generators), and `async function name() { ... }` an [async function](#promises-and-async-functions) |
+| Import / export | `import { a } from "m";`, `export const x = 1;` and the other forms (see [Modules](#modules)) |
 | Class declaration | `class Name { ... }` or `class Name extends Parent { ... }` (no `;` needed). Like `let`, the name can't be used before the declaration has run (see [Classes](#classes)) |
 | If | `if (condition) statement`, optionally followed by `else statement` |
 | While | `while (condition) statement` |
@@ -157,7 +161,7 @@ This is the same order as JavaScript. Statements, conditions, brackets, indexes 
 - **`++` and `--`** add or subtract one from a variable, property or element. The prefix forms (`++i`) give the new value, and the postfix forms (`i++`) the old one. The value is converted to a number first, as `+x` would, so `s++` on `"5"` gives `5` and leaves `6`. The target's object and key are evaluated once, so `list[i++]++` moves `i` on by one; the same goes for compound assignments like `list[i++] += 1`.
 - **The longest operator wins**, as in JavaScript: `a+++b` is `a++ + b`, and `a--b` is a syntax error rather than `a - -b`. Write `a - -b` with a space.
 - **`a >>> b`** shifts right without the sign. The other bitwise operators work on 64-bit integers, but this one works on 32 bits as in JavaScript, since its point is a result that isn't negative: `-1 >>> 0` is `4294967295`.
-- **`typeof x`** gives `"number"`, `"string"` (for characters too), `"boolean"`, `"undefined"`, `"function"` or `"object"`, which includes `null` and lists, as in JavaScript. A name that doesn't exist gives `"undefined"`.
+- **`typeof x`** gives `"number"`, `"string"` (for characters too), `"boolean"`, `"undefined"`, `"function"`, `"symbol"`, `"bigint"` or `"object"`, which includes `null` and lists, as in JavaScript. A name that doesn't exist gives `"undefined"`.
 - **`void x`** evaluates `x` and gives `undefined`.
 - **`delete obj.name`** and **`delete obj[key]`** remove a property and give `true`. A list element becomes `undefined` and the list keeps its length, as JavaScript leaves a hole. Other values have no properties that can be removed, so `delete list.length` gives `false`. `delete name` leaves a variable alone and gives `false`, and deleting from `null` or `undefined` is a TypeError. Through an optional chain, `delete a?.b` gives `true` and removes nothing when `a` is `null` or `undefined`.
 - **`key in obj`** tells whether `obj` has the property, its own or its prototype's (`"push" in []` is true). For a list, it tells whether the index is in range. Using `in` on a number, string, boolean, `null` or `undefined` is a TypeError, as in JavaScript.
@@ -197,8 +201,9 @@ This is the same order as JavaScript. Statements, conditions, brackets, indexes 
 
 | Literal | Example | Value type |
 |---|---|---|
-| Integer | `42` | `IntegerValue` (64-bit) |
-| Number | `2.5`, `.5` | `NumberValue` (double) |
+| Integer | `42`, `1_000_000`, hexadecimal `0xFF`, binary `0b1010`, octal `0o17` | `IntegerValue` (64-bit) |
+| Number | `2.5`, `.5`, `1e3`, `6.02e+23`, `1E-7` | `NumberValue` (double) |
+| BigInt | `123n`, `1_000n` (see [BigInt](#bigint)) | `BigIntValue` |
 | String | `"hello"`, `"say \"hi\"\n"` | `StringValue` |
 | Character | `'a'`, `'\n'` | `CharacterValue` |
 | Template | `` `Hello, ${name}!` `` (see [Template literals](#template-literals)) | `StringValue` |
@@ -207,6 +212,8 @@ This is the same order as JavaScript. Statements, conditions, brackets, indexes 
 | Array | `[1, "two", x + 3]`, `[]` | `ListValue` |
 | Object | `{ name: "Ann", "full name": x, 1: true, [key]: v, age, greet() { ... }, get size() { ... } }`, `{}` | `ObjectValue` |
 | Regular expression | `/ab+c/gi` (see [Regular expressions](#regular-expressions)) | `RegexValue` |
+
+Number literals can group digits with single underscores, as in JavaScript (`1_000`, `0xFF_FF`). An integer literal too big for 64 bits is a number.
 
 Strings, characters and templates support the escapes `\n`, `\r`, `\t`, `\b`, `\f`, `\v`, `\0` and `\uXXXX`. A backslash before any other character stands for that character, so `\"`, `\'` and `\\` give a quote, an apostrophe and a backslash. A backslash at the end of a line continues the literal on the next line, without a line break, as in JavaScript.
 
@@ -476,7 +483,17 @@ try {
   try { throw new ValidationError("email"); }
   catch (e) { if (e instanceof ValidationError) report(e.field); else throw e; }
   ```
-- `instanceof Error` is true for every error, and `instanceof TypeError` (and so on) for errors made by that constructor or a class extending it. There's no `stack`.
+- `instanceof Error` is true for every error, and `instanceof TypeError` (and so on) for errors made by that constructor or a class extending it.
+- **`stack`** gives the error's text and the calls in progress when it was created, innermost first, with where each call was made:
+
+  ```
+  RangeError: negative: -1
+      at check (line 3, column 40)
+      at run (line 10, column 21)
+      at <program> (line 16, column 14)
+  ```
+
+  The first line inside a function points at the call that made the error (`RangeError(...)`). An error the interpreter raises itself, such as reading a property of `null`, is only known to be in its function, so that line has no position. Calls made by built-ins (a `map` callback, say) aren't listed. `stack` can be replaced, as in JavaScript, and a host reads it from `ScriptException.ScriptStackTrace`.
 - **Runaway recursion** throws a catchable `RangeError: Maximum call stack size exceeded` before the .NET stack overflows. (A .NET stack overflow can't be caught, and would end the host process.) The check measures the stack actually left, so it also protects hosts that run scripts on threads with small stacks.
 
 ### Built-in methods
@@ -491,13 +508,14 @@ return words.filter(function(w) { return w.length > 3; }).map(function(w) { retu
 
 | On | Methods |
 |---|---|
-| Lists (change the list) | `push(...items)`, `pop()`, `shift()`, `unshift(...items)`, `splice(start, deleteCount?, ...items)`, `reverse()`, `sort(compare?)` |
-| Lists (return a new value) | `slice(start?, end?)`, `concat(...listsOrItems)`, `indexOf(x)`, `lastIndexOf(x)`, `includes(x)`, `join(separator = ",")` |
-| Lists (take a callback) | `forEach`, `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce(callback, initial?)` |
-| Strings | `indexOf`, `lastIndexOf`, `includes`, `startsWith`, `endsWith`, `charAt`, `slice`, `substring`, `split`, `toUpperCase`, `toLowerCase`, `trim`, `trimStart`, `trimEnd`, `padStart`, `padEnd`, `repeat`, `replace`, `replaceAll`, `concat`, and with regular expressions `match`, `matchAll` and `search` |
+| Lists (change the list) | `push(...items)`, `pop()`, `shift()`, `unshift(...items)`, `splice(start, deleteCount?, ...items)`, `reverse()`, `sort(compare?)`, `fill(value, start?, end?)`, `copyWithin(target, start?, end?)` |
+| Lists (return a new value) | `slice(start?, end?)`, `concat(...listsOrItems)`, `indexOf(x)`, `lastIndexOf(x)`, `includes(x)`, `join(separator = ",")`, `at(index)`, `flat(depth = 1)`, `toReversed()`, `toSorted(compare?)`, `toSpliced(...)`, `with(index, value)`, and the iterators `keys()`, `values()` and `entries()` |
+| Lists (take a callback) | `forEach`, `map`, `filter`, `find`, `findIndex`, `findLast`, `findLastIndex`, `some`, `every`, `flatMap`, `reduce(callback, initial?)`, `reduceRight(callback, initial?)` |
+| Strings | `indexOf`, `lastIndexOf`, `includes`, `startsWith`, `endsWith`, `charAt`, `charCodeAt`, `codePointAt`, `at`, `slice`, `substring`, `split`, `toUpperCase`, `toLowerCase`, `trim`, `trimStart`, `trimEnd`, `padStart`, `padEnd`, `repeat`, `replace`, `replaceAll`, `concat`, `normalize(form = "NFC")`, `localeCompare` (invariant culture), and with regular expressions `match`, `matchAll` and `search` |
 
 Most of them behave as they do in JavaScript:
-- `slice` and `splice` accept negative positions, counting back from the end.
+- `slice`, `splice`, `at`, `with` and `fill` accept negative positions, counting back from the end.
+- `toReversed`, `toSorted`, `toSpliced` and `with` leave the list alone and give a changed copy.
 - `push` and `unshift` return the new length.
 - `pop` and `shift` return `undefined` when the list is empty.
 - With a string to search for, `replace` replaces only the first occurrence. See [Regular expressions](#regular-expressions) for regex searches and replacement patterns.
@@ -510,16 +528,20 @@ The differences from JavaScript:
 - **`sort()` with no comparer** orders values with the language's `<`: numbers numerically, strings ordinally. JavaScript compares everything as strings, so there `[10, 9].sort()` stays `[10, 9]`; here it's `[9, 10]`. The sort is stable.
 - **`s[i]`** gives a character (`'e'`), whereas `s.charAt(i)` gives a one-character string (`"e"`).
 
-The methods are `NativeFunction`s defined in [Builtins/](Builtins/). To add one, add an entry to `ArrayMethods` or `StringMethods`.
+`Array(n)` makes a list of `n` `undefined`s (`Array(1, 2)` is `[1, 2]`), and `Array.isArray(x)`, `Array.from(iterableOrArrayLike, map?)` and `Array.of(...items)` work as in JavaScript. `String.fromCharCode` and `String.fromCodePoint` build strings from character codes.
+
+The methods are `NativeFunction`s defined in [Builtins/](Builtins/). To add one, add an entry to `ArrayMethods` or `StringMethods` (the more recent ones are in `AddedMethods.cs`).
 
 ### Numbers, Math and Object
 
-Integers and numbers have two methods:
+Integers and numbers have these methods:
 
 | Method | Example |
 |---|---|
 | `toFixed(digits = 0)` | `3.14159.toFixed(2)` is `"3.14"` |
 | `toString(radix = 10)` | `255.toString(16)` is `"ff"`. A radix other than 10 needs a whole number |
+| `toPrecision(digits?)` | `123.456.toPrecision(4)` is `"123.5"`, and `123456.toPrecision(2)` is `"1.2e+5"` |
+| `toExponential(digits?)` | `123.456.toExponential(2)` is `"1.23e+2"` |
 
 `5.toFixed(2)` works without brackets, because `5.` isn't a number literal here (JavaScript needs `(5).toFixed(2)`).
 
@@ -527,7 +549,7 @@ There are also built-in globals, available in every script:
 
 | Global | Members |
 |---|---|
-| `Math` | `PI`, `E`, `abs`, `sign`, `min`, `max`, `pow`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `cbrt`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `random` |
+| `Math` | `PI`, `E`, `LN2`, `LN10`, `LOG2E`, `LOG10E`, `SQRT2`, `SQRT1_2`, `abs`, `sign`, `min`, `max`, `pow`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `cbrt`, `exp`, `expm1`, `log`, `log1p`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `hypot`, `fround`, `clz32`, `imul`, `random` |
 | `Number` | `isInteger`, `isNaN`, `isFinite`, `parseInt`, `parseFloat`, `MAX_SAFE_INTEGER`, `MIN_SAFE_INTEGER`, `MAX_INTEGER`, `MIN_INTEGER`, `EPSILON`, `NaN`, `POSITIVE_INFINITY`, `NEGATIVE_INFINITY` |
 | `Object` | `keys`, `values`, `entries`, `fromEntries`, `assign`, `hasOwn` |
 | `String` | `String(value)` converts a value to text as `+` does. `String.raw` is the tag that keeps a template's escapes as written, and can also be called as `String.raw({raw: ["a", "b"]}, 1)` |
@@ -552,7 +574,11 @@ Most of these behave as they do in JavaScript:
 - The global `isNaN` and `isFinite` convert their argument, so `isNaN("x")` is true. `Number.isNaN` and `Number.isFinite` don't.
 - `Object.keys`, `values` and `entries` list an object's own properties in the order they were added.
 - `Object.assign(target, ...sources)` copies properties into `target` and returns it.
-- `Object.create(proto)` makes an empty object whose prototype is `proto` (or none, for `null`), and `Object.getPrototypeOf(value)` gives a value's prototype, or `null`.
+- `Object.create(proto)` makes an empty object whose prototype is `proto` (or none, for `null`), `Object.getPrototypeOf(value)` gives a value's prototype, or `null`, and `Object.setPrototypeOf(obj, proto)` changes it.
+- **`Object.freeze`, `seal` and `preventExtensions`**, with `isFrozen`, `isSealed` and `isExtensible`: a frozen object's properties can't be added, removed or written, a sealed one's can only be written, and a non-extensible one can't gain properties. Breaking those rules is a `TypeError` (as in JavaScript's strict mode), such as `Cannot assign to read only property 'x' of object`.
+- **`Object.defineProperty(obj, key, descriptor)`** and `defineProperties` define a property with `value`, `writable`, `enumerable` and `configurable`, or with `get` and `set`; as in JavaScript, those three default to `false` for a new property. `getOwnPropertyDescriptor(s)` describe properties the same way, and `getOwnPropertyNames` lists every own key, enumerable or not.
+- `Object.is(a, b)` is like `===`, except that `NaN` equals `NaN` and `0` and `-0.0` differ. `Object.groupBy(items, callback)` and `Map.groupBy` group items by the key the callback gives.
+- `Number.isSafeInteger`, `MAX_VALUE` and `MIN_VALUE` are there too.
 - Only enumerable properties are listed: class methods and a prototype's `constructor` aren't, as in JavaScript. Getters are read for their values.
 
 Where this language's separate integer and number types matter:
@@ -589,6 +615,84 @@ seen.values();                      // [3, 1, 2]: duplicates dropped, first-seen
 - **`keys()`, `values()` and `entries()`** return lists rather than iterators. A Map or Set can be looped over directly with `for…of`.
 - **Entries aren't properties.** `map.x = 1` is an error (use `set`), and `Object.keys(map)` is `[]`. `Object.fromEntries(map)` turns a Map into an object.
 - **JSON** writes them in their natural shapes rather than as JavaScript's `{}` (see [JSON](#json)).
+
+Sets also have JavaScript's set algebra: `union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf` and `isDisjointFrom`, each taking another Set.
+
+**WeakMap and WeakSet** work as in JavaScript: `new WeakMap(entries?)` with `get`, `set`, `has` and `delete`, and `new WeakSet(values?)` with `add`, `has` and `delete`. Keys must be objects (or symbols not made by `Symbol.for`), and holding one doesn't keep it alive, so there's no `size` and no way to list them.
+
+### Symbols and iterators
+
+```js
+const id = Symbol("id");
+const user = {name: "Ann", [id]: 7};
+user[id];                                // 7
+Object.keys(user);                       // ["name"]: symbol keys aren't listed
+
+class Countdown {
+    constructor(from) { this.from = from; }
+    *[Symbol.iterator]() { for (let i = this.from; i > 0; i--) yield i; }
+}
+[...new Countdown(3)];                   // [3, 2, 1]
+```
+
+- **`Symbol(description?)`** makes a unique value, mostly used as a property key that can't clash with others. `Symbol.for(key)` gives the same symbol for the same key everywhere, and `Symbol.keyFor` gives a registered symbol's key. A symbol has `description` and `toString()`, and `typeof` gives `"symbol"`.
+- **Symbol keys aren't listed** by `Object.keys`, `values`, `entries`, `for…in` or `JSON.stringify`; `Object.getOwnPropertySymbols` lists them. Spread and printing include them.
+- **A symbol doesn't turn into text by itself:** `"" + s` and `` `${s}` `` are `TypeError`s. Use `String(s)` or `s.toString()`.
+- **`Symbol.iterator`** makes an object iterable: its `[Symbol.iterator]()` method returns an iterator, an object whose `next()` gives `{value, done}`. `for…of`, spread, destructuring, `yield*`, `Array.from`, `Map`, `Set` and `Promise.all` all accept such objects. A generator method, as above, is the easiest way to write one. If a loop stops early, the iterator's `return()` method is called, if it has one.
+- **Built-in iterables have iterators too:** `list[Symbol.iterator]()`, and likewise for strings, Maps, Sets and generators, gives an iterator to drive by hand with `next()`.
+
+### BigInt
+
+```js
+2n ** 64n;                               // 18446744073709551616n
+7n / 2n;                                 // 3n: division truncates
+BigInt("0xff") + 1n;                     // 256n
+1n + 1;                                  // TypeError: Cannot mix BigInt and other types
+```
+
+BigInts work as in JavaScript:
+- **They're whole numbers of any size**, written `123n` or made by `BigInt(value)` from a whole number, text or a boolean. `typeof` gives `"bigint"`, and they print as `123n`.
+- **Arithmetic and bitwise operators** work between two BigInts, exactly: `+`, `-`, `*`, `/` (truncating), `%`, `**`, `&`, `|`, `^`, `~`, `<<` and `>>`, and `++`/`--`. Dividing by `0n` is a `RangeError`, and `>>>` and unary `+` are `TypeError`s.
+- **Mixing a BigInt with a number** in arithmetic is a `TypeError`, as is passing one to `Math`. Comparisons do mix: `1n < 1.5`, `1n == 1` and `1n == "1"` are true, though `1n === 1` is false.
+- `toString(radix?)`, `BigInt.asIntN(bits, n)` and `BigInt.asUintN(bits, n)` work as in JavaScript. `JSON.stringify` refuses BigInts.
+
+### Modules
+
+```js
+// "geometry", as the host's ModuleLoader finds it
+export const unit = 1;
+export function area(r) { return Math.PI * r * r; }
+export default class Circle { constructor(r) { this.r = r; } }
+
+// the program
+import Circle, { area as circleArea } from "geometry";
+import * as geometry from "geometry";
+circleArea(2);                           // 12.566...
+```
+
+Modules work as in JavaScript, with the host deciding where they come from:
+- **The host gives a `ModuleLoader`** on the program's context (`context.Modules`). It's made with a function from a module's name, the text in quotes, to its source, or `null` if there's none. Names are passed as written; the host decides what they mean. Without a loader, `import` is an error.
+- **Each module runs once**, the first time it's imported, in a context of its own, and every importer shares its exports. A module with a top-level `await` finishes before its importer carries on. A module that throws isn't kept, so importing it again runs it again.
+- **Imports** come in every form: `import x from "m"` (the default export), `import { a, b as c } from "m"`, `import * as ns from "m"`, `import x, { a } from "m"`, `import x, * as ns from "m"`, and `import "m"` just to run a module. They're hoisted: the modules run before the rest of the program. Imported names are read-only and **live**: they always give the exporting module's current value.
+- **Exports:** `export` before a `var`, `let`, `const`, function or class declaration; `export { a, b as c };`; `export default value;`, `export default function() {}` or `export default class {}`; and the re-exports `export { a } from "m";`, `export * from "m";` and `export * as ns from "m";`.
+- **A namespace object** (`import * as ns`) has the exports as read-only properties, in alphabetical order. `ModuleLoader.Import(name)` gives one to the host.
+- Modules can import each other in a cycle, as long as neither reads the other's bindings before they're set. Importing a name a module doesn't export is a `SyntaxError`, and so is exporting one name twice.
+- A module doesn't see the variables of the program that imported it: it shares only what it exports. `import` and `export` only work outside functions.
+
+### Proxy and Reflect
+
+```js
+const logged = [];
+const watched = new Proxy({}, {
+    set(target, key, value) { logged.push(key); target[key] = value; return true; },
+});
+watched.x = 1;                           // logged is ["x"]
+
+Reflect.ownKeys({a: 1, [Symbol("s")]: 2});   // ["a", Symbol(s)]
+```
+
+- **`new Proxy(target, handler)`** stands in for `target`, calling the handler's traps for the operations it has them for: `get`, `set`, `has` (`in`), `deleteProperty` (`delete`), `ownKeys` (`Object.keys`, `for…in`, spread), `getPrototypeOf` (`instanceof`), and for a function, `apply` (calls) and `construct` (`new`). A `set` or `deleteProperty` trap that returns something falsy is a `TypeError`. Other operations go straight to the target. `Proxy.revocable` gives `{proxy, revoke}`.
+- **`Reflect`** has the object operations as functions: `get`, `set`, `has`, `deleteProperty`, `ownKeys` (every own key, symbols and non-enumerable ones included), `getPrototypeOf`, `setPrototypeOf`, `defineProperty`, `getOwnPropertyDescriptor`, `isExtensible`, `preventExtensions`, `apply` and `construct`. Those that change something give `false` rather than throwing when they can't.
 
 ### Regular expressions
 
@@ -722,7 +826,7 @@ return data.tags.length;                     // 2
 
 ### Identifiers and keywords
 
-Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `let`, `const`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null`, `undefined`, `typeof`, `void`, `delete`, `in`, `instanceof`, `new`, `class`, `extends`, `super`, `yield` and `await` can't be used as names. (`this` is a name the language gives a value; `of`, `get`, `set`, `static` and `async` are only keywords where they're expected, so they can be names too.) They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)). Property names are different: after `.`, and before `:` in an object literal or pattern, any word will do, as in JavaScript, so `map.delete(key)` and `{default: 1}` work.
+Identifiers start with a letter or `_`, followed by letters, digits or `_`. The keywords `var`, `let`, `const`, `function`, `return`, `if`, `else`, `while`, `do`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw`, `switch`, `case`, `default`, `true`, `false`, `null`, `undefined`, `typeof`, `void`, `delete`, `in`, `instanceof`, `new`, `class`, `extends`, `super`, `yield`, `await`, `import` and `export` can't be used as names. (`this` is a name the language gives a value; `of`, `get`, `set`, `static`, `async`, `as` and `from` are only keywords where they're expected, so they can be names too.) They're removed from the identifier pattern with `Except` (see [Patterns.cs](Patterns.cs)). Property names are different: after `.`, and before `:` in an object literal or pattern, any word will do, as in JavaScript, so `map.delete(key)` and `{default: 1}` work.
 
 Keywords are only recognised as whole words, so names that start with one are fine: `variable`, `returnValue`, `elsewhere` and `breakout` are ordinary names, not `var iable` or `return Value`. A keyword needs no space before punctuation: `return(x)`, `if(x)`, `else{`, `case"a":` and `throw(e)` all work. Nor can a keyword start straight after a letter or digit, so `Math.asin(1)` isn't `Math.as in (1)`. (The grammar uses the library's `[Keyword]` attribute for this.)
 
@@ -744,7 +848,7 @@ Keywords are only recognised as whole words, so names that start with one are fi
 - **Rest parameters:** a last parameter written `...name` gets a list of the remaining arguments, which is empty when there are none. So `function sum(...xs)` called as `sum(1, 2, 3)` gets `xs` as `[1, 2, 3]`, and `function(a, ...rest)` called with one argument gets `rest` as `[]`. As in JavaScript, there can only be one, it must come last, and it can't have a trailing comma.
 - **`args`:** every function also gets an `args` list holding all its arguments, like JavaScript's `arguments`. A parameter called `args` takes its place.
 - Recursion is limited by the stack available. Going too deep throws a catchable `RangeError` (see [Exceptions](#exceptions)).
-- In `obj.method(x)`, `obj` is passed as `this`, and its members can be read by name inside the function.
+- In `obj.method(x)`, `obj` is passed as `this`, and, if it's an object, its members can be read by name inside the function. (A list's or string's built-in methods aren't, so a callback with a list as `this`, such as a `JSON.parse` reviver, still sees the script's own `keys` or `values` variables.)
 
 ## Values and runtime
 
@@ -764,6 +868,12 @@ Runtime values live in `Mellow.Script.Values` and all implement `IValue`, which 
 | `IIterable` | The iterator protocol: `Iterate()` gives the items that `for…of`, spread and array destructuring step through. `ListValue`, `StringValue`, `CharacterValue`, `MapValue` and `SetValue` implement it; implement it on your own value type to make it iterable |
 | `FunctionValue` | A script function (`IFunction.Call(thisValue, arguments)`). `Kind` says whether it's a normal function, an arrow function, a method or a class. Normal functions and classes are `IConstructor`s, which `new` uses (`Construct(arguments, newTarget)`) |
 | `ClassValue` | A class: a `FunctionValue` whose body is its constructor, with its `Parent` class, if any. Its methods live on its `prototype` |
+| `SymbolValue` | A symbol. `SymbolValue.Iterator` is `Symbol.iterator` |
+| `BigIntValue` | A BigInt, holding a `System.Numerics.BigInteger`. Prints as `123n` |
+| `ProxyValue`, `FunctionProxyValue` | A proxy, and a proxy for a function |
+| `WeakMapValue`, `WeakSetValue` | A WeakMap or WeakSet |
+| `ModuleNamespaceValue` | A module's namespace object |
+| `IteratorValue` | An iterator over a built-in iterable, as `list[Symbol.iterator]()` gives |
 | `GeneratorValue` | What a generator function gives: an iterator (`next`, `return`, `throw`) that's also `IIterable` |
 | `PromiseValue` | A promise: `IsPending`, `IsFulfilled`, `IsRejected` and `Result` tell a host how it settled. Prints as `Promise {1}`, `Promise {<pending>}` or `Promise {<rejected> Error: bad}` |
 | `NativeFunction` | A function implemented in C#. Wrap a `Func<IValue, IReadOnlyList<IValue>, IValue>` (this, arguments) to give scripts your own functions |
@@ -802,9 +912,10 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 
 ## Limitations
 
-- No `stack` traces, or `toPrecision`/`toExponential` on numbers.
 - Classes have no private members (`#x`), static blocks or `new.target`, and only the error constructors among the built-ins can be extended.
-- Parse errors only report "Not complete", with no position.
+- Function and class expressions are anonymous (`function f() {}` as a value isn't supported), since as a statement it would read as a declaration. They take the name of the variable or property they're assigned to.
+- Syntax errors say where they are, but not what was expected there.
+- No typed arrays (`Uint8Array` and the like) or `ArrayBuffer`, no dynamic `import()`, and proxies have no `getOwnPropertyDescriptor`, `defineProperty`, `setPrototypeOf`, `isExtensible` or `preventExtensions` traps.
 - No async generators (`async function*`) or `for await`.
 - `yield` and `await` work in every statement, and in most expressions, but not inside `++` or `--`, `delete`, a tagged template, a destructuring pattern (in its defaults or assignment targets), `super[...]`'s key, `new`'s callee unless it's in brackets, or a class's `extends`, computed keys and fields. Using one there is a `SyntaxError` when the code runs. The rest of the function isn't affected.
 - Generators and async functions run on a slower, resumable interpreter, but only for the statements and expressions that contain a `yield` or `await`; the rest of their bodies, and all other code, runs at the usual speed.
@@ -821,14 +932,16 @@ Parser.Parse<Block>("{ sb.Append(\"hi \"); sb.Append(42); return sb.Length; }").
 | `Coroutines/` | The resumable interpreter that generators and async functions run on (`Resumable.*.cs`, with `Suspendable.cs` deciding which nodes need it), the async function driver, and the `EventLoop` |
 | `Classes.cs` | Class declarations and expressions, class members, and how a class is made from them |
 | `New.cs` | `new`, `super(...)` and `super.name` |
+| `Modules.cs` | `import` and `export`, the `ModuleLoader`, and module namespaces |
+| `CallStack.cs` | The calls in progress, for errors' stack traces |
 | `ControlFlow/` | `if`/`else`, `while`, `do`/`while`, `for`, `for…of`/`for…in` (`ForEach.cs`), `switch`, `break`, `continue`, `throw` and `try`/`catch`/`finally` |
 | `ScriptException.cs` | The exception an uncaught `throw` raises, and the conversion of .NET exceptions to error objects |
 | `Variable.cs`, `Brackets.cs`, `Call.cs`, `MemberAccess.cs`, `Index.cs`, `OptionalChaining.cs`, `TaggedTemplate.cs`, `Spread.cs`, `Parameters.cs`, `Destructuring.cs` | Basic and postfix expressions |
 | `Constants/` | Literal nodes |
 | `Operators/` | Operator nodes, one folder per kind, plus `CommaOperation.cs`, `KeywordOperations.cs` (`typeof`, `void`, `delete`, `in`, `instanceof`) and `Operations.cs` (runtime semantics) |
 | `Initialisers/` | Function (including generator and async), arrow function, array, object (with its methods, getters and setters), regular expression and template literals |
-| `Values/` | Runtime value types, including `NativeFunction` for functions written in C#, `ClassValue`, `GeneratorValue`, `PromiseValue`, and `IIterable.cs`, the iterator protocol |
-| `Builtins/` | Built-in list, string, number, regular expression and date methods, Map and Set, the error constructors, `Promise` and the timers, and the `Math`, `Number`, `Object`, `JSON`, `RegExp` and `Date` globals |
+| `Values/` | Runtime value types, including `NativeFunction` for functions written in C#, `ClassValue`, `GeneratorValue`, `PromiseValue`, `SymbolValue`, `BigIntValue`, `ProxyValue`, the weak collections, and `IIterable.cs`, the iterator protocol, which also steps through objects with a `[Symbol.iterator]` method |
+| `Builtins/` | Built-in list, string, number, regular expression and date methods (`AddedMethods.cs` has the more recent ones), Map and Set, the error constructors, `Promise` and the timers, `Symbol`, `BigInt`, `Reflect` and `Proxy`, and the `Math`, `Number`, `Object`, `Array`, `JSON`, `RegExp` and `Date` globals |
 | `External/` | .NET interop: wrappers, method overload resolution, prototypes |
 | `Context.cs` | Variable scope and return state |
 | `Utility/` | Reflection helpers |

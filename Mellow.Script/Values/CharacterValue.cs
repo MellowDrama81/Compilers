@@ -22,7 +22,7 @@ namespace Mellow.Script.Values
         {
             get
             {
-                return UndefinedValue.Instance;
+                return key == SymbolValue.Iterator ? Iteration.IteratorMethod : UndefinedValue.Instance;
             }
             set
             {

@@ -7,7 +7,7 @@ namespace Mellow.Script.Builtins
     /// Built-in methods available on every list: <c>[1, 2].map(function(x) { return x * 2; })</c>.
     /// They follow JavaScript's semantics unless noted.
     /// </summary>
-    public static class ArrayMethods
+    public static partial class ArrayMethods
     {
         private static readonly Dictionary<string, NativeFunction> methods = new[]
         {
@@ -161,7 +161,7 @@ namespace Mellow.Script.Builtins
                     accumulator = callback.Call(UndefinedValue.Instance, new[] { accumulator, list.Items[i], new IntegerValue(i), list });
                 return accumulator;
             }),
-        }.ToDictionary(method => method.Name);
+        }.Concat(AddedMethods()).ToDictionary(method => method.Name);
 
         /// <summary>The built-in method called <paramref name="name"/>, or <c>undefined</c>.</summary>
         public static IValue Get(string name) => methods.TryGetValue(name, out NativeFunction? method) ? method : UndefinedValue.Instance;

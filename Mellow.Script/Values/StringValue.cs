@@ -33,6 +33,7 @@ namespace Mellow.Script.Values
         {
             get
             {
+                if (key == SymbolValue.Iterator) return Iteration.IteratorMethod;
                 if (key is StringValue stringKey)
                 {
                     switch (stringKey.Value)

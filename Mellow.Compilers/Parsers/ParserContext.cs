@@ -19,15 +19,28 @@ namespace Mellow.Compilers.Parsers
 
         /// <param name="previous">The character before this one, or <c>'\0'</c> at the start of the input.</param>
         public ParserContext(MatcherSource matcherSource, int index, char character, char previous = '\0')
+            : this(matcherSource, index, 0, 0, character, previous) { }
+
+        /// <param name="line">The line of <paramref name="character"/>, counting from 1.</param>
+        /// <param name="column">The column of <paramref name="character"/>, counting from 1.</param>
+        public ParserContext(MatcherSource matcherSource, int index, int line, int column, char character, char previous = '\0')
         {
             MatcherSource = matcherSource;
             Index = index;
+            Line = line;
+            Column = column;
             Character = character;
             Previous = previous;
         }
 
         public MatcherSource MatcherSource { get; }
         public int Index { get; }
+
+        /// <summary>The line of <see cref="Character"/>, counting from 1; tokens starting here are given it.</summary>
+        public int Line { get; }
+
+        /// <summary>The column of <see cref="Character"/>, counting from 1.</summary>
+        public int Column { get; }
         public char Character { get; }
 
         /// <summary>The character before <see cref="Character"/>, or <c>'\0'</c> at the start of the input.</summary>
@@ -205,7 +218,7 @@ namespace Mellow.Compilers.Parsers
         {
             if (!tokenParsers.TryGetValue((matcher, lookahead), out TokenParser? parser))
             {
-                parser = new TokenParser(tokenBuilder, Index, matcher, lookahead);
+                parser = new TokenParser(tokenBuilder, Index, Line, Column, matcher, lookahead);
                 tokenParsers.Add((matcher, lookahead), parser);
             }
             return parser;

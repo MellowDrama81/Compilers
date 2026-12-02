@@ -50,7 +50,7 @@ namespace Mellow.Script.Values
                 "return" => returnMethod,
                 "throw" => throwMethod,
                 _ => UndefinedValue.Instance,
-            } : UndefinedValue.Instance;
+            } : key == SymbolValue.Iterator ? Iteration.ReturnThis : UndefinedValue.Instance;
             set => throw new Exception("A generator's properties can't be set");
         }
 

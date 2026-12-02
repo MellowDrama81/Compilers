@@ -55,23 +55,28 @@ namespace Mellow.Script.ControlFlow
             // An exception still to be rethrown once the finally block has run.
             Exception? pending = null;
 
+            // Calls the exception unwound are still on the call stack, so it's trimmed back to here (see CallStack).
+            int depth = CallStack.Depth;
             try
             {
                 Body.Run(context);
             }
             catch (Exception exception) when (Catch is not null)
             {
+                CallStack.TrimTo(depth);
                 try
                 {
                     Catch.Run(context, exception);
                 }
                 catch (Exception fromCatch)
                 {
+                    CallStack.TrimTo(depth);
                     pending = fromCatch;
                 }
             }
             catch (Exception exception)
             {
+                CallStack.TrimTo(depth);
                 pending = exception;
             }
 

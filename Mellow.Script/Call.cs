@@ -59,7 +59,8 @@ namespace Mellow.Script
                 throw new Exception($"{Target} is not a function");
 
             IValue[] arguments = Element.ResolveAll(Arguments, context);
-            return callable.Call(thisValue, arguments);
+            CallStack.Enter(callable, LeftBracket);
+            return CallStack.Exit(callable.Call(thisValue, arguments));
         }
 
         public override string ToString() => $"{Target}{(Optional is null ? "" : "?.")}({string.Join(", ", Arguments)})";

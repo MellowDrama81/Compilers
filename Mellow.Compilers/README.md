@@ -121,7 +121,11 @@ parser.Write('2');
 IExpression result = parser.Read();
 ```
 
-- `Read()` throws `Exception("Not complete")` if the input so far doesn't form a complete `T`. That covers both syntax errors and input that's merely unfinished. No position or expected-token information is reported yet.
+- `Read()` throws a `ParseException` if the input so far doesn't form a complete `T`, saying where:
+  - **A syntax error** is reported at the first character that no way of parsing the input could take: `Not complete: unexpected ')' at line 2, column 7`. Once every parse path has died, later input is ignored.
+  - **Input that's merely unfinished** is reported just after its last character that isn't whitespace: `Not complete: unexpected end of input at line 3, column 1`.
+
+  The exception has `Index` (from 0), `Line` and `Column` (from 1; lines end at `\n`), `Character` (null at the end of the input) and `IsEndOfInput`. The message still starts with `Not complete`. There's no "expected one of" list yet.
 - The **whole** input must match. Trailing text the grammar can't consume makes the parse fail. Leading and trailing whitespace is fine if whitespace is ignored (see below).
 - A `Parser<T>` is single-use: keep writing to it, then read it once.
 
@@ -141,7 +145,7 @@ Each parameter of a `[Nonterminal]` constructor is matched in order. What a para
 | `[Separator(",")] IEnumerable<T>` | One or more `T`, separated by `,` | `Multiple<T, Token>` |
 | `Multiple<T, TSeparator>` | One or more `T`, separated by `TSeparator` nonterminals | `Multiple<T, TSeparator>` |
 
-A `Token` records the matched text (`Value`) and the character offset where it started (`Index`). It's common to keep literal tokens as properties, for example so that error messages can report where an operator was.
+A `Token` records the matched text (`Value`), the character offset where it started (`Index`), and its `Line` and `Column` (counting from 1). It's common to keep literal tokens as properties, for example so that error messages or stack traces can report where an operator or call was.
 
 `[Literal]` and `[Pattern]` also work on list parameters, where they apply to each item. For example, `[Literal("!")] IEnumerable<Token>` matches `!!!`.
 
@@ -325,7 +329,7 @@ A rough picture, useful when debugging:
 
 - **Implementations must be loaded.** The search for implementations covers assemblies already loaded in the `AppDomain`. If your grammar types live in an assembly nothing has touched yet, they won't be found. The search is also global, so any loaded class implementing your interface becomes part of the grammar.
 - **Ambiguity is resolved arbitrarily.** If the input can be parsed more than one way, the first complete alternative found wins, and that order depends on reflection order. Design grammars to be unambiguous.
-- **No error reporting yet.** A failed parse only reports "Not complete".
+- **Error reporting is basic.** A failed parse says where it failed (see [Parsing API](#parsing-api)), but not what was expected there.
 - **Lists need at least one item**, and separated lists don't accept trailing separators (see [Lists](#lists)).
 - **Open generic rules** are supported: a generic class that implements a generic interface is closed over the requested type's arguments.
 - **Constructors run during parsing.** A node is built each time its sub-parse completes, which can be several times for different prefixes of the input. Keep constructors cheap and free of side effects, and don't change the nodes they're given: one node can be handed to several alternatives that are still being tried. Do validation and evaluation later, on the finished tree.

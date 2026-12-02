@@ -21,6 +21,11 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 | `ObjectLiteralTests.cs` | Shorthand properties, methods, computed keys and getters and setters in object literals, and getters being read by `Object.values`, spread, destructuring, JSON, `for…in` and `Map` |
 | `GeneratorTests.cs` | Generators: `next`, `return` and `throw` (including `finally` blocks and the generator already running), `yield*` with generators and other iterables, generators as iterables (closed when a loop stops early), `yield` in every kind of statement and expression, generator methods, misuse, and the README's examples |
 | `AsyncTests.cs` | Promises (`then`/`catch`/`finally`, thenables, chaining cycles, the combinators), async functions, methods and arrows, `await` in loops and expressions, interleaving, job order compared with JavaScript's, top-level `await`, unhandled rejections, timers (off by default, then with `EventLoop.UseTimers`), running jobs from the host, and the README's examples |
+| `SymbolTests.cs` | Symbols: uniqueness, the registry, symbol keys and what lists them, conversions; `Symbol.iterator` for script-defined iterables and iterators (closing them when a loop stops early, and misbehaving ones), and the iterators of built-in iterables |
+| `MoreBuiltinTests.cs` | The built-ins added by the audit against JavaScript: list, string and number methods (`at`, `flat`, `toSorted`, `codePointAt`, `toPrecision` and so on), `Array`, the rest of `Math`, Set algebra, `groupBy`, freezing and sealing, property descriptors, `Object.is` and prototypes |
+| `ModuleTests.cs` | Modules: every form of `import` and `export`, live and read-only bindings, running each module once, re-exports, top-level `await` in a module, cycles, the errors, the host's `ModuleLoader`, and the README's example |
+| `ReflectionTests.cs` | `Proxy` (each trap, function proxies, revoking) and `Reflect`; BigInt (arithmetic, comparisons, conversions and the errors for mixing); WeakMap and WeakSet; the README's examples |
+| `DiagnosticsTests.cs` | Syntax errors with their line and column, tokens' positions, errors' stack traces (including after caught errors), and the numeric literals: exponents, hexadecimal, binary and octal, and separators |
 | `DestructuringTests.cs` | Array and object patterns in declarations, assignments, parameters and catch clauses: holes, rest, nesting, defaults, iterables and primitives, errors; and default parameters |
 | `BuiltinTests.cs` | Built-in list, string and number methods, and the `Math`, `Number` and `Object` globals |
 | `RegexTests.cs` | Regular expressions: literals beside division, group numbering, flags and `lastIndex`, replacement patterns, `split`, the match timeout |
@@ -63,7 +68,7 @@ What's left uncovered is mostly small `Equals` overloads, indexers on primitive 
 
 ## Writing tests
 
-Most language tests are rows in a table: a source string and the expected result as text. Add a row to the table in the file for that feature:
+Most language tests are rows in a table: a source string and the expected result as text. A syntax error shows as just `ERROR Not complete`, whatever its position, so the tables don't depend on where the parser stops; `DiagnosticsTests.cs` checks positions. Add a row to the table in the file for that feature:
 
 ```csharp
 ("{ var a = 1; a += 2; return a; }", "3"),

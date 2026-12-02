@@ -23,6 +23,22 @@ namespace Mellow.Script.Values
             Message = message;
             Cause = cause;
             HostException = hostException;
+            frames = CallStack.Capture();
+        }
+
+        /// <summary>The calls in progress when it was created, for <see cref="Stack"/>.</summary>
+        private readonly CallStack.Frame[] frames;
+
+        private string? stack;
+
+        /// <summary>
+        /// <c>error.stack</c>: <c>Name: message</c>, then a line for each call in progress when the error was created,
+        /// innermost first, such as <c>    at load (line 4, column 17)</c>. It can be replaced, as in JavaScript.
+        /// </summary>
+        public string Stack
+        {
+            get => stack ??= string.Join("\n", CallStack.Describe(frames).Select(line => "    " + line).Prepend(ToString()));
+            set => stack = value;
         }
 
         public string Name { get; set; }
@@ -63,6 +79,7 @@ namespace Mellow.Script.Values
                     case StringValue { Value: "name" }: return new StringValue(Name);
                     case StringValue { Value: "message" }: return new StringValue(Message ?? "");
                     case StringValue { Value: "cause" }: return Cause ?? UndefinedValue.Instance;
+                    case StringValue { Value: "stack" }: return new StringValue(Stack);
                 }
                 if (properties.TryGetValue(key, out IValue? value)) return value;
                 if (Prototype is ObjectValue prototype)
@@ -79,6 +96,7 @@ namespace Mellow.Script.Values
                     case StringValue { Value: "name" }: Name = value.ToString() ?? ""; return;
                     case StringValue { Value: "message" }: Message = value is StringValue text ? text.Value : value.ToString(); return;
                     case StringValue { Value: "cause" }: Cause = value is UndefinedValue ? null : value; return;
+                    case StringValue { Value: "stack" }: Stack = value.ToString() ?? ""; return;
                 }
                 if (value is UndefinedValue) properties.Remove(key);
                 else properties[key] = value;

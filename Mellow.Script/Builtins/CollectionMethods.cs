@@ -6,7 +6,7 @@ namespace Mellow.Script.Builtins
     /// The <c>Map</c> and <c>Set</c> globals and their methods, following JavaScript. <c>keys()</c>, <c>values()</c> and
     /// <c>entries()</c> return lists rather than iterators, since the language has no iterators.
     /// </summary>
-    public static class CollectionMethods
+    public static partial class CollectionMethods
     {
         #region Map
 
@@ -54,8 +54,9 @@ namespace Mellow.Script.Builtins
             ObjectValue obj => new MapValue(obj.OwnProperties),
             // Any other iterable of [key, value] pairs, such as a list or a Set.
             IIterable pairs and not StringValue and not CharacterValue => new MapValue(pairs.Iterate().Select(ToEntry)),
+            IValue other when Iteration.IsIterable(other) => new MapValue(Iteration.Values(other, other).Select(ToEntry)),
             IValue other => throw new Exception($"Map expects a list of [key, value] pairs, not {other}"),
-        }) { InstanceTest = value => value is MapValue };
+        }, MapStatics()) { InstanceTest = value => value is MapValue };
 
         private static KeyValuePair<IValue, IValue> ToEntry(IValue item) => item is ListValue pair && pair.Items.Count >= 1
             ? new KeyValuePair<IValue, IValue>(pair.Items[0], pair.Items.Count > 1 ? pair.Items[1] : UndefinedValue.Instance)
@@ -97,7 +98,7 @@ namespace Mellow.Script.Builtins
                     callback.Call(UndefinedValue.Instance, new[] { item, item, set });
                 return UndefinedValue.Instance;
             }),
-        }.ToDictionary(method => method.Name);
+        }.Concat(AddedSetMethods()).ToDictionary(method => method.Name);
 
         /// <summary>The built-in Set method called <paramref name="name"/>, or <c>undefined</c>.</summary>
         public static IValue GetSetMethod(string name) => setMethods.TryGetValue(name, out NativeFunction? method) ? method : UndefinedValue.Instance;
@@ -112,6 +113,7 @@ namespace Mellow.Script.Builtins
         {
             UndefinedValue or NullValue => new SetValue(),
             IIterable items => new SetValue(items.Iterate()),
+            IValue other when Iteration.IsIterable(other) => new SetValue(Iteration.Values(other, other)),
             IValue other => throw new Exception($"Set expects a list, not {other}"),
         }) { InstanceTest = value => value is SetValue };
 

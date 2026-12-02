@@ -88,7 +88,13 @@ namespace Mellow.Script.Initialisers
         public bool Is(string name) => Key is StringValue text && text.Value == name;
 
         /// <summary>The name a function defined with this key gets.</summary>
-        internal static string FunctionName(IValue key) => key is StringValue text ? text.Value : key.AsString();
+        internal static string FunctionName(IValue key) => key switch
+        {
+            StringValue text => text.Value,
+            // As in JavaScript: [Symbol.iterator]() { ... } is named "[Symbol.iterator]".
+            SymbolValue symbol => $"[{symbol.Description}]",
+            _ => key.AsString(),
+        };
 
         public override string ToString() => Computed is null ? ValueFormatter.FormatKey(Key!) : $"[{Computed}]";
     }

@@ -1,4 +1,5 @@
-﻿using Mellow.Script.Values;
+﻿using Mellow.Script.Builtins;
+using Mellow.Script.Values;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,6 +12,7 @@ namespace Mellow.Script.Operators
     {
         public static IValue Negative(IValue value)
         {
+            if (value is BigIntValue big) return new BigIntValue(-big.Value);
             value = ToArithmetic(value);
             // -long.MinValue doesn't fit in an integer.
             return value is IntegerValue integer && integer.Value != long.MinValue
@@ -20,7 +22,7 @@ namespace Mellow.Script.Operators
 
         public static IValue Positive(IValue value) => ToArithmetic(value);
 
-        public static IValue BitwiseNot(IValue value) => new IntegerValue(~ToInteger(value));
+        public static IValue BitwiseNot(IValue value) => value is BigIntValue big ? new BigIntValue(-big.Value - 1) : new IntegerValue(~ToInteger(value));
 
         public static IValue LogicalNot(IValue value)
         {
@@ -36,13 +38,15 @@ namespace Mellow.Script.Operators
             if (left is ListValue or ObjectValue or IFunction || right is ListValue or ObjectValue or IFunction)
                 return new StringValue(left.AsString() + right.AsString());
 
-            return Arithmetic(left, right, (a, b) => checked(a + b), (a, b) => a + b);
+            return BigIntOperations.Binary(left, right, (a, b) => a + b)
+                ?? Arithmetic(left, right, (a, b) => checked(a + b), (a, b) => a + b);
         }
 
-        public static IValue Subtract(IValue left, IValue right) => Arithmetic(left, right, (a, b) => checked(a - b), (a, b) => a - b);
+        public static IValue Subtract(IValue left, IValue right) =>
+            BigIntOperations.Binary(left, right, (a, b) => a - b) ?? Arithmetic(left, right, (a, b) => checked(a - b), (a, b) => a - b);
 
-
-        public static IValue Multiply(IValue left, IValue right) => Arithmetic(left, right, (a, b) => checked(a * b), (a, b) => a * b);
+        public static IValue Multiply(IValue left, IValue right) =>
+            BigIntOperations.Binary(left, right, (a, b) => a * b) ?? Arithmetic(left, right, (a, b) => checked(a * b), (a, b) => a * b);
 
         /// <summary>
         /// Dividing integers gives an integer when the result is exact (<c>6 / 2</c> is 3) and a number otherwise
@@ -51,6 +55,8 @@ namespace Mellow.Script.Operators
         /// </summary>
         public static IValue Divide(IValue left, IValue right)
         {
+            // BigInt division truncates, as in JavaScript.
+            if (BigIntOperations.Binary(left, right, BigIntOperations.Divide) is IValue big) return big;
             left = ToArithmetic(left);
             right = ToArithmetic(right);
 
@@ -69,6 +75,7 @@ namespace Mellow.Script.Operators
         /// <summary>The remainder, with the sign of the left side, as in JavaScript. A remainder after dividing by zero is NaN.</summary>
         public static IValue Modulo(IValue left, IValue right)
         {
+            if (BigIntOperations.Binary(left, right, BigIntOperations.Remainder) is IValue big) return big;
             left = ToArithmetic(left);
             right = ToArithmetic(right);
 
@@ -83,27 +90,35 @@ namespace Mellow.Script.Operators
             return new NumberValue(left.AsDouble() % right.AsDouble());
         }
 
-        public static IValue BitwiseAnd(IValue left, IValue right) => new IntegerValue(ToInteger(left) & ToInteger(right));
+        public static IValue BitwiseAnd(IValue left, IValue right) =>
+            BigIntOperations.Binary(left, right, (a, b) => a & b) ?? new IntegerValue(ToInteger(left) & ToInteger(right));
 
-        public static IValue BitwiseOr(IValue left, IValue right) => new IntegerValue(ToInteger(left) | ToInteger(right));
+        public static IValue BitwiseOr(IValue left, IValue right) =>
+            BigIntOperations.Binary(left, right, (a, b) => a | b) ?? new IntegerValue(ToInteger(left) | ToInteger(right));
 
-        public static IValue BitwiseXor(IValue left, IValue right) => new IntegerValue(ToInteger(left) ^ ToInteger(right));
+        public static IValue BitwiseXor(IValue left, IValue right) =>
+            BigIntOperations.Binary(left, right, (a, b) => a ^ b) ?? new IntegerValue(ToInteger(left) ^ ToInteger(right));
 
-        public static IValue ShiftLeft(IValue left, IValue right) => new IntegerValue(ToInteger(left) << (int)ToInteger(right));
+        public static IValue ShiftLeft(IValue left, IValue right) =>
+            BigIntOperations.Binary(left, right, (a, b) => BigIntOperations.Shift(a, b, left: true)) ?? new IntegerValue(ToInteger(left) << (int)ToInteger(right));
 
-        public static IValue ShiftRight(IValue left, IValue right) => new IntegerValue(ToInteger(left) >> (int)ToInteger(right));
+        public static IValue ShiftRight(IValue left, IValue right) =>
+            BigIntOperations.Binary(left, right, (a, b) => BigIntOperations.Shift(a, b, left: false)) ?? new IntegerValue(ToInteger(left) >> (int)ToInteger(right));
 
         /// <summary>
         /// <c>&gt;&gt;&gt;</c>. Unlike the other bitwise operators, which work on 64-bit integers, this one works on 32 bits as
         /// in JavaScript, because the point of it is a non-negative result: <c>-1 &gt;&gt;&gt; 0</c> is <c>4294967295</c>.
         /// The left side is taken modulo 2³² and the shift count modulo 32.
         /// </summary>
-        public static IValue UnsignedShiftRight(IValue left, IValue right) =>
+        public static IValue UnsignedShiftRight(IValue left, IValue right) => left is BigIntValue || right is BigIntValue
+            ? throw new ScriptException(new ErrorValue("TypeError", "BigInts have no unsigned right shift, use >> instead"))
+            :
             new IntegerValue((uint)ToInteger(left) >> (int)(ToInteger(right) & 31));
 
         /// <summary><c>**</c> and <c>Math.pow</c>. Integer powers stay integers unless they overflow or the exponent is negative.</summary>
         public static IValue Power(IValue baseValue, IValue exponent)
         {
+            if (BigIntOperations.Binary(baseValue, exponent, BigIntOperations.Power) is IValue big) return big;
             baseValue = ToArithmetic(baseValue);
             exponent = ToArithmetic(exponent);
 
@@ -136,6 +151,8 @@ namespace Mellow.Script.Operators
             BooleanValue => "boolean",
             UndefinedValue => "undefined",
             IFunction => "function",
+            SymbolValue => "symbol",
+            BigIntValue => "bigint",
             _ => "object",
         };
 
@@ -145,6 +162,8 @@ namespace Mellow.Script.Operators
         /// </summary>
         public static bool In(IValue key, IValue obj)
         {
+            if (obj is ProxyValue proxy) return proxy.Has(key);
+
             if (obj is NullValue or UndefinedValue or IntegerValue or NumberValue or StringValue or CharacterValue or BooleanValue)
                 throw new ScriptException(new ErrorValue("TypeError", $"Cannot use 'in' operator to search for '{key.AsString()}' in {ValueFormatter.FormatNested(obj)}"));
 
@@ -187,11 +206,13 @@ namespace Mellow.Script.Operators
         {
             switch (obj)
             {
+                case ProxyValue proxy:
+                    return proxy.Delete(key);
                 case NullValue or UndefinedValue:
                     throw new ScriptException(new ErrorValue("TypeError", $"Cannot convert {obj} to object"));
                 // Removed directly, so a getter or setter goes too, rather than the setter being called.
                 case IPropertyHolder holder:
-                    holder.DefineOwn(key, UndefinedValue.Instance);
+                    holder.DeleteOwn(key);
                     return true;
                 case ListValue list when key is IntegerValue index:
                     if (index.Value >= 0 && index.Value < list.Length) list[(int)index.Value] = UndefinedValue.Instance;
@@ -227,7 +248,7 @@ namespace Mellow.Script.Operators
 
         private static bool IsNumeric(IValue value) => value is IntegerValue || value is NumberValue;
 
-        private enum Kind { Number, String, Boolean, Null, Undefined, Object }
+        private enum Kind { Number, String, Boolean, Null, Undefined, Object, BigInt }
 
         // Characters behave as one-character strings, so "abc"[0] == "a".
         private static IValue Normalise(IValue value) => value is CharacterValue character ? new StringValue(character.Value.ToString()) : value;
@@ -239,6 +260,7 @@ namespace Mellow.Script.Operators
             BooleanValue => Kind.Boolean,
             NullValue => Kind.Null,
             UndefinedValue => Kind.Undefined,
+            BigIntValue => Kind.BigInt,
             _ => Kind.Object,
         };
 
@@ -265,6 +287,15 @@ namespace Mellow.Script.Operators
             };
         }
 
+        /// <summary>
+        /// <c>Object.is</c>: like <see cref="StrictlyEquals"/>, except that NaN equals NaN, and 0 and -0 differ.
+        /// </summary>
+        internal static bool SameValue(IValue left, IValue right) =>
+            left is NumberValue { Value: 0 } || right is NumberValue { Value: 0 }
+                ? left is IntegerValue or NumberValue && right is IntegerValue or NumberValue
+                  && double.IsNegative(left.AsDouble()) == double.IsNegative(right.AsDouble()) && left.AsDouble() == right.AsDouble()
+                : SameValueZero(left, right);
+
         /// <summary>Like <see cref="StrictlyEquals"/>, except that NaN equals NaN, as JavaScript's <c>includes</c> compares.</summary>
         internal static bool SameValueZero(IValue left, IValue right) =>
             StrictlyEquals(left, right) || (IsNaN(left) && IsNaN(right));
@@ -279,8 +310,13 @@ namespace Mellow.Script.Operators
         /// </summary>
         internal static bool LooselyEquals(IValue left, IValue right)
         {
+            // A symbol only equals itself, and isn't converted to compare with anything else.
+            if (left is SymbolValue || right is SymbolValue) return ReferenceEquals(left, right);
+
             left = Normalise(left);
             right = Normalise(right);
+            if (left is BigIntValue bigLeft && right is not (ObjectValue or ListValue)) return BigIntOperations.LooselyEquals(bigLeft, right);
+            if (right is BigIntValue bigRight && left is not (ObjectValue or ListValue)) return BigIntOperations.LooselyEquals(bigRight, left);
             Kind leftKind = KindOf(left), rightKind = KindOf(right);
 
             if (leftKind == rightKind) return StrictlyEquals(left, right);
@@ -323,6 +359,9 @@ namespace Mellow.Script.Operators
             left = ToNumeric(left);
             right = ToNumeric(right);
 
+            if (left is BigIntValue || right is BigIntValue)
+                return BigIntOperations.Compare(left, right) ?? 1;
+
             if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
                 return integerLeft.Value.CompareTo(integerRight.Value);
 
@@ -349,6 +388,8 @@ namespace Mellow.Script.Operators
             NullValue => new IntegerValue(0),
             StringValue text => FromDouble(StringToNumber(text.Value)),
             CharacterValue character => FromDouble(StringToNumber(character.Value.ToString())),
+            // As in JavaScript, a BigInt never quietly becomes a number: 1n + 1 and Math.abs(1n) are errors.
+            BigIntValue => throw new ScriptException(new ErrorValue("TypeError", "Cannot convert a BigInt value to a number")),
             _ => new NumberValue(double.NaN),
         };
 
@@ -474,6 +515,9 @@ namespace Mellow.Script.Operators
             if (value is StringValue stringValue)
                 return stringValue.Value.Length > 0;
 
+            if (value is BigIntValue big)
+                return !big.Value.IsZero;
+
             // Objects, lists, functions and characters are truthy.
             return true;
         }
@@ -500,6 +544,13 @@ namespace Mellow.Script.Operators
 
             if (value is CharacterValue characterValue)
                 return characterValue.Value.ToString();
+
+            if (value is BigIntValue big)
+                return big.Digits;
+
+            // As in JavaScript, a symbol only becomes text when asked explicitly: String(s) or s.toString().
+            if (value is SymbolValue)
+                throw new ScriptException(new ErrorValue("TypeError", "Cannot convert a Symbol value to a string"));
 
             if (value is DateValue dateValue)
                 return dateValue.ToString();

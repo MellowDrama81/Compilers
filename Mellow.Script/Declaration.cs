@@ -67,6 +67,8 @@ namespace Mellow.Script
                 Statement { Body: VariableDeclaration { IsLexical: true } declaration } => declaration.Names,
                 // A class declaration is like let: its name is in its temporal dead zone until the class is defined.
                 ClassDeclaration declaration => new[] { declaration.Name },
+                ExportDeclaration { Declaration: VariableDeclaration { IsLexical: true } or ClassDeclaration } export => export.Names,
+                ExportDefault { Declaration: ClassDeclaration declaration } => new[] { declaration.Name },
                 _ => Enumerable.Empty<string>(),
             })
             .ToArray();

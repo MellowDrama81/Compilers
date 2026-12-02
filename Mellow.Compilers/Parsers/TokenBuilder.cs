@@ -12,7 +12,7 @@ namespace Mellow.Compilers.Parsers
     {
         private TokenBuilder() { }
 
-        public Token Build(int index, string value) => new Token(index, value);
+        public Token Build(int index, int line, int column, string value) => new Token(index, value, line, column);
 
         // Shared by every parse, which may run on different threads.
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, ITokenBuilder> tokenBuilders = new();
@@ -29,8 +29,8 @@ namespace Mellow.Compilers.Parsers
 
         private class PatternTokenBuilder<T> : ITokenBuilder where T : IPattern
         {
-            public Token<T> Build(int index, string value) => new Token<T>(index, value);
-            Token ITokenBuilder.Build(int index, string value) => Build(index, value);
+            public Token<T> Build(int index, int line, int column, string value) => new Token<T>(index, value, line, column);
+            Token ITokenBuilder.Build(int index, int line, int column, string value) => Build(index, line, column, value);
         }
     }
 

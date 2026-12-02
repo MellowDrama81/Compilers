@@ -14,7 +14,7 @@ namespace Mellow.Script.Builtins
     /// <see cref="Context"/> falls back to these when a name isn't declared anywhere, so a script's own variables
     /// shadow them. They're shared and read-only.
     /// </remarks>
-    public static class Globals
+    public static partial class Globals
     {
         private static readonly Dictionary<string, IValue> globals = new Dictionary<string, IValue>
         {
@@ -28,6 +28,13 @@ namespace Mellow.Script.Builtins
             ["Map"] = CollectionMethods.MapConstructor,
             ["Set"] = CollectionMethods.SetConstructor,
             ["Promise"] = PromiseConstructor.Instance,
+            ["Symbol"] = SymbolConstructor.Instance,
+            ["BigInt"] = BigIntConstructor.Instance,
+            ["Reflect"] = ReflectMethods.Reflect,
+            ["Proxy"] = ReflectMethods.Proxy,
+            ["WeakMap"] = WeakCollections.WeakMapConstructor,
+            ["WeakSet"] = WeakCollections.WeakSetConstructor,
+            ["Array"] = ArrayConstructor,
             ["setTimeout"] = TimerMethods.SetTimeout,
             ["setInterval"] = TimerMethods.SetInterval,
             ["clearTimeout"] = TimerMethods.ClearTimeout,
@@ -71,8 +78,8 @@ namespace Mellow.Script.Builtins
         /// </summary>
         private static NativeFunction CreateString() => new NativeFunction(
             "String",
-            (thisValue, args) => new StringValue(args.Count == 0 ? "" : args[0].AsString()),
-            new[] { Member("raw", StringRaw) });
+            (thisValue, args) => new StringValue(args.Count == 0 ? "" : args[0] is SymbolValue symbol ? symbol.ToString() : args[0].AsString()),
+            new[] { Member("raw", StringRaw) }.Concat(AddedString()));
 
         /// <summary>
         /// <c>String.raw`a\n${x}`</c> gives <c>a\n</c> and the value of <c>x</c>, with the backslash kept. As in
@@ -143,7 +150,7 @@ namespace Mellow.Script.Builtins
             Member("atan2", args => new NumberValue(Math.Atan2(Number(args, 0), Number(args, 1)))),
             Member("hypot", args => new NumberValue(Math.Sqrt(args.Sum(arg => arg.AsDouble() * arg.AsDouble())))),
             Member("random", args => new NumberValue(Random.Shared.NextDouble())),
-        });
+        }.Concat(AddedMath()));
 
         private static double Number(IReadOnlyList<IValue> args, int index)
         {
@@ -200,7 +207,7 @@ namespace Mellow.Script.Builtins
             Constant("NaN", new NumberValue(double.NaN)),
             Constant("POSITIVE_INFINITY", new NumberValue(double.PositiveInfinity)),
             Constant("NEGATIVE_INFINITY", new NumberValue(double.NegativeInfinity)),
-        });
+        }.Concat(AddedNumber()));
 
         /// <summary>
         /// <c>parseInt(text, radix?)</c>: reads an optional sign and as many digits as are valid in the radix, ignoring
@@ -283,10 +290,16 @@ namespace Mellow.Script.Builtins
 
         private static NamespaceValue CreateObject() => new NamespaceValue("Object", new[]
         {
-            Member("keys", args => new ListValue(OwnProperties(args, "keys").Select(property => property.Key).ToArray())),
-            Member("values", args => new ListValue(OwnProperties(args, "values").Select(property => property.Value).ToArray())),
-            Member("entries", args => new ListValue(OwnProperties(args, "entries")
+            // As in JavaScript, these leave out symbol keys: see getOwnPropertySymbols.
+            Member("keys", args => new ListValue(OwnProperties(args, "keys").Where(NotSymbol).Select(property => property.Key).ToArray())),
+            Member("values", args => new ListValue(OwnProperties(args, "values").Where(NotSymbol).Select(property => property.Value).ToArray())),
+            Member("entries", args => new ListValue(OwnProperties(args, "entries").Where(NotSymbol)
                 .Select(property => (IValue)new ListValue(new[] { property.Key, property.Value })).ToArray())),
+            Member("getOwnPropertySymbols", args => new ListValue(Arguments.Get(args, 0) switch
+            {
+                ObjectValue obj => obj.AllOwnKeys.Select(key => key.Key).OfType<SymbolValue>().ToArray<IValue>(),
+                _ => Array.Empty<IValue>(),
+            })),
             Member("fromEntries", args =>
             {
                 ObjectValue result = new ObjectValue(UndefinedValue.Instance);
@@ -332,7 +345,9 @@ namespace Mellow.Script.Builtins
                 IValue prototype = PropertyAccess.PrototypeOf(Arguments.Get(args, 0));
                 return prototype is UndefinedValue ? NullValue.Instance : prototype;
             }),
-        });
+        }.Concat(AddedObject()));
+
+        private static bool NotSymbol(KeyValuePair<IValue, IValue> property) => property.Key is not SymbolValue;
 
         private static IEnumerable<KeyValuePair<IValue, IValue>> OwnProperties(IReadOnlyList<IValue> args, string method) =>
             Arguments.Get(args, 0) switch
@@ -340,6 +355,8 @@ namespace Mellow.Script.Builtins
                 ObjectValue value => value.OwnProperties.ToArray(),
                 // As in JavaScript, an error's name, message and cause aren't enumerable.
                 ErrorValue error => error.OwnProperties.ToArray(),
+                ModuleNamespaceValue module => module.OwnProperties.ToArray(),
+                ProxyValue proxy => proxy.OwnProperties.ToArray(),
                 // A function's own properties are its static fields and anything assigned to it.
                 FunctionValue function => function.OwnProperties.ToArray(),
                 // A Map's entries and a Set's values aren't properties, so, as in JavaScript, there are none to list.

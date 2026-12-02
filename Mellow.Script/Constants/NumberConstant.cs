@@ -15,7 +15,7 @@ namespace Mellow.Script.Constants
         {
             Source = source;
             // Invariant culture: with the host's, "2.5" would be 25 in cultures that use "." to group thousands.
-            Value = new NumberValue(double.Parse(source.Value, System.Globalization.CultureInfo.InvariantCulture));
+            Value = new NumberValue(double.Parse(source.Value.Replace("_", ""), System.Globalization.CultureInfo.InvariantCulture));
         }
 
         public Token Source { get; }

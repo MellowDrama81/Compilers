@@ -5,7 +5,7 @@ using Mellow.Script.Values;
 namespace Mellow.Script
 {
     /// <summary><c>function name(a, b) { ... }</c>, or <c>function name(a, ...rest) { ... }</c>. Declares <c>name</c> in the current scope. No trailing <c>;</c> needed.</summary>
-    public class FunctionDeclaration : IClosedBlock
+    public class FunctionDeclaration : IClosedBlock, IHoistedStatement
     {
         [Nonterminal]
         public FunctionDeclaration([Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
@@ -36,6 +36,11 @@ namespace Mellow.Script
         {
             context.Add(Name.Value, new FunctionValue(context, Parameters, Body, FunctionKind.Normal, Name.Value, mode: Mode));
         }
+
+        /// <summary>Function declarations are hoisted: created when their block starts.</summary>
+        public bool IsHoisted => true;
+
+        public void Hoist(Context context) => Run(context);
     }
 
     /// <summary><c>function* name(a, b) { ... }</c>: a generator function (see <see cref="GeneratorValue"/>). Hoisted like any function declaration.</summary>

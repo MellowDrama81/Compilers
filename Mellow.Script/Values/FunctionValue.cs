@@ -115,6 +115,11 @@ namespace Mellow.Script.Values
 
         public void DefineOwn(IValue key, IValue value, bool enumerable = true) => Properties.DefineOwn(key, value, enumerable);
 
+        public void DeleteOwn(IValue key) => Properties.DeleteOwn(key);
+
+        /// <summary>The object holding the function's own properties, for <c>Object.freeze</c> and its kind.</summary>
+        internal ObjectValue OwnPropertyStore => Properties;
+
         public void DefineAccessor(IValue key, IFunction? getter, IFunction? setter, bool enumerable = true) =>
             Properties.DefineAccessor(key, getter, setter, enumerable);
 

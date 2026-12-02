@@ -302,7 +302,7 @@ namespace Mellow.Script.Coroutines
 
             List<IValue> arguments = new List<IValue>(construction.Arguments.Count);
             foreach (Suspension step in EvaluateElements(construction.Arguments, context, arguments)) yield return step;
-            result.Value = New.Construct(callee.Value, arguments, construction.Callee);
+            result.Value = New.Construct(callee.Value, arguments, construction.Callee, construction.Keyword);
         }
 
         private static IEnumerable<Suspension> EvaluateChain(IPostfix node, Context context, Slot<IValue> result)
@@ -390,7 +390,9 @@ namespace Mellow.Script.Coroutines
 
                     List<IValue> arguments = new List<IValue>(call.Arguments.Count);
                     foreach (Suspension step in EvaluateElements(call.Arguments, context, arguments)) yield return step;
+                    int depth = CallStack.Enter(function, call.LeftBracket);
                     value.Value = function.Call(thisValue.Value, arguments);
+                    CallStack.TrimTo(depth);
                     break;
 
                 case SuperMember:

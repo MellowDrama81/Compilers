@@ -30,6 +30,11 @@ namespace Mellow.Script.Values
             _ => value.ToString() ?? "",
         };
 
-        public static string FormatKey(IValue key) => key is StringValue stringKey ? stringKey.Value : FormatNested(key);
+        public static string FormatKey(IValue key) => key switch
+        {
+            StringValue stringKey => stringKey.Value,
+            SymbolValue symbol => $"[{symbol}]",
+            _ => FormatNested(key),
+        };
     }
 }

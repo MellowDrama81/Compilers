@@ -61,6 +61,7 @@ namespace Mellow.Script
         [Nonterminal]
         public New([Keyword("new")] Token keyword, INewCallee callee, [Literal("(")] Token leftBracket, [Separator(",")] IEnumerable<Element> arguments, [Literal(")")] Token rightBracket)
         {
+            Keyword = keyword;
             Callee = callee;
             Arguments = arguments.ToArray();
         }
@@ -68,9 +69,13 @@ namespace Mellow.Script
         [Nonterminal]
         public New([Keyword("new")] Token keyword, INewCallee callee, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket)
         {
+            Keyword = keyword;
             Callee = callee;
             Arguments = Array.Empty<Element>();
         }
+
+        /// <summary>The <c>new</c>, whose position a stack trace shows for the call.</summary>
+        public Token Keyword { get; }
 
         public INewCallee Callee { get; }
         public IReadOnlyList<Element> Arguments { get; }
@@ -78,10 +83,16 @@ namespace Mellow.Script
         public IValue Resolve(Context context)
         {
             IValue target = Callee.Resolve(context);
-            return Construct(target, Element.ResolveAll(Arguments, context), Callee);
+            return Construct(target, Element.ResolveAll(Arguments, context), Callee, Keyword);
         }
 
-        internal static IValue Construct(IValue target, IReadOnlyList<IValue> arguments, object source) => target switch
+        internal static IValue Construct(IValue target, IReadOnlyList<IValue> arguments, object source, Token site)
+        {
+            CallStack.Enter(target, site);
+            return CallStack.Exit(Construct(target, arguments, source));
+        }
+
+        private static IValue Construct(IValue target, IReadOnlyList<IValue> arguments, object source) => target switch
         {
             IConstructor constructor => constructor.Construct(arguments, constructor),
             NativeFunction native => native.Call(UndefinedValue.Instance, arguments),
@@ -101,12 +112,14 @@ namespace Mellow.Script
         [Nonterminal]
         public NewWithoutArguments([Keyword("new")] Token keyword, INewCallee callee)
         {
+            Keyword = keyword;
             Callee = callee;
         }
 
+        public Token Keyword { get; }
         public INewCallee Callee { get; }
 
-        public IValue Resolve(Context context) => New.Construct(Callee.Resolve(context), Array.Empty<IValue>(), Callee);
+        public IValue Resolve(Context context) => New.Construct(Callee.Resolve(context), Array.Empty<IValue>(), Callee, Keyword);
 
         public override string ToString() => $"new {Callee}";
     }

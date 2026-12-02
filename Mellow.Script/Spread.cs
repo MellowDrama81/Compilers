@@ -62,6 +62,8 @@ namespace Mellow.Script
         {
             ObjectValue obj => obj.OwnProperties.ToArray(),
             ErrorValue error => error.OwnProperties.ToArray(),
+            ModuleNamespaceValue module => module.OwnProperties.ToArray(),
+            ProxyValue proxy => proxy.OwnProperties.ToArray(),
             ListValue list => list.Items.Select((item, index) => new KeyValuePair<IValue, IValue>(new IntegerValue(index), item)).ToArray(),
             StringValue text => text.Value.Select((character, index) =>
                 new KeyValuePair<IValue, IValue>(new IntegerValue(index), new StringValue(character.ToString()))).ToArray(),

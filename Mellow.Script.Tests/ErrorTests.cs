@@ -28,7 +28,7 @@ namespace Mellow.Script.Tests
             ("Error(\"x\", {cause: 5}).cause", "5"),
             ("Error(\"x\").cause", "undefined"),
             ("Error(\"x\", {}).cause", "undefined"),
-            ("Error(\"x\").stack", "undefined"),
+            ("Error(\"x\").stack", "Error: x\n    at <program> (line 1, column 6)"),
             ("JSON.stringify(Error(\"x\"))", "{}"),
             ("Object.keys(Error(\"x\"))", "[]"),
             ("Object.hasOwn(Error(\"x\"), \"message\")", "true"),

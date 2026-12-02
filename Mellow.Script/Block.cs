@@ -39,18 +39,65 @@ namespace Mellow.Script
         public void Run(Context context)
         {
             if (context.Parent is null)
+            {
                 RunProgram(context);
-            else
-                RunBody(context);
+                return;
+            }
+
+            // The rest is the usual case, kept in this method rather than a helper: a block runs at every level of
+            // recursion, and a second stack frame per level would limit how deep scripts can recurse.
+            Context innerContext = new Context(context);
+
+            // let and const names exist, uninitialised, from the start of the block (their temporal dead zone).
+            VariableDeclaration.Hoist(innerContext, LexicalNames);
+
+            // Function declarations are hoisted, as in JavaScript: they're created when the block starts, so code can
+            // call a function declared further down, and two functions can call each other.
+            // Function declarations and imports are hoisted, as in JavaScript: they're done when the block starts, so code
+            // can call a function declared further down, and two functions can call each other.
+            foreach (IBlock child in Children)
+            {
+                if (child is IHoistedStatement { IsHoisted: true } hoisted) hoisted.Hoist(innerContext);
+            }
+
+            foreach (IBlock child in Children)
+            {
+                if (child is IHoistedStatement { IsHoisted: true }) continue;
+                child.Run(innerContext);
+                if (innerContext.Interrupted)
+                {
+                    context.TakeInterruption(innerContext);
+                    return;
+                }
+            }
         }
 
         private void RunProgram(Context context)
         {
             using IDisposable loop = EventLoop.Begin();
+            int depth = CallStack.Depth;
+            try
+            {
+                RunProgramBody(context);
+            }
+            finally
+            {
+                CallStack.TrimTo(depth);
+            }
+        }
 
+        private void RunProgramBody(Context context)
+        {
             if (!Coroutines.Suspendable.ContainsAtTopLevel(this))
             {
-                RunBody(context);
+                // Run as an ordinary block in a scope between it and the host's, which catches what reaches the top.
+                Context program = new Context(context);
+                Run(program);
+
+                // A break or continue that got here wasn't inside any loop.
+                if (program.Jump != Jump.None) throw new Exception(program.UnhandledJumpMessage());
+                context.TakeInterruption(program);
+
                 EventLoop.Current.RunUntilIdle();
                 return;
             }
@@ -61,36 +108,6 @@ namespace Mellow.Script
             if (done.IsRejected) throw new ScriptException(done.Result);
             if (done.IsPending)
                 throw new ScriptException(new ErrorValue("Error", "The program is awaiting a promise that never settles"));
-        }
-
-        private void RunBody(Context context)
-        {
-            Context innerContext = new Context(context);
-
-            // let and const names exist, uninitialised, from the start of the block (their temporal dead zone).
-            VariableDeclaration.Hoist(innerContext, LexicalNames);
-
-            // Function declarations are hoisted, as in JavaScript: they're created when the block starts, so code can
-            // call a function declared further down, and two functions can call each other.
-            foreach (IBlock child in Children)
-            {
-                if (child is FunctionDeclaration declaration) declaration.Run(innerContext);
-            }
-
-            foreach (IBlock child in Children)
-            {
-                if (child is FunctionDeclaration) continue;
-                child.Run(innerContext);
-                if (innerContext.Interrupted)
-                {
-                    // The caller's root context has no parent, so a jump reaching it wasn't inside any loop.
-                    if (context.Parent is null && innerContext.Jump != Jump.None)
-                        throw new Exception(innerContext.UnhandledJumpMessage());
-
-                    context.TakeInterruption(innerContext);
-                    return;
-                }
-            }
         }
     }
 }

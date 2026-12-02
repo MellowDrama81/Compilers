@@ -197,13 +197,30 @@ namespace Mellow.Compilers.Tests
         public void ReadingIncompleteInputFails()
         {
             Parser<ICalcExpression> parser = new Parser<ICalcExpression>();
-            Assert.Equal("Not complete", Assert.ThrowsAny<Exception>(() => parser.Read()).Message);
+            Assert.Equal("Not complete: unexpected end of input at line 1, column 1", Assert.Throws<ParseException>(() => parser.Read()).Message);
 
             parser.Write("1 +");
-            Assert.Equal("Not complete", Assert.ThrowsAny<Exception>(() => parser.Read()).Message);
+            ParseException unfinished = Assert.Throws<ParseException>(() => parser.Read());
+            Assert.Equal("Not complete: unexpected end of input at line 1, column 4", unfinished.Message);
+            Assert.True(unfinished.IsEndOfInput);
+            Assert.Equal(3, unfinished.Index);
 
             parser.Write(" 2");
             Assert.Equal(3, parser.Read().Evaluate());
+        }
+
+        [Fact]
+        public void ReportsWhereTheInputGoesWrong()
+        {
+            ParseException exception = Assert.Throws<ParseException>(() => Parser.Parse<ICalcExpression>("12 * (3 +\n  ) - 5"));
+            Assert.Equal("Not complete: unexpected ')' at line 2, column 3", exception.Message);
+            Assert.Equal((12, 2, 3, ')'), (exception.Index, exception.Line, exception.Column, exception.Character));
+            Assert.False(exception.IsEndOfInput);
+
+            // Once every way of parsing has failed, later input is ignored and the first problem is still the one reported.
+            Parser<ICalcExpression> parser = new Parser<ICalcExpression>();
+            parser.Write("1 + + 2 ) ) )");
+            Assert.Equal("Not complete: unexpected '+' at line 1, column 5", Assert.Throws<ParseException>(() => parser.Read()).Message);
         }
 
         [Fact]

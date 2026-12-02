@@ -71,7 +71,13 @@ namespace Mellow.Script
         /// <summary>Runs promise jobs until there are none, then fails if a rejection went unhandled.</summary>
         private void RunJobs()
         {
-            while (jobs.TryDequeue(out Action? job)) job();
+            int depth = CallStack.Depth;
+            while (jobs.TryDequeue(out Action? job))
+            {
+                job();
+                // A job that caught an exception may have left the calls it unwound on the call stack.
+                CallStack.TrimTo(depth);
+            }
 
             if (unhandled.Count > 0)
             {

@@ -6,7 +6,7 @@ using System.Text;
 namespace Mellow.Script.Builtins
 {
     /// <summary>Built-in methods available on every integer and number: <c>(2.5).toFixed(2)</c>, <c>255.toString(16)</c>.</summary>
-    public static class NumberMethods
+    public static partial class NumberMethods
     {
         private static readonly Dictionary<string, NativeFunction> methods = new[]
         {
@@ -30,7 +30,7 @@ namespace Mellow.Script.Builtins
                     throw new Exception("toString with a radix needs a whole number");
                 return new StringValue(ToRadix(number.AsLong(), radix));
             }),
-        }.ToDictionary(method => method.Name);
+        }.Concat(AddedMethods()).ToDictionary(method => method.Name);
 
         /// <summary>The built-in method called <paramref name="name"/>, or <c>undefined</c>.</summary>
         public static IValue Get(string name) => methods.TryGetValue(name, out NativeFunction? method) ? method : UndefinedValue.Instance;

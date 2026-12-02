@@ -5,7 +5,8 @@ namespace Mellow.Script.Tests
 {
     /// <summary>
     /// Helpers shared by the table-driven script tests: run source and describe the result as text, so each case is a
-    /// (source, expected) pair. An exception becomes "ERROR " followed by its message.
+    /// (source, expected) pair. An exception becomes "ERROR " followed by its message, except that a syntax error is
+    /// just "ERROR Not complete", whatever its position (positions are tested in ParseErrorTests).
     /// </summary>
     internal static class ScriptRunner
     {
@@ -20,6 +21,7 @@ namespace Mellow.Script.Tests
         public static string Evaluate(string source)
         {
             try { return Show(Parser.Parse<IExpression>(source).Resolve(new Context())); }
+            catch (ParseException) { return "ERROR Not complete"; }
             catch (Exception exception) { return "ERROR " + exception.Message; }
         }
 
@@ -32,6 +34,7 @@ namespace Mellow.Script.Tests
                 Parser.Parse<Block>(source).Run(context);
                 return Show(context.Return);
             }
+            catch (ParseException) { return "ERROR Not complete"; }
             catch (Exception exception) { return "ERROR " + exception.Message; }
         }
 

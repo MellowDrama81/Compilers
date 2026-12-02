@@ -17,6 +17,13 @@ namespace Mellow.Script
         public IValue Value { get; }
 
         /// <summary>
+        /// The script's stack trace when the thrown error was created (see <see cref="ErrorValue.Stack"/>), or <c>null</c>
+        /// if what was thrown isn't an error. Unlike <see cref="Exception.StackTrace"/>, it lists script functions and
+        /// the lines and columns of their calls.
+        /// </summary>
+        public string? ScriptStackTrace => (Value as ErrorValue)?.Stack;
+
+        /// <summary>
         /// The value a <c>catch</c> clause receives for <paramref name="exception"/>: the thrown value for a script
         /// <c>throw</c>, or an <see cref="ErrorValue"/> for any other exception, such as a runtime error (named
         /// <c>Error</c>) or an exception from a .NET method (named after its type, e.g. <c>ArgumentOutOfRangeException</c>).

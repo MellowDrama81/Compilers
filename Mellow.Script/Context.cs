@@ -21,6 +21,26 @@ namespace Mellow.Script
 
         public Context? Parent { get; }
 
+        /// <summary>The outermost scope: the one the host passed in, where the program's settings live.</summary>
+        internal Context Root
+        {
+            get
+            {
+                Context scope = this;
+                while (scope.Parent is not null) scope = scope.Parent;
+                return scope;
+            }
+        }
+
+        /// <summary>
+        /// What <c>import</c> loads modules with. Set it on the context a program is run with; scopes inside it use the
+        /// same one. Without it, <c>import</c> is an error.
+        /// </summary>
+        public ModuleLoader? Modules { get; set; }
+
+        /// <summary>For a module's top-level context, the module, which its <c>export</c>s add to.</summary>
+        internal ModuleRecord? Module { get; set; }
+
         /// <summary>
         /// The <c>this</c> of a function's scope, or <c>undefined</c> for a scope that takes it from its parent. In a
         /// derived class's constructor it's set by <c>super(...)</c>.
@@ -54,10 +74,13 @@ namespace Mellow.Script
                 if (variables.TryGetValue(key, out IValue? value))
                 {
                     if (uninitialised is not null && uninitialised.Contains(key)) throw NotInitialised(key);
-                    return value;
+                    // An imported name reads the exporting module's binding, so it's live.
+                    return value is LiveBinding live ? live.Read() : value;
                 }
 
-                if (ThisValue is not (UndefinedValue or UninitialisedThis))
+                // A method can read its object's members by name. Only an object's: a list's or string's built-in methods
+                // (keys, values, at...) would otherwise hide the script's own variables of those names.
+                if (ThisValue is ObjectValue)
                 {
                     value = ThisValue[new StringValue(key)];
                     if(value is not UndefinedValue) return value;

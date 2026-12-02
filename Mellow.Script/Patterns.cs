@@ -1,12 +1,49 @@
 ﻿using Mellow.Compilers.Patterns;
+using Mellow.Compilers.Rules;
 
 namespace Mellow.Script
 {
     public class Patterns
     {
-        public class Number : SequencePattern
+        /// <summary>
+        /// Digits, which may be grouped with single underscores as in JavaScript: <c>1_000_000</c>. An underscore can't
+        /// start or end the run, or come twice in a row.
+        /// </summary>
+        internal static Pattern DigitRun() => Pattern.Sequence(Pattern.Digits, Pattern.Repeat(Pattern.Sequence('_', Pattern.Digits)).Optional());
+
+        /// <summary>An integer literal: <c>42</c>, <c>1_000</c>.</summary>
+        public class Integer : Pattern
         {
-            public Number() : base(Digits.Optional(), '.', Digits) { }
+            public Integer() : base(DigitRun()) { }
+        }
+
+        /// <summary>
+        /// A number literal with a fraction or an exponent: <c>2.5</c>, <c>.5</c>, <c>1e3</c>, <c>6.02e+23</c>, <c>1E-7</c>.
+        /// </summary>
+        public class Number : Pattern
+        {
+            public Number() : base(Any(
+                Sequence(DigitRun().Optional(), '.', DigitRun(), Exponent().Optional()),
+                Sequence(DigitRun(), Exponent()))) { }
+
+            private static Pattern Exponent() => Sequence(Any('e', 'E'), Any('+', '-').Optional(), Digits);
+        }
+
+        /// <summary>A BigInt literal: digits followed by <c>n</c>, <c>123n</c>.</summary>
+        public class BigInt : SequencePattern
+        {
+            public BigInt() : base(DigitRun(), 'n') { }
+        }
+
+        /// <summary>An integer in another base: hexadecimal <c>0xFF</c>, binary <c>0b1010</c> or octal <c>0o17</c>.</summary>
+        public class RadixInteger : Pattern
+        {
+            public RadixInteger() : base(Any(
+                Sequence('0', Any('x', 'X'), Grouped(Any(Digit, Rule.Any('a', 'b', 'c', 'd', 'e', 'f', 'A', 'B', 'C', 'D', 'E', 'F')))),
+                Sequence('0', Any('b', 'B'), Grouped(Any('0', '1'))),
+                Sequence('0', Any('o', 'O'), Grouped(Rule.Any('0', '1', '2', '3', '4', '5', '6', '7'))))) { }
+
+            private static Pattern Grouped(Pattern digit) => Sequence(Repeat(digit), Repeat(Sequence('_', Repeat(digit))).Optional());
         }
         public class Character : SequencePattern
         {
@@ -122,7 +159,7 @@ namespace Mellow.Script
             "var", "let", "const", "function", "return", "if", "else", "while", "do", "for", "break", "continue",
             "try", "catch", "finally", "throw", "switch", "case", "default",
             "true", "false", "null", "undefined",
-            "typeof", "void", "delete", "in", "instanceof", "new", "class", "extends", "super", "yield", "await",
+            "typeof", "void", "delete", "in", "instanceof", "new", "class", "extends", "super", "yield", "await", "import", "export",
         };
 
         private static Pattern Word() => Pattern.Sequence(Pattern.Any('_', Pattern.Letter), Pattern.Repeat(Pattern.Any('_', Pattern.Letter, Pattern.Digit)).Optional());

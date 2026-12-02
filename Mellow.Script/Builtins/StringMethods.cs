@@ -9,7 +9,7 @@ namespace Mellow.Script.Builtins
     /// Built-in methods available on every string: <c>"a,b".split(",")</c>. Strings are immutable, so these all return
     /// new values. They follow JavaScript's semantics unless noted.
     /// </summary>
-    public static class StringMethods
+    public static partial class StringMethods
     {
         private static readonly Dictionary<string, NativeFunction> methods = new[]
         {
@@ -124,7 +124,7 @@ namespace Mellow.Script.Builtins
                 return new StringValue(ReplaceText(text, Search(args), replacement, all: true));
             }),
             Method("concat", (text, args) => new StringValue(text + string.Concat(args.Select(argument => argument.AsString())))),
-        }.ToDictionary(method => method.Name);
+        }.Concat(AddedMethods()).ToDictionary(method => method.Name);
 
         /// <summary>The built-in method called <paramref name="name"/>, or <c>undefined</c>.</summary>
         public static IValue Get(string name) => methods.TryGetValue(name, out NativeFunction? method) ? method : UndefinedValue.Instance;

@@ -31,8 +31,9 @@ namespace Mellow.Script.Operators.Arithmetic
             IValue old = UndefinedValue.Instance;
             IValue updated = Target.Update(context, value =>
             {
-                old = Operations.Positive(value);
-                return Operations.Add(old, Change);
+                // A BigInt stays a BigInt: x++ adds 1n.
+                old = value is BigIntValue ? value : Operations.Positive(value);
+                return Operations.Add(old, old is BigIntValue ? new BigIntValue(Change.Value) : Change);
             });
             return Prefix ? updated : old;
         }

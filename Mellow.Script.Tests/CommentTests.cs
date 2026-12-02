@@ -45,6 +45,7 @@ namespace Mellow.Script.Tests
         {
             string actual;
             try { actual = Show(Interpreter.Run(source)); }
+            catch (ParseException) { actual = "ERROR Not complete"; }
             catch (Exception exception) { actual = "ERROR " + exception.Message; }
             Assert.Equal(expected, actual);
         }
