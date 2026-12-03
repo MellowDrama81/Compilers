@@ -30,6 +30,7 @@ namespace Mellow.Script.Builtins
             new KeyValuePair<string, IValue>("toPrimitive", SymbolValue.ToPrimitive),
             new KeyValuePair<string, IValue>("toStringTag", SymbolValue.ToStringTag),
             new KeyValuePair<string, IValue>("hasInstance", SymbolValue.HasInstance),
+            new KeyValuePair<string, IValue>("asyncIterator", SymbolValue.AsyncIterator),
             new KeyValuePair<string, IValue>("for", new NativeFunction("for", (thisValue, args) =>
             {
                 string key = Arguments.Get(args, 0).AsText();

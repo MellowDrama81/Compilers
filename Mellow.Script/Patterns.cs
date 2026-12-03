@@ -172,12 +172,18 @@ namespace Mellow.Script
             "typeof", "void", "delete", "in", "instanceof", "new", "class", "extends", "super", "yield", "await", "import", "export",
         };
 
-        private static Pattern Word() => Pattern.Sequence(Pattern.Any('_', Pattern.Letter), Pattern.Repeat(Pattern.Any('_', Pattern.Letter, Pattern.Digit)).Optional());
+        private static Pattern Word() => Pattern.Sequence(Pattern.Any('_', '$', Pattern.Letter), Pattern.Repeat(Pattern.Any('_', '$', Pattern.Letter, Pattern.Digit)).Optional());
 
         /// <summary>A name: a word that isn't one of the <see cref="Keywords"/>.</summary>
         public class Identifier : Pattern
         {
             public Identifier() : base(Word().Except(Any(Keywords.Select(Literal)))) { }
+        }
+
+        /// <summary>A private name, <c>#x</c>: a class's private field, method or accessor.</summary>
+        public class PrivateIdentifier : Pattern
+        {
+            public PrivateIdentifier() : base(Pattern.Sequence('#', Word())) { }
         }
 
         /// <summary>

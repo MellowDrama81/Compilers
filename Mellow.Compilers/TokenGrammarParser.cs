@@ -1,0 +1,247 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using Mellow.Compilers.Parsers;
+
+namespace Mellow.Compilers;
+
+/// <summary>
+/// Parses constructor-defined rules over source offsets. Each terminal can request its own lexical goal.
+/// </summary>
+public static class TokenGrammarParser
+{
+    private static readonly ConcurrentDictionary<Type, Rule[]> grammar = new();
+
+    public static T Parse<T>(ITokenSource source, int grammarContext = 0, Action<TokenParseNode>? validate = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return (T)new ParseState(source).Parse(typeof(T), grammarContext, validate);
+    }
+
+    private sealed record Parameter(Type Type, TerminalAttribute? Terminal, int Enable, int Disable);
+    private sealed record Rule(Type Symbol, ConstructorInfo Constructor, Parameter[] Parameters, int Cost);
+    private readonly record struct Item(Rule Rule, int Origin, int Context, int Count);
+    private sealed record Arguments(Arguments? Previous, object Value);
+    private sealed record Progress(Arguments? Arguments, long Cost);
+
+    private sealed record Match(Rule Rule, Progress Progress, int Origin)
+    {
+        public long Cost => Progress.Cost + Rule.Cost;
+
+        public object Build(bool capture, out TokenParseNode? node)
+        {
+            Stack<Construction> ancestors = new();
+            Construction current = new(this, capture);
+            while (true)
+            {
+                if (current.Remaining is Arguments argument)
+                {
+                    current.Remaining = argument.Previous;
+                    current.NextIndex--;
+                    if (argument.Value is Match child)
+                    {
+                        ancestors.Push(current);
+                        current = new Construction(child, capture);
+                    }
+                    else current.Store(argument.Value, null);
+                    continue;
+                }
+
+                object value = current.Invoke(out node);
+                if (!ancestors.TryPop(out Construction? parent)) return value;
+                current = parent;
+                current.Store(value, node);
+            }
+        }
+    }
+
+    private sealed class Construction
+    {
+        private readonly ConstructorInfo constructor;
+        private readonly object[] arguments;
+        private readonly TokenParseNode[]? children;
+        private readonly int origin;
+
+        public Construction(Match match, bool capture)
+        {
+            constructor = match.Rule.Constructor;
+            origin = match.Origin;
+            arguments = new object[match.Rule.Parameters.Length];
+            children = capture ? new TokenParseNode[arguments.Length] : null;
+            NextIndex = arguments.Length;
+            Remaining = match.Progress.Arguments;
+        }
+
+        public int NextIndex { get; set; }
+        public Arguments? Remaining { get; set; }
+
+        public void Store(object value, TokenParseNode? child)
+        {
+            arguments[NextIndex] = value;
+            if (children is not null) children[NextIndex] = child ?? new TokenParseNode(value, []);
+        }
+
+        public object Invoke(out TokenParseNode? node)
+        {
+            try
+            {
+                object value = constructor.Invoke(arguments);
+                node = children is null ? null : new TokenParseNode(value, children) { Origin = origin };
+                return value;
+            }
+            catch (TargetInvocationException exception) when (exception.InnerException is not null)
+            {
+                ExceptionDispatchInfo.Throw(exception.InnerException);
+                throw;
+            }
+        }
+    }
+
+    private sealed class Chart
+    {
+        public Dictionary<Item, Progress> Items { get; } = new();
+        public Queue<Item> Pending { get; } = new();
+        public Dictionary<Item, TerminalMatch> FallbackTerminals { get; } = new();
+        public Dictionary<(Type Symbol, int Context), HashSet<Item>> Waiting { get; } = new();
+        public Dictionary<(Type Symbol, int Origin, int Context), Match> Complete { get; } = new();
+        public bool ConsumedInput { get; set; }
+
+        public void Add(Item item, Progress progress)
+        {
+            if (Items.TryGetValue(item, out Progress? previous) && previous.Cost <= progress.Cost) return;
+            Items[item] = progress;
+            Pending.Enqueue(item);
+        }
+    }
+
+    private sealed class ParseState(ITokenSource source)
+    {
+        private readonly Dictionary<int, Chart> charts = new();
+        private readonly SortedSet<int> pendingOffsets = new();
+        private int furthest;
+
+        public object Parse(Type start, int context, Action<TokenParseNode>? validate)
+        {
+            Predict(start, 0, context, ChartAt(0));
+            Match? result = null;
+            while (pendingOffsets.Count > 0)
+            {
+                int offset = pendingOffsets.Min;
+                pendingOffsets.Remove(offset);
+                furthest = offset;
+                Chart chart = charts[offset];
+                AdvanceChart(chart, offset);
+                if (chart.Complete.TryGetValue((start, 0, context), out Match? match) &&
+                    (result is null || match.Cost < result.Cost) && source.IsEnd(offset))
+                    result = match;
+            }
+            if (result is null) throw new TokenParseException(furthest);
+            object value = result.Build(validate is not null, out TokenParseNode? tree);
+            if (tree is not null) validate!(tree);
+            return value;
+        }
+
+        private void AdvanceChart(Chart chart, int offset)
+        {
+            while (true)
+            {
+                while (chart.Pending.TryDequeue(out Item item)) Advance(chart, offset, item);
+                if (chart.ConsumedInput || chart.FallbackTerminals.Count == 0) return;
+                foreach ((Item item, TerminalMatch match) in chart.FallbackTerminals)
+                    AdvanceTo(chart, item, chart.Items[item], match.Value, match.Cost);
+                chart.FallbackTerminals.Clear();
+            }
+        }
+
+        private Chart ChartAt(int offset)
+        {
+            if (charts.TryGetValue(offset, out Chart? chart)) return chart;
+            chart = new Chart();
+            charts.Add(offset, chart);
+            pendingOffsets.Add(offset);
+            return chart;
+        }
+
+        private void Advance(Chart chart, int offset, Item item)
+        {
+            Progress progress = chart.Items[item];
+            if (item.Count == item.Rule.Parameters.Length)
+            {
+                Complete(chart, item, new Match(item.Rule, progress, item.Origin));
+                return;
+            }
+
+            Parameter parameter = item.Rule.Parameters[item.Count];
+            int context = (item.Context & ~parameter.Disable) | parameter.Enable;
+            if (parameter.Terminal is TerminalAttribute terminal)
+            {
+                if (!source.TryRead(offset, context, terminal, out TerminalMatch match)) return;
+                if (match.End < offset || match.Cost < 0 || match.OnlyAtOffendingToken && match.End != offset ||
+                    !parameter.Type.IsInstanceOfType(match.Value))
+                    throw new InvalidOperationException($"Invalid token source match for terminal '{terminal.Name}'");
+                if (match.OnlyAtOffendingToken)
+                {
+                    chart.FallbackTerminals[item] = match;
+                    return;
+                }
+                if (match.End > offset) chart.ConsumedInput = true;
+                AdvanceTo(ChartAt(match.End), item, progress, match.Value, match.Cost);
+                return;
+            }
+
+            var key = (parameter.Type, context);
+            if (!chart.Waiting.TryGetValue(key, out HashSet<Item>? waiting))
+            {
+                waiting = new HashSet<Item>();
+                chart.Waiting.Add(key, waiting);
+            }
+            waiting.Add(item);
+            Predict(parameter.Type, offset, context, chart);
+            if (chart.Complete.TryGetValue((parameter.Type, offset, context), out Match? empty))
+                AdvanceTo(chart, item, progress, empty, empty.Cost);
+        }
+
+        private void Complete(Chart destination, Item item, Match match)
+        {
+            var key = (item.Rule.Symbol, item.Origin, item.Context);
+            if (destination.Complete.TryGetValue(key, out Match? previous) && previous.Cost <= match.Cost) return;
+            destination.Complete[key] = match;
+            Chart origin = charts[item.Origin];
+            if (!origin.Waiting.TryGetValue((item.Rule.Symbol, item.Context), out HashSet<Item>? waiting)) return;
+            foreach (Item waiter in waiting)
+                AdvanceTo(destination, waiter, origin.Items[waiter], match, match.Cost);
+        }
+
+        private static void AdvanceTo(Chart chart, Item item, Progress progress, object value, long cost) =>
+            chart.Add(item with { Count = item.Count + 1 },
+                new Progress(new Arguments(progress.Arguments, value), progress.Cost + cost));
+
+        private void Predict(Type symbol, int offset, int context, Chart chart)
+        {
+            foreach (Rule rule in grammar.GetOrAdd(symbol, CreateRules))
+                chart.Add(new Item(rule, offset, context, 0), new Progress(null, 0));
+        }
+
+        private static Rule[] CreateRules(Type symbol)
+        {
+            IEnumerable<Type> implementations = symbol.IsSealed
+                ? [symbol]
+                : ParserHelpers.GetNonterminalImplementations(symbol);
+            Rule[] rules = implementations
+                .SelectMany(ParserHelpers.GetNonterminalConstructors)
+                .Select(constructor =>
+                {
+                    int cost = constructor.GetCustomAttribute<NonterminalAttribute>()!.Cost;
+                    if (cost < 0) throw new InvalidOperationException("Token grammar rules require nonnegative costs");
+                    return new Rule(symbol, constructor, constructor.GetParameters().Select(parameter =>
+                    {
+                        GrammarContextAttribute? grammarContext = parameter.GetCustomAttribute<GrammarContextAttribute>();
+                        return new Parameter(parameter.ParameterType, parameter.GetCustomAttribute<TerminalAttribute>(),
+                            grammarContext?.Enable ?? 0, grammarContext?.Disable ?? 0);
+                    }).ToArray(), cost);
+                }).ToArray();
+            if (rules.Length == 0) throw new InvalidOperationException($"No token grammar rule for {symbol}");
+            return rules;
+        }
+    }
+}

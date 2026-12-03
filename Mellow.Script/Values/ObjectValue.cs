@@ -40,6 +40,9 @@ namespace Mellow.Script.Values
 
         internal bool HasOwn(IValue key) => properties.ContainsKey(key);
 
+        /// <summary>Every own property as stored: a getter or setter is its <see cref="Accessor"/>, not read.</summary>
+        internal IEnumerable<KeyValuePair<IValue, IValue>> RawOwnProperties => properties;
+
         /// <summary>The object properties are looked up on when this one doesn't have them; <c>Object.setPrototypeOf</c> can change it.</summary>
         public IValue Prototype { get; internal set; }
 
@@ -72,7 +75,7 @@ namespace Mellow.Script.Values
         /// <summary>
         /// Writes a property. A setter anywhere on the prototype chain is called instead, with <paramref name="receiver"/>
         /// as <c>this</c>, as in JavaScript; a property with only a getter can't be written. Otherwise the property becomes
-        /// an own property. As before, writing <c>undefined</c> removes it: objects don't hold <c>undefined</c>.
+        /// an own property, even when the value is <c>undefined</c>.
         /// </summary>
         internal void Set(IValue key, IValue value, IValue receiver)
         {
@@ -88,9 +91,6 @@ namespace Mellow.Script.Values
                 throw new ScriptException(new ErrorValue("TypeError", $"Cannot assign to read only property '{ValueFormatter.FormatKey(key)}' of object"));
             if (!exists && !IsExtensible)
                 throw new ScriptException(new ErrorValue("TypeError", $"Cannot add property {ValueFormatter.FormatKey(key)}, object is not extensible"));
-            // Writing undefined removes the property, which a sealed one can't allow.
-            if (value is UndefinedValue && exists && fixedKeys is not null && fixedKeys.Contains(key))
-                throw CannotDelete(key);
             DefineOwn(key, value, enumerable: !(hidden?.Contains(key) ?? false));
         }
 
@@ -222,12 +222,6 @@ namespace Mellow.Script.Values
         /// <summary>Makes <paramref name="key"/> an own data property, replacing any accessor, without calling a setter.</summary>
         public void DefineOwn(IValue key, IValue value, bool enumerable = true)
         {
-            if (value is UndefinedValue)
-            {
-                properties.Remove(key);
-                hidden?.Remove(key);
-                return;
-            }
             properties[key] = value;
             SetEnumerable(key, enumerable);
         }

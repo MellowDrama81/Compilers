@@ -47,37 +47,28 @@ namespace Mellow.Script.Builtins
             }),
             Member("setPrototypeOf", args =>
             {
-                try
-                {
-                    ((IFunction)Globals.Get("Object")[new StringValue("setPrototypeOf")]).Call(UndefinedValue.Instance, args);
-                    return BooleanValue.True;
-                }
-                catch (ScriptException exception) when (exception.Value is ErrorValue { Name: "TypeError" } && Arguments.Get(args, 1) is ObjectValue or NullValue)
-                {
-                    return BooleanValue.False;
-                }
+                IValue target = Object(args, "setPrototypeOf");
+                IValue prototype = Arguments.Get(args, 1);
+                if (prototype is not (ObjectValue or NullValue or ProxyValue))
+                    throw new ScriptException(new ErrorValue("TypeError", $"Object prototype may only be an Object or null: {ValueFormatter.FormatNested(prototype)}"));
+                return BooleanValue.From(ObjectOperations.SetPrototype(target, prototype, throwing: false));
             }),
             Member("defineProperty", args =>
             {
-                if (Object(args, "defineProperty") is not ObjectValue target) return BooleanValue.False;
+                IValue target = Object(args, "defineProperty");
+                if (target is not ProxyValue && ObjectOperations.Store(target) is null) return BooleanValue.False;
                 try
                 {
-                    target.DefineProperty(Arguments.Get(args, 1), Arguments.Get(args, 2));
-                    return BooleanValue.True;
+                    return BooleanValue.From(ObjectOperations.Define(target, Arguments.Get(args, 1), Arguments.Get(args, 2)));
                 }
                 catch (ScriptException exception) when (exception.Value is ErrorValue { Name: "TypeError" })
                 {
                     return BooleanValue.False;
                 }
             }),
-            Member("getOwnPropertyDescriptor", args =>
-                Object(args, "getOwnPropertyDescriptor") is ObjectValue target ? target.DescribeProperty(Arguments.Get(args, 1)) : UndefinedValue.Instance),
-            Member("isExtensible", args => BooleanValue.From(Object(args, "isExtensible") is not ObjectValue target || target.IsExtensible)),
-            Member("preventExtensions", args =>
-            {
-                if (Object(args, "preventExtensions") is ObjectValue target) target.PreventExtensions();
-                return BooleanValue.True;
-            }),
+            Member("getOwnPropertyDescriptor", args => ObjectOperations.Describe(Object(args, "getOwnPropertyDescriptor"), Arguments.Get(args, 1))),
+            Member("isExtensible", args => BooleanValue.From(ObjectOperations.IsExtensible(Object(args, "isExtensible")))),
+            Member("preventExtensions", args => BooleanValue.From(ObjectOperations.PreventExtensions(Object(args, "preventExtensions")))),
             Member("apply", args =>
             {
                 IFunction function = Arguments.Get(args, 0) as IFunction

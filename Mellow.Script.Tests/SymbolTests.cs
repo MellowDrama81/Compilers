@@ -32,7 +32,7 @@ namespace Mellow.Script.Tests
             ("{ const secret = Symbol(\"secret\"); class A { [secret]() { return \"hidden\"; } } return [new A()[secret](), A.prototype[secret].name]; }", "[\"hidden\", \"[secret]\"]"),
 
             // Script-defined iterables
-            ("{ var range = {from: 1, to: 3, [Symbol.iterator]() { var n = this.from, to = this.to; return {next() { return n <= to ? {value: n++, done: false} : {done: true}; }}; }}; return [...range]; }", "[1, 2, 3]"),
+            ("{ var range = {from: 1, to: 3, [Symbol.iterator]() { var n = this.from, to = this.to; return {next() { return n <= to ? {value: n++, done: false} : {value: undefined, done: true}; }}; }}; return [...range]; }", "[1, 2, 3]"),
             ("{ class Countdown { constructor(n) { this.n = n; } *[Symbol.iterator]() { for (var i = this.n; i > 0; i--) yield i; } } var r = []; for (const x of new Countdown(3)) r.push(x); return r; }", "[3, 2, 1]"),
             ("{ class Pair { constructor(a, b) { this.a = a; this.b = b; } *[Symbol.iterator]() { yield this.a; yield this.b; } } var [x, y] = new Pair(1, 2); return [x, y, Math.max(...new Pair(5, 9))]; }", "[1, 2, 9]"),
             ("{ var it = {[Symbol.iterator]() { return [\"a\", \"b\"][Symbol.iterator](); }}; return [Set(it), new Map([[1, 2]][Symbol.iterator]())]; }", "[Set(2) {\"a\", \"b\"}, Map(1) {1 => 2}]"),
@@ -40,7 +40,7 @@ namespace Mellow.Script.Tests
             ("{ var it = {*[Symbol.iterator]() { yield 1; }}; return await Promise.all(it); }", "[1]"),
 
             // Stopping early calls the iterator's return(), but running out or next() throwing doesn't.
-            ("{ var log = []; var it = {[Symbol.iterator]() { var n = 0; return {next() { return {value: n++, done: false}; }, return() { log.push(\"closed\"); return {done: true}; }}; }}; for (var x of it) { if (x == 2) break; } var [a] = it; return log; }", "[\"closed\", \"closed\"]"),
+            ("{ var log = []; var it = {[Symbol.iterator]() { var n = 0; return {next() { return {value: n++, done: false}; }, return() { log.push(\"closed\"); return {value: undefined, done: true}; }}; }}; for (var x of it) { if (x == 2) break; } var [a] = it; return log; }", "[\"closed\", \"closed\"]"),
             ("{ var log = []; var it = {[Symbol.iterator]() { var n = 0; return {next() { return {value: n, done: n++ == 2}; }, return() { log.push(\"closed\"); return {}; }}; }}; return [[...it], log]; }", "[[0, 1], []]"),
             ("{ var it = {[Symbol.iterator]() { return {next() { throw Error(\"next failed\"); }, return() { throw Error(\"should not close\"); }}; }}; for (var x of it) {} }", "ERROR next failed"),
 
@@ -51,7 +51,7 @@ namespace Mellow.Script.Tests
             ("{ [...{}]; }", "ERROR {} is not iterable, so it can't be spread"),
 
             // Built-in iterables have iterators too
-            ("{ var it = [10, 20][Symbol.iterator](); return [it.next(), it.next(), it.next()]; }", "[{value: 10, done: false}, {value: 20, done: false}, {done: true}]"),
+            ("{ var it = [10, 20][Symbol.iterator](); return [it.next(), it.next(), it.next()]; }", "[{value: 10, done: false}, {value: 20, done: false}, {value: undefined, done: true}]"),
             ("{ var it = \"hi\"[Symbol.iterator](); it.next(); return [...it]; }", "[\"i\"]"),
             ("{ var it = Map([[1, \"a\"]])[Symbol.iterator](); return it.next().value; }", "[1, \"a\"]"),
             ("{ var it = Set([1])[Symbol.iterator](); return it[Symbol.iterator]() === it; }", "true"),

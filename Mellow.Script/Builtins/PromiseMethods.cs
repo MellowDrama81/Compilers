@@ -44,6 +44,7 @@ namespace Mellow.Script.Builtins
             Member("allSettled", args => AllSettled(args)),
             Member("race", args => Race(args)),
             Member("any", args => Any(args)),
+            Member("withResolvers", args => IteratorHelpers.WithResolvers()),
         };
 
         private static KeyValuePair<string, IValue> Member(string name, Func<IReadOnlyList<IValue>, IValue> implementation) =>

@@ -12,6 +12,14 @@ public class Assignment
 Assignment result = Parser.Parse<Assignment>("x = 1 + 2");
 ```
 
+Use `TokenGrammarParser.Parse<T>(ITokenSource)` when the grammar determines how the input should be tokenized. It discovers the same `[Nonterminal]` constructors. A parameter marked `[Terminal(name, lexicalGoal)]` asks the supplied token source to recognize that terminal at the current source offset. Different grammar paths can request different lexical goals at the same offset. Constructor invocation happens after choosing a successful parse, and a token source can represent virtual terminals such as inserted semicolons.
+
+For source text, define ordered `LexicalRule` productions and pass them to `Tokenizer`. The tokenizer skips the grammar's whitespace and comments and reports whether trivia contains a line break. `LexicalReader` provides reusable scanning for identifiers, digit sequences, literals, and delimited text. `LexicalTokenSource` caches each read by offset and lexical goal and applies the grammar's terminal conditions.
+
+Use `[GrammarContext(Enable = ..., Disable = ...)]` on a parameter to set or clear context flags for that part of a production. The parser passes those flags to the token source. Mellow.Script uses them for rules such as when `yield` is a keyword.
+
+For a virtual token that should match only when no production can consume input at the current offset, set `TerminalMatch.OnlyAtOffendingToken`. Mellow.Script uses this for automatic semicolon insertion.
+
 The project targets **.NET 9** and has no dependencies.
 
 ## Contents

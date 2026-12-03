@@ -27,12 +27,27 @@ namespace Mellow.Script.Tests
             ["duplicate"] = "{ export const a = 1; export { a }; }",
             ["syntax"] = "{ export const = 1; }",
             ["keywords"] = "{ const d = 4; export { d as default, d as if }; }",
+            ["meta"] = "{ export const url = import.meta.url; export const same = import.meta === import.meta; }",
             ["geometry"] = "{ export const unit = 1; export function area(r) { return Math.PI * r * r; } export default class Circle { constructor(r) { this.r = r; } } }",
         };
 
         private static readonly (string Source, string Expected)[] programs =
         {
             ("{ import { pi, square } from \"math\"; return [pi, square(4)]; }", "[3, 16]"),
+
+            // import() loads a module while the program runs, giving a promise for its namespace.
+            ("{ const m = await import(\"math\"); return [m.pi, m.square(5)]; }", "[3, 25]"),
+            ("{ var name = \"ma\" + \"th\"; return (await import(name)).default(2); }", "8"),
+            ("{ import * as a from \"math\"; const b = await import(\"math\"); return a === b; }", "true"),
+            ("{ function load() { return import(\"math\").then(m => m.pi); } return await load(); }", "3"),
+            ("{ return import(\"math\") instanceof Promise; }", "true"),
+            ("{ try { await import(\"missing\"); } catch (e) { return e.message; } }", "Cannot find module 'missing'"),
+            ("{ try { await import(\"broken\"); } catch (e) { return e.message; } }", "module failed"),
+            ("{ var log = []; import(\"math\").then(() => log.push(\"loaded\")); log.push(\"first\"); await null; await null; return log; }", "[\"first\", \"loaded\"]"),
+
+            // import.meta describes the module.
+            ("{ import { url, same } from \"meta\"; return [url, same]; }", "[\"meta\", true]"),
+            ("{ return [import.meta.url, typeof import.meta]; }", "[undefined, \"object\"]"),
             ("{ import cube from \"math\"; return [cube(2), cube.name]; }", "[8, \"cube\"]"),
             ("{ import cube, { pi as p } from \"math\"; return [cube(1), p]; }", "[1, 3]"),
             ("{ import * as m from \"math\"; return [m.pi, m.square(3), Object.keys(m)]; }", "[3, 9, [\"default\", \"pi\", \"square\"]]"),

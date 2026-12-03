@@ -45,7 +45,24 @@ namespace Mellow.Script
         /// <summary>The <c>let</c>, <c>const</c> and <c>class</c> names declared directly in this block, worked out on first use.</summary>
         private string[]? lexicalNames;
 
-        internal string[] LexicalNames => lexicalNames ??= VariableDeclaration.LexicalNames(Children);
+        internal string[] LexicalNames => lexicalNames ?? FindLexicalNames();
+
+        /// <summary>
+        /// Works out <see cref="LexicalNames"/>. A name declared with <c>let</c>, <c>const</c> or <c>class</c> can't also
+        /// be declared with <c>var</c> in the same block, or a block inside it, as in JavaScript.
+        /// </summary>
+        private string[] FindLexicalNames()
+        {
+            string[] names = VariableDeclaration.LexicalNames(Children);
+            string? clash = names.Intersect(VarNames).FirstOrDefault();
+            if (clash is not null) throw new Exception($"{clash} already declared");
+            return lexicalNames = names;
+        }
+
+        /// <summary>The <c>var</c> names declared anywhere in this block, for a function or program whose body it is.</summary>
+        private string[]? varNames;
+
+        internal string[] VarNames => varNames ??= VariableDeclaration.VarNames(Children);
 
         /// <summary>
         /// Runs the block. In a scope with no parent, it's a whole program: once its code has finished, the jobs its
@@ -60,17 +77,12 @@ namespace Mellow.Script
                 return;
             }
 
-            // The rest is the usual case, kept in this method rather than a helper: a block runs at every level of
-            // recursion, and a second stack frame per level would limit how deep scripts can recurse.
-            Context innerContext = new Context(context);
-
+            // Keep execution in this stack frame: recursive script calls reach this method at each level.
+            Context innerContext = context.BlockScope ?? new Context(context);
             // let and const names exist, uninitialised, from the start of the block (their temporal dead zone).
             VariableDeclaration.Hoist(innerContext, LexicalNames);
 
-            // Function declarations are hoisted, as in JavaScript: they're created when the block starts, so code can
-            // call a function declared further down, and two functions can call each other.
-            // Function declarations and imports are hoisted, as in JavaScript: they're done when the block starts, so code
-            // can call a function declared further down, and two functions can call each other.
+            // Function declarations and imports are established before statements run.
             foreach (IBlock child in Children)
             {
                 if (child is IHoistedStatement { IsHoisted: true } hoisted) hoisted.Hoist(innerContext);
@@ -109,6 +121,7 @@ namespace Mellow.Script
             {
                 // Run as an ordinary block in a scope between it and the host's, which catches what reaches the top.
                 Context program = new Context(context);
+                program.DeclareVars(VarNames);
                 Run(program);
 
                 // A break or continue that got here wasn't inside any loop.
@@ -119,6 +132,7 @@ namespace Mellow.Script
                 return;
             }
 
+            context.DeclareVars(VarNames);
             PromiseValue done = Coroutines.AsyncFunction.Start(this, context);
             done.Subscribe(_ => { }, _ => { });
             EventLoop.Current.RunUntilIdle();

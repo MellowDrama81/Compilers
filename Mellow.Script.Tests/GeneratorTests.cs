@@ -12,10 +12,10 @@ namespace Mellow.Script.Tests
         {
             // Basics
             ("{ function* g() { yield 1; yield 2; } var it = g(); return [it.next(), it.next(), it.next(), it.next()]; }",
-             "[{value: 1, done: false}, {value: 2, done: false}, {done: true}, {done: true}]"),
+             "[{value: 1, done: false}, {value: 2, done: false}, {value: undefined, done: true}, {value: undefined, done: true}]"),
             ("{ function* g() { yield 1; return 9; } var it = g(); it.next(); return it.next(); }", "{value: 9, done: true}"),
-            ("{ function* g() {} return g().next(); }", "{done: true}"),
-            ("{ function* g() { yield; } return g().next(); }", "{done: false}"),
+            ("{ function* g() {} return g().next(); }", "{value: undefined, done: true}"),
+            ("{ function* g() { yield; } return g().next(); }", "{value: undefined, done: false}"),
             ("{ function* g() { yield 1; } return [typeof g, typeof g(), g()]; }", "[\"function\", \"object\", [object Generator]]"),
             ("{ function* g() { yield 1; } return g; }", "function* g() { ... }"),
             ("{ var log = []; function* g() { log.push(\"started\"); yield 1; } var it = g(); log.push(\"created\"); it.next(); return log; }", "[\"created\", \"started\"]"),
@@ -23,7 +23,7 @@ namespace Mellow.Script.Tests
             ("{ function* g() { var x = yield 1; var y = yield x + 1; return x + y; } var it = g(); return [it.next(\"ignored\").value, it.next(10).value, it.next(20).value]; }", "[1, 11, 30]"),
             ("{ const g = function*() { yield \"anon\"; }; return [g.name, g().next().value]; }", "[\"g\", \"anon\"]"),
             ("{ function* g() { yield this.n; } var o = {n: 4, g}; return o.g().next().value; }", "4"),
-            ("{ function* g() { yield args.length; } return g(1, 2, 3).next().value; }", "3"),
+            ("{ function* g() { yield arguments.length; } return g(1, 2, 3).next().value; }", "3"),
             ("{ function* g() { yield 1 + 2 * 3; } return g().next().value; }", "7"),
             ("{ function* g() { yield yield 1; } var it = g(); it.next(); return it.next(5).value; }", "5"),
 
@@ -44,15 +44,15 @@ namespace Mellow.Script.Tests
             ("{ var log = []; function* g() { try { yield 1; } finally { log.push(\"cleanup\"); } } try { for (var x of g()) throw \"stop\"; } catch (e) { log.push(e); } return log; }", "[\"cleanup\", \"stop\"]"),
 
             // return() and throw()
-            ("{ function* g() { yield 1; yield 2; } var it = g(); it.next(); return [it.return(7), it.next()]; }", "[{value: 7, done: true}, {done: true}]"),
+            ("{ function* g() { yield 1; yield 2; } var it = g(); it.next(); return [it.return(7), it.next()]; }", "[{value: 7, done: true}, {value: undefined, done: true}]"),
             ("{ function* g() { try { yield 1; } finally { yield \"cleaning\"; } } var it = g(); it.next(); return [it.return(7), it.next()]; }", "[{value: \"cleaning\", done: false}, {value: 7, done: true}]"),
             ("{ function* g() { try { yield 1; } finally { return \"overridden\"; } } var it = g(); it.next(); return it.return(7); }", "{value: \"overridden\", done: true}"),
             ("{ function* g() { try { yield 1; } catch (e) { return \"not caught\"; } } var it = g(); it.next(); return it.return(7); }", "{value: 7, done: true}"),
-            ("{ function* g() { yield 1; } var it = g(); return [it.return(5), it.next()]; }", "[{value: 5, done: true}, {done: true}]"),
+            ("{ function* g() { yield 1; } var it = g(); return [it.return(5), it.next()]; }", "[{value: 5, done: true}, {value: undefined, done: true}]"),
             ("{ function* g() { try { yield 1; } catch (e) { yield \"caught \" + e; } } var it = g(); it.next(); return it.throw(\"boom\"); }", "{value: \"caught boom\", done: false}"),
             ("{ function* g() { yield 1; } var it = g(); it.next(); it.throw(Error(\"uncaught\")); }", "ERROR uncaught"),
-            ("{ function* g() { yield 1; } var it = g(); try { it.throw(\"early\"); } catch (e) { return [e, it.next()]; } }", "[\"early\", {done: true}]"),
-            ("{ function* g() { throw Error(\"inside\"); } var it = g(); try { it.next(); } catch (e) { return [e.message, it.next()]; } }", "[\"inside\", {done: true}]"),
+            ("{ function* g() { yield 1; } var it = g(); try { it.throw(\"early\"); } catch (e) { return [e, it.next()]; } }", "[\"early\", {value: undefined, done: true}]"),
+            ("{ function* g() { throw Error(\"inside\"); } var it = g(); try { it.next(); } catch (e) { return [e.message, it.next()]; } }", "[\"inside\", {value: undefined, done: true}]"),
             ("{ function* g() { var it2 = yield 1; it2.next(); } var it = g(); it.next(); it.next(it); }", "ERROR Generator is already running"),
 
             // yield*

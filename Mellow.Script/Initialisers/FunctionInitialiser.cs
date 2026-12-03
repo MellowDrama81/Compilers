@@ -83,6 +83,14 @@ namespace Mellow.Script.Initialisers
         [Nonterminal(Cost = 1)]
         public NamedAsyncFunctionInitialiser([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
             : base(keyword, Parameters.None, body, FunctionMode.Async, name.Value) { }
+
+        [Nonterminal(Cost = 1)]
+        public NamedAsyncFunctionInitialiser([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, [Literal("*")] Token star, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, parameters, body, FunctionMode.AsyncGenerator, name.Value) { }
+
+        [Nonterminal(Cost = 1)]
+        public NamedAsyncFunctionInitialiser([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, [Literal("*")] Token star, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, Parameters.None, body, FunctionMode.AsyncGenerator, name.Value) { }
     }
 
     /// <summary><c>function* (a, b) { ... }</c>: an anonymous generator function.</summary>
@@ -107,5 +115,14 @@ namespace Mellow.Script.Initialisers
         [Nonterminal]
         public AsyncFunctionInitialiser([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
             : base(keyword, Parameters.None, body, FunctionMode.Async) { }
+
+        /// <summary><c>async function* (a, b) { ... }</c>: an anonymous async generator function.</summary>
+        [Nonterminal]
+        public AsyncFunctionInitialiser([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, [Literal("*")] Token star, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, parameters, body, FunctionMode.AsyncGenerator) { }
+
+        [Nonterminal]
+        public AsyncFunctionInitialiser([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, [Literal("*")] Token star, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, Parameters.None, body, FunctionMode.AsyncGenerator) { }
     }
 }

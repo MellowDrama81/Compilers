@@ -6,7 +6,7 @@ using static Mellow.Script.Tests.ScriptRunner;
 
 namespace Mellow.Script.Tests
 {
-    /// <summary>Functions: the recursion limit, hoisting, closures, this, rest parameters and args.</summary>
+    /// <summary>Functions: the recursion limit, hoisting, closures, this, rest parameters and arguments.</summary>
     public class FunctionTests
     {
         private static readonly (string Source, string Expected)[] programs =
@@ -19,7 +19,7 @@ namespace Mellow.Script.Tests
             ("{ return f(); function f() { return 1; } }", "1"),
             ("{ return isEven(10); function isEven(n) { return n == 0 ? true : isOdd(n - 1); } function isOdd(n) { return n == 0 ? false : isEven(n - 1); } }", "true"),
             ("{ var r = 0; { r = g(); function g() { return 5; } } return r; }", "5"),
-            ("{ { function h() { return 1; } } return h; }", "undefined"),
+            ("{ { function h() { return 1; } } return h; }", "ERROR h is not defined"),
             ("{ function get() { return x; } var x = 5; return get(); }", "5"),
             ("{ var outer = function() { return inner(); function inner() { return 7; } }; return outer(); }", "7"),
             ("{ function d() { } function d() { } }", "ERROR d already declared"),
@@ -35,12 +35,12 @@ namespace Mellow.Script.Tests
             ("{ var f = function(...r) { return r; }; var list = [1, 2]; return f(list)[0] === list; }", "true"),
             ("{ var tag = function(strings, ...values) { return values; }; return tag`a${1}b${2}c${3}`; }", "[1, 2, 3]"),
             ("{ var o = {v: 1, f: function(...r) { return [this.v, r]; }}; return o.f(2, 3); }", "[1, [2, 3]]"),
-            // Every argument is also in args, unless a parameter is called args.
-            ("{ var f = function(a, ...r) { return args; }; return f(1, 2, 3); }", "[1, 2, 3]"),
-            ("{ var f = function(...args) { return args; }; return f(1, 2); }", "[1, 2]"),
-            ("{ var f = function(a, ...args) { return args; }; return f(1, 2); }", "[2]"),
-            ("{ var f = function(args) { return args; }; return f(5, 6); }", "5"),
-            ("{ function f(x, args) { return args; } return f(1, 2); }", "2"),
+            // Every argument is also in arguments, unless a parameter is called arguments.
+            ("{ var f = function(a, ...r) { return arguments; }; return f(1, 2, 3); }", "[1, 2, 3]"),
+            ("{ var f = function(...arguments) { return arguments; }; return f(1, 2); }", "[1, 2]"),
+            ("{ var f = function(a, ...arguments) { return arguments; }; return f(1, 2); }", "[2]"),
+            ("{ var f = function(arguments) { return arguments; }; return f(5, 6); }", "5"),
+            ("{ function f(x, arguments) { return arguments; } return f(1, 2); }", "2"),
             // The rest parameter must be last, with no trailing comma, and there can only be one.
             ("{ var f = function(...r, a) { }; }", "ERROR Not complete"),
             ("{ var f = function(a, ...r,) { }; }", "ERROR Not complete"),

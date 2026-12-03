@@ -2,7 +2,7 @@
 
 namespace Mellow.Script.Tests
 {
-    /// <summary>Arrow functions: their forms, parameters, bodies, and the <c>this</c>, <c>args</c> and <c>super</c> they share with the code around them.</summary>
+    /// <summary>Arrow functions: their forms, parameters, bodies, and the <c>this</c>, <c>arguments</c> and <c>super</c> they share with the code around them.</summary>
     public class ArrowFunctionTests
     {
         private static readonly (string Source, string Expected)[] expressions =
@@ -16,9 +16,9 @@ namespace Mellow.Script.Tests
             ("(({name, age = 30}) => name + age)({name: \"Ann\"})", "Ann30"),
             ("(([a, b]) => b)([1, 2])", "2"),
             ("(x => { var y = x + 1; return y * 2; })(3)", "8"),
-            ("(x => { x + 1; })(3)", "null"),
-            ("(() => {})()", "null"),
-            ("(() => { })()", "null"),
+            ("(x => { x + 1; })(3)", "undefined"),
+            ("(() => {})()", "undefined"),
+            ("(() => { })()", "undefined"),
             ("(() => ({}))()", "{}"),
             ("(() => ({a: 1}))()", "{a: 1}"),
             ("(() => [1, 2])()", "[1, 2]"),
@@ -47,13 +47,13 @@ namespace Mellow.Script.Tests
             ("{ var add = (a, b) => { return a + b; }; return add(1, 2); }", "3"),
             ("{ var f = x => x; return f(); }", "undefined"),
 
-            // this, args and super come from where the arrow function was written.
+            // this, arguments and super come from where the arrow function was written.
             ("{ var o = {n: 1, get: function() { return [1, 2].map(x => x + this.n); }}; return o.get(); }", "[2, 3]"),
             ("{ var o = {n: 5, f: function() { var g = () => () => this.n; return g()(); }}; return o.f(); }", "5"),
             ("{ var arrow = () => this; var o = {arrow}; return o.arrow() === o; }", "false"),
-            ("{ function outer() { var inner = () => args.length; return inner(9, 9, 9); } return outer(1); }", "1"),
-            ("{ var f = (a, b) => typeof args; return f(1); }", "undefined"),
-            ("{ var f = (...args) => args; return f(1, 2); }", "[1, 2]"),
+            ("{ function outer() { var inner = () => arguments.length; return inner(9, 9, 9); } return outer(1); }", "1"),
+            ("{ var f = (a, b) => typeof arguments; return f(1); }", "undefined"),
+            ("{ var f = (...arguments) => arguments; return f(1, 2); }", "[1, 2]"),
             ("{ class A { hi() { return \"A\"; } } class B extends A { hi() { var f = () => super.hi(); return f() + \"B\"; } } return new B().hi(); }", "AB"),
             ("{ class A { constructor(x) { this.x = x; } } class B extends A { constructor() { var init = () => super(5); init(); } } return new B().x; }", "5"),
 

@@ -242,22 +242,44 @@ namespace Mellow.Script
                 scope.MakeConstant(name);
             }
 
+            // Each private name gets a new identity, held in the class's scope, where its members find it.
+            DeclarePrivateNames(scope);
+
             ObjectValue prototype = result.PrototypeObject!;
-            List<(IValue Key, IResolvable? Value)> staticFields = new List<(IValue, IResolvable?)>();
+
+            // Private methods, getters and setters are defined on stand-ins whose prototypes match the real home
+            // objects', so super works in them, then given to the class or each instance as private members.
+            ObjectValue? instancePrivate = null, staticPrivate = null;
+
+            // Static fields and static blocks, which run in order once the class exists.
+            List<Action> statics = new List<Action>();
             foreach (IClassMember member in Members)
             {
+                if (member is StaticBlock block)
+                {
+                    statics.Add(() => block.Run(scope, result));
+                    continue;
+                }
+
                 bool isStatic = member is StaticMember;
                 IClassElement? element = member is StaticMember staticMember ? staticMember.Element : member as IClassElement;
                 switch (element)
                 {
                     case MethodDefinition method when !isStatic && ReferenceEquals(method, Constructor):
                         break;
+                    case MethodLikeDefinition { Name.IsPrivate: true } method:
+                        ObjectValue holder = isStatic
+                            ? staticPrivate ??= new ObjectValue(result.StaticParent ?? Realm.Current.FunctionPrototype)
+                            : instancePrivate ??= new ObjectValue(prototype.Prototype);
+                        method.Define(scope, holder, enumerable: false);
+                        break;
                     case MethodLikeDefinition method:
                         // Class methods aren't enumerable, so for…in and Object.keys on an instance don't list them.
                         method.Define(scope, isStatic ? result : prototype, enumerable: false);
                         break;
                     case FieldDefinition field when isStatic:
-                        staticFields.Add((field.Name.Resolve(scope), field.Value));
+                        IValue key = field.Name.Resolve(scope);
+                        statics.Add(() => DefineStaticField(result, scope, key, field.Value));
                         break;
                     case FieldDefinition field:
                         result.AddField(field.Name.Resolve(scope), field.Value);
@@ -265,11 +287,61 @@ namespace Mellow.Script
                 }
             }
 
-            // Static fields are set once the class exists, with this as the class.
-            foreach ((IValue key, IResolvable? value) in staticFields)
-                result.DefineOwn(key, value?.Resolve(new Context(scope, result)) ?? UndefinedValue.Instance);
+            if (instancePrivate is not null) result.AddPrivateMethods(PrivateElements.Collect(instancePrivate));
+            if (staticPrivate is not null)
+                foreach ((PrivateName privateName, PrivateElements.Slot slot) in PrivateElements.Collect(staticPrivate))
+                    PrivateElements.Add(result, privateName, slot);
+
+            // Static fields and blocks run once the class exists, with this as the class.
+            foreach (Action action in statics) action();
 
             return result;
+        }
+
+        /// <summary>A static field, set with <c>this</c> as the class.</summary>
+        private static void DefineStaticField(ClassValue owner, Context scope, IValue key, IResolvable? initialiser)
+        {
+            IValue value = initialiser?.Resolve(new Context(scope, owner)) ?? UndefinedValue.Instance;
+            if (key is PrivateName name) PrivateElements.Add(owner, name, PrivateElements.Slot.Field(value));
+            else owner.DefineOwn(key, value);
+        }
+
+        /// <summary>
+        /// Declares each private name in the body in <paramref name="scope"/>. A name can be declared once, except
+        /// that a getter and a setter (both static, or neither) share one, as in JavaScript.
+        /// </summary>
+        private void DeclarePrivateNames(Context scope)
+        {
+            Dictionary<string, string>? kinds = null;
+            foreach (IClassMember member in Members)
+            {
+                bool isStatic = member is StaticMember;
+                IClassElement? element = member is StaticMember staticMember ? staticMember.Element : member as IClassElement;
+                (PropertyName? name, string kind) = element switch
+                {
+                    GetterDefinition getter => (getter.Name, "get"),
+                    SetterDefinition setter => (setter.Name, "set"),
+                    MethodLikeDefinition method => (method.Name, "method"),
+                    FieldDefinition field => (field.Name, "field"),
+                    _ => (null, ""),
+                };
+                if (name?.Private is not string spelling) continue;
+                if (spelling == "#constructor")
+                    throw new ScriptException(new ErrorValue("SyntaxError", "Classes may not have a private field named '#constructor'"));
+                kind = (isStatic ? "static " : "") + kind;
+
+                kinds ??= new Dictionary<string, string>();
+                if (kinds.TryGetValue(spelling, out string? earlier))
+                {
+                    bool pair = earlier.EndsWith("get") && kind.EndsWith("set") || earlier.EndsWith("set") && kind.EndsWith("get");
+                    if (!pair || earlier.StartsWith("static") != kind.StartsWith("static"))
+                        throw new ScriptException(new ErrorValue("SyntaxError", $"Identifier '{spelling}' has already been declared"));
+                    kinds[spelling] = "pair";
+                    continue;
+                }
+                kinds.Add(spelling, kind);
+                scope.Add(spelling, new PrivateName(spelling));
+            }
         }
 
         public override string ToString() => Heritage is null ? "{ ... }" : $"{Heritage} {{ ... }}";

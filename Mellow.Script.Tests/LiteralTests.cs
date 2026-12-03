@@ -46,6 +46,7 @@ namespace Mellow.Script.Tests
             ("{ var a = [1]; a[1] = a; return a; }","[1, [...]]"),
             ("{ {}; return 1; }","1"),
             ("{ return {}; }","{}"),
+            ("{ var $value = 2; var return$value = 7; return$value; return return$value; }","7"),
         };
 
         public static IEnumerable<object[]> Expressions => Cases(expressions);

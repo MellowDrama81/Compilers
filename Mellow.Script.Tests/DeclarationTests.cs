@@ -11,7 +11,7 @@ namespace Mellow.Script.Tests
             ("{ var a = 1, b = a + 1, c; return [a, b, c]; }", "[1, 2, undefined]"),
             ("{ var a, b; a = 1; return [a, b]; }", "[1, undefined]"),
             ("{ var [a, b] = [1, 2], {c} = {c: 3}, d = a + c; return [a, b, c, d]; }", "[1, 2, 3, 4]"),
-            ("{ var a = 1, a = 2; }", "ERROR a already declared"),
+            ("{ var a = 1, a = 2; return a; }", "2"),
             // An initialiser can't use the comma operator without brackets; with them it can.
             ("{ var a = (1, 2); return a; }", "2"),
             // for loops: each part can be left out.
@@ -25,7 +25,7 @@ namespace Mellow.Script.Tests
             // continue still runs the step.
             ("{ var s = 0; for (var i = 0; i < 5; i++) { if (i % 2) continue; s += i; } return s; }", "6"),
             // A declaration in the initialiser is scoped to the loop, and can declare several names.
-            ("{ var s = 0; for (var i = 0, n = 3; i < n; i++) s += i; return [s, typeof i]; }", "[3, \"undefined\"]"),
+            ("{ var s = 0; for (var i = 0, n = 3; i < n; i++) s += i; return [s, typeof i]; }", "[3, \"number\"]"),
             ("{ var s = 0; for (var [i, n] = [0, 3]; i < n; i++) s += i; return s; }", "3"),
         };
 

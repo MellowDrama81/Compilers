@@ -25,6 +25,8 @@ namespace Mellow.Script.Values
         Generator,
         /// <summary><c>async function f() {}</c>: calling it runs the body up to its first <c>await</c>, and gives a <see cref="PromiseValue"/> for its result.</summary>
         Async,
+        /// <summary><c>async function* f() {}</c>: calling it gives an <see cref="AsyncGeneratorValue"/>, which can both <c>await</c> and <c>yield</c>.</summary>
+        AsyncGenerator,
     }
 
     /// <summary>A value that <c>new</c> can create objects with.</summary>
@@ -147,7 +149,7 @@ namespace Mellow.Script.Values
         {
             StackGuard.Check();
             if (Mode != FunctionMode.Normal) return CallPausing(ThisValue, arguments);
-            return Run(Bind(ThisValue, arguments, null)) ?? NullValue.Instance;
+            return Run(Bind(ThisValue, arguments, null)) ?? UndefinedValue.Instance;
         }
 
         /// <summary>
@@ -162,6 +164,9 @@ namespace Mellow.Script.Values
                 case FunctionMode.Generator:
                     // The parameters are bound now, but the body doesn't start until the first next().
                     return new GeneratorValue(this, Bind(ThisValue, arguments, null));
+
+                case FunctionMode.AsyncGenerator:
+                    return new AsyncGeneratorValue(this, Bind(ThisValue, arguments, null));
 
                 case FunctionMode.Async:
                     Context scope;
@@ -232,8 +237,8 @@ namespace Mellow.Script.Values
 
                 // Every argument is also in args, unless a parameter has that name. It's bound first, so defaults can
                 // use it. An arrow function sees the args of the function it's in.
-                if (!Parameters.BindsArgs)
-                    innerContext.Add("args", new ListValue(values));
+                if (!Parameters.BindsArguments)
+                    innerContext.Add("arguments", new ListValue(values));
             }
 
             // Parameters are bound in order, so a default can use the parameters before it: function(a, b = a * 2).
@@ -243,6 +248,9 @@ namespace Mellow.Script.Values
 
             // The rest parameter is always a list, empty when there are no more arguments.
             Parameters.Rest?.Receive(innerContext, new ListValue(values.Skip(elements.Count)));
+
+            // The body's var names exist, as undefined, from the start. One with a parameter's name keeps its value.
+            if (Body is Block block) innerContext.DeclareVars(block.VarNames);
 
             return innerContext;
         }
@@ -258,6 +266,7 @@ namespace Mellow.Script.Values
             (FunctionKind.Arrow, _) => $"({Parameters}) => {{ ... }}",
             (_, FunctionMode.Generator) => $"function* {Name}({Parameters}) {{ ... }}",
             (_, FunctionMode.Async) => $"async function {Name}({Parameters}) {{ ... }}",
+            (_, FunctionMode.AsyncGenerator) => $"async function* {Name}({Parameters}) {{ ... }}",
             _ => $"function {Name}({Parameters}) {{ ... }}",
         };
     }

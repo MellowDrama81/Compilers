@@ -69,7 +69,7 @@ namespace Mellow.Script.Values
             IsMissing(arguments, index) ? defaultValue : Get(arguments, index).AsString();
 
         public static IFunction Function(IReadOnlyList<IValue> arguments, int index, string method) =>
-            Get(arguments, index) as IFunction ?? throw new Exception($"{method} expects a function");
+            Get(arguments, index) as IFunction ?? throw new ScriptException(new ErrorValue("TypeError", $"{method} expects a function"));
 
         /// <summary>
         /// Resolves a JavaScript-style position: negative values count back from the end, and the result is clamped

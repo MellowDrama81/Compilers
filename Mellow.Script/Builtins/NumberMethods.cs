@@ -1,4 +1,4 @@
-using Mellow.Script.Operators;
+﻿using Mellow.Script.Operators;
 using Mellow.Script.Values;
 using System.Globalization;
 using System.Text;
@@ -17,7 +17,8 @@ namespace Mellow.Script.Builtins
                 string format = "F" + digits.ToString(CultureInfo.InvariantCulture);
                 return new StringValue(number is IntegerValue integer
                     ? integer.Value.ToString(format, CultureInfo.InvariantCulture)
-                    : number.AsDouble().ToString(format, CultureInfo.InvariantCulture));
+                    // -0 is written as 0, as in JavaScript (adding 0 turns -0 into 0).
+                    : (number.AsDouble() + 0.0).ToString(format, CultureInfo.InvariantCulture));
             }),
             Method("toString", (number, args) =>
             {

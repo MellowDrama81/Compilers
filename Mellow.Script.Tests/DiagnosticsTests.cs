@@ -135,7 +135,8 @@ namespace Mellow.Script.Tests
         public void RejectsMalformedNumericLiterals(string source)
         {
             Exception exception = Record.Exception(() => Interpreter.Evaluate(source));
-            Assert.True(exception is ParseException || source == "_1" && exception is null, $"{source}: {exception?.Message}");
+            // _1 is a name, not a number, so it parses, and reading it is a ReferenceError.
+            Assert.True(exception is ParseException || source == "_1" && exception is ScriptException, $"{source}: {exception?.Message}");
         }
     }
 }

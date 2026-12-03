@@ -28,6 +28,47 @@ namespace Mellow.Script.Values
         /// <summary>The underlying elements, for built-in methods that change the list in place.</summary>
         internal List<IValue> Items => values;
 
+        /// <summary>What <c>Object.preventExtensions</c>, <c>Object.seal</c> or <c>Object.freeze</c> has done to the list.</summary>
+        internal ListIntegrity Integrity { get; set; }
+
+        /// <summary>
+        /// Throws the <c>TypeError</c> JavaScript's strict mode gives if the list may not change as described: a list
+        /// that isn't extensible can't grow, a sealed one can't shrink either, and a frozen one can't change at all.
+        /// </summary>
+        internal void CheckChange(bool adds, bool removes, bool writes)
+        {
+            if (Integrity == ListIntegrity.None) return;
+            if (adds) throw new ScriptException(new ErrorValue("TypeError", $"Cannot add property {values.Count}, object is not extensible"));
+            if (removes && Integrity >= ListIntegrity.Sealed) throw new ScriptException(new ErrorValue("TypeError", $"Cannot delete property '{values.Count - 1}' of [object Array]"));
+            if (writes && Integrity == ListIntegrity.Frozen) throw new ScriptException(new ErrorValue("TypeError", "Cannot assign to read only property of a frozen array"));
+        }
+
+        /// <summary><c>Object.getOwnPropertyDescriptor</c> for an index or <c>length</c>.</summary>
+        internal IValue DescribeProperty(IValue key)
+        {
+            IValue value;
+            bool isLength = key is StringValue { Value: "length" };
+            if (isLength) value = new IntegerValue(values.Count);
+            else
+            {
+                long? index = key switch
+                {
+                    IntegerValue integer => integer.Value,
+                    StringValue text when long.TryParse(text.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long parsed)
+                        && parsed.ToString(System.Globalization.CultureInfo.InvariantCulture) == text.Value => parsed,
+                    _ => null,
+                };
+                if (index is not long i || i < 0 || i >= values.Count) return UndefinedValue.Instance;
+                value = values[(int)i];
+            }
+            ObjectValue descriptor = Realm.NewObject();
+            descriptor[new StringValue("value")] = value;
+            descriptor[new StringValue("writable")] = BooleanValue.From(Integrity != ListIntegrity.Frozen);
+            descriptor[new StringValue("enumerable")] = BooleanValue.From(!isLength);
+            descriptor[new StringValue("configurable")] = BooleanValue.From(!isLength && Integrity < ListIntegrity.Sealed);
+            return descriptor;
+        }
+
         public ListValue() 
         {
             values = new List<IValue>();
@@ -60,6 +101,11 @@ namespace Mellow.Script.Values
                 {
                     return this[(int)integerKey.Value];
                 }
+                // -0 is index 0, as in JavaScript.
+                else if (key is NumberValue { Value: 0 })
+                {
+                    return this[0];
+                }
 
                 return UndefinedValue.Instance;
             }
@@ -80,6 +126,10 @@ namespace Mellow.Script.Values
                 {
                     this[(int)integerKey.Value] = value;
                 }
+                else if (key is NumberValue { Value: 0 })
+                {
+                    this[0] = value;
+                }
             }
         }
 
@@ -96,6 +146,7 @@ namespace Mellow.Script.Values
             set
             {
                 if (index < 0) throw new ArgumentOutOfRangeException("index");
+                CheckChange(adds: index >= values.Count, removes: false, writes: true);
                 if (index >= values.Count) Length = index + 1;
                 values[index] = value;
             }
@@ -125,6 +176,7 @@ namespace Mellow.Script.Values
             set
             {
                 if (value < 0) throw new Exception();
+                CheckChange(adds: value > values.Count, removes: value < values.Count, writes: false);
 
                 if (value < values.Count) values.RemoveRange(value, values.Count - value);
                 else if (value > values.Count) values.AddRange(Enumerable.Repeat(NullValue.Instance, value - values.Count));
@@ -136,4 +188,7 @@ namespace Mellow.Script.Values
         public override string ToString() =>
             ValueFormatter.FormatContainer(this, "[", "]", "[...]", values.Select(ValueFormatter.FormatNested));
     }
+
+    /// <summary>How far a list has been locked: see <see cref="ListValue.CheckChange"/>.</summary>
+    internal enum ListIntegrity { None, NoExtensions, Sealed, Frozen }
 }

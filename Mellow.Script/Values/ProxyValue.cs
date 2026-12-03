@@ -6,7 +6,9 @@ namespace Mellow.Script.Values
     /// A proxy, made by <c>new Proxy(target, handler)</c>: it behaves like <c>target</c>, except that each operation the
     /// handler has a trap for calls the trap instead. The traps supported are <c>get</c>, <c>set</c>, <c>has</c>
     /// (<c>in</c>), <c>deleteProperty</c>, <c>ownKeys</c> (<c>Object.keys</c>, <c>for…in</c>, spread),
-    /// <c>getPrototypeOf</c> (<c>instanceof</c>), and, for a function target, <c>apply</c> and <c>construct</c>.
+    /// <c>getPrototypeOf</c> (<c>instanceof</c>), <c>setPrototypeOf</c>, <c>getOwnPropertyDescriptor</c>,
+    /// <c>defineProperty</c>, <c>isExtensible</c>, <c>preventExtensions</c>, and, for a function target, <c>apply</c>
+    /// and <c>construct</c>.
     /// </summary>
     public class ProxyValue : IValue
     {
@@ -88,6 +90,53 @@ namespace Mellow.Script.Values
 
         /// <summary>The prototype, for <c>instanceof</c> and <c>Object.getPrototypeOf</c>.</summary>
         internal IValue Prototype => Trap("getPrototypeOf") is IFunction trap ? CallTrap(trap, Target) : PropertyAccess.PrototypeOf(Target);
+
+        /// <summary><c>Object.setPrototypeOf(proxy, prototype)</c>: whether the prototype was set.</summary>
+        internal bool SetPrototype(IValue prototype) => Trap("setPrototypeOf") is IFunction trap
+            ? CallTrap(trap, Target, prototype).AsBool()
+            : ObjectOperations.SetPrototype(Target, prototype, throwing: false);
+
+        /// <summary><c>Object.getOwnPropertyDescriptor(proxy, key)</c>: a descriptor object, or <c>undefined</c>.</summary>
+        internal IValue GetOwnPropertyDescriptor(IValue key)
+        {
+            if (Trap("getOwnPropertyDescriptor") is not IFunction trap) return ObjectOperations.Describe(Target, key);
+            IValue result = CallTrap(trap, Target, key);
+            return result is UndefinedValue || PropertyAccess.IsObject(result)
+                ? result
+                : throw new ScriptException(new ErrorValue("TypeError",
+                    $"'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property '{ValueFormatter.FormatKey(key)}'"));
+        }
+
+        /// <summary><c>Object.defineProperty(proxy, key, descriptor)</c>: whether the property was defined.</summary>
+        internal bool DefineProperty(IValue key, IValue descriptor) => Trap("defineProperty") is IFunction trap
+            ? CallTrap(trap, Target, key, descriptor).AsBool()
+            : ObjectOperations.Define(Target, key, descriptor);
+
+        /// <summary>
+        /// <c>Object.isExtensible(proxy)</c>. As in JavaScript, the trap must agree with the target, since a proxy
+        /// can't claim a frozen object can be added to, or the reverse.
+        /// </summary>
+        internal bool IsExtensible()
+        {
+            if (Trap("isExtensible") is not IFunction trap) return ObjectOperations.IsExtensible(Target);
+            bool result = CallTrap(trap, Target).AsBool();
+            if (result != ObjectOperations.IsExtensible(Target))
+                throw new ScriptException(new ErrorValue("TypeError", $"'isExtensible' on proxy: trap result does not reflect extensibility of proxy target (which is '{(!result).ToString().ToLowerInvariant()}')"));
+            return result;
+        }
+
+        /// <summary>
+        /// <c>Object.preventExtensions(proxy)</c>: whether the proxy is now not extensible. A trap that says so must
+        /// have made the target so, as in JavaScript.
+        /// </summary>
+        internal bool PreventExtensions()
+        {
+            if (Trap("preventExtensions") is not IFunction trap) return ObjectOperations.PreventExtensions(Target);
+            bool result = CallTrap(trap, Target).AsBool();
+            if (result && ObjectOperations.IsExtensible(Target))
+                throw new ScriptException(new ErrorValue("TypeError", "'preventExtensions' on proxy: trap returned truish but the proxy target is extensible"));
+            return result;
+        }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
 

@@ -49,8 +49,8 @@ namespace Mellow.Script.Values
                 "next" => next,
                 "return" => returnMethod,
                 "throw" => throwMethod,
-                _ => UndefinedValue.Instance,
-            } : key == SymbolValue.Iterator ? Iteration.ReturnThis : UndefinedValue.Instance;
+                _ => Builtins.IteratorHelpers.Method(name.Value),
+            } : key == SymbolValue.Iterator ? Iteration.ReturnThis : key == SymbolValue.ToStringTag ? new StringValue("Generator") : UndefinedValue.Instance;
             set => throw new Exception("A generator's properties can't be set");
         }
 

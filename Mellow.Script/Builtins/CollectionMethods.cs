@@ -1,4 +1,4 @@
-using Mellow.Script.Values;
+﻿using Mellow.Script.Values;
 
 namespace Mellow.Script.Builtins
 {
@@ -15,7 +15,7 @@ namespace Mellow.Script.Builtins
             MapMethod("get", (map, args) => map.Entries.TryGetValue(Arguments.Get(args, 0), out IValue? value) ? value : UndefinedValue.Instance),
             MapMethod("set", (map, args) =>
             {
-                map.Entries[Arguments.Get(args, 0)] = Arguments.Get(args, 1);
+                map.Entries[KeyComparer.Normalise(Arguments.Get(args, 0))] = Arguments.Get(args, 1);
                 return map;
             }),
             MapMethod("has", (map, args) => BooleanValue.From(map.Entries.ContainsKey(Arguments.Get(args, 0)))),
@@ -25,9 +25,9 @@ namespace Mellow.Script.Builtins
                 map.Entries.Clear();
                 return UndefinedValue.Instance;
             }),
-            MapMethod("keys", (map, args) => new ListValue(map.Entries.Keys.ToArray())),
-            MapMethod("values", (map, args) => new ListValue(map.Entries.Values.ToArray())),
-            MapMethod("entries", (map, args) => new ListValue(map.Entries.Select(Pair).ToArray())),
+            MapMethod("keys", (map, args) => new IteratorValue(map.Entries.Keys.ToArray())),
+            MapMethod("values", (map, args) => new IteratorValue(map.Entries.Values.ToArray())),
+            MapMethod("entries", (map, args) => new IteratorValue(map.Entries.Select(Pair).ToArray())),
             // The callback receives (value, key, map), over a snapshot of the entries.
             MapMethod("forEach", (map, args) =>
             {
@@ -86,10 +86,10 @@ namespace Mellow.Script.Builtins
                 set.Clear();
                 return UndefinedValue.Instance;
             }),
-            SetMethod("values", (set, args) => new ListValue(set.Items.ToArray())),
+            SetMethod("values", (set, args) => new IteratorValue(set.Items.ToArray())),
             // As in JavaScript, a Set's keys are its values, and its entries are [value, value] pairs.
-            SetMethod("keys", (set, args) => new ListValue(set.Items.ToArray())),
-            SetMethod("entries", (set, args) => new ListValue(set.Items.Select(item => (IValue)new ListValue(new[] { item, item })).ToArray())),
+            SetMethod("keys", (set, args) => new IteratorValue(set.Items.ToArray())),
+            SetMethod("entries", (set, args) => new IteratorValue(set.Items.Select(item => (IValue)new ListValue(new[] { item, item })).ToArray())),
             // The callback receives (value, value, set), over a snapshot of the values.
             SetMethod("forEach", (set, args) =>
             {

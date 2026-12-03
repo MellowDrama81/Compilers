@@ -54,6 +54,8 @@ namespace Mellow.Script.Builtins
 
             // A scope with a parent runs as a block, not as a program of its own.
             if (scope.Parent is null) scope = new Context(scope);
+            // As in strict mode, an eval's var names are its own.
+            scope.DeclareVars(program.VarNames);
             program.Run(scope);
             return scope.Return ?? UndefinedValue.Instance;
         }
@@ -105,8 +107,15 @@ namespace Mellow.Script.Builtins
             return value is UndefinedValue && !added.HasOwn(new StringValue(name)) ? Globals.Get(name) : value;
         }
 
+        /// <summary>Whether there's a global of this name, built in or added, so reading it by name isn't a ReferenceError.</summary>
+        internal bool Has(string name) =>
+            name is "globalThis" or "undefined" || Globals.Get(name) is not UndefinedValue || Operations.In(new StringValue(name), added);
+
         /// <summary>Whether a script has added a global of this name, which can then be assigned by name.</summary>
         internal bool HasAdded(string name) => added.HasOwn(new StringValue(name));
+
+        internal void DefineHostBinding(string name, IValue value) =>
+            added.DefineOwn(new StringValue(name), value, enumerable: false);
 
         public IValue this[IValue key]
         {

@@ -47,8 +47,11 @@ namespace Mellow.Script
         /// <summary>Runs the module, if it hasn't run yet, and gives its namespace object.</summary>
         public IValue Import(string specifier) => Load(specifier).Namespace;
 
-        internal ModuleRecord Load(string specifier)
+        internal Func<string, string?, string>? ResolveSpecifier { get; init; }
+
+        internal ModuleRecord Load(string specifier, string? referrer = null)
         {
+            specifier = ResolveSpecifier?.Invoke(specifier, referrer) ?? specifier;
             lock (gate)
             {
                 if (modules.TryGetValue(specifier, out ModuleRecord? loaded)) return loaded;
@@ -166,6 +169,9 @@ namespace Mellow.Script
         /// <summary>The module <paramref name="context"/> belongs to, or null for a program the host ran directly.</summary>
         public static ModuleRecord? Current(Context context) => context.Root.Module;
 
+        public static ModuleRecord Load(string specifier, Context context) =>
+            Loader(context).Load(specifier, Current(context)?.Specifier);
+
         public static void CheckTopLevel(Context context, string keyword)
         {
             if (context.FunctionScope is not null)
@@ -206,7 +212,7 @@ namespace Mellow.Script
         public void Hoist(Context context)
         {
             Modules.CheckTopLevel(context, "import");
-            ModuleRecord module = Modules.Loader(context).Load(Specifier);
+            ModuleRecord module = Modules.Load(Specifier, context);
             Clause?.Bind(context, module);
         }
 
@@ -490,7 +496,7 @@ namespace Mellow.Script
         public void Run(Context context)
         {
             Modules.CheckTopLevel(context, "export");
-            ModuleRecord? source = From is null ? null : Modules.Loader(context).Load(From);
+            ModuleRecord? source = From is null ? null : Modules.Load(From, context);
             if (Modules.Current(context) is not ModuleRecord module) return;
             foreach (ExportSpecifier specifier in Specifiers)
             {
@@ -571,7 +577,7 @@ namespace Mellow.Script
         public void Run(Context context)
         {
             Modules.CheckTopLevel(context, "export");
-            ModuleRecord source = Modules.Loader(context).Load(From);
+            ModuleRecord source = Modules.Load(From, context);
             if (Modules.Current(context) is not ModuleRecord module) return;
             if (Name is not null)
             {

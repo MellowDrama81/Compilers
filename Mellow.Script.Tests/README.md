@@ -49,6 +49,8 @@ xUnit tests for [Mellow.Script](../Mellow.Script/README.md). Because the script 
 dotnet test Mellow.Script.Tests
 ```
 
+For the pinned ECMAScript conformance baseline, see [Mellow.Script Test262](../Mellow.Script.Test262/README.md).
+
 ## Measuring coverage
 
 Both test projects collect coverage with coverlet:

@@ -1,4 +1,4 @@
-using static Mellow.Script.Tests.ScriptRunner;
+﻿using static Mellow.Script.Tests.ScriptRunner;
 
 namespace Mellow.Script.Tests
 {
@@ -53,7 +53,7 @@ namespace Mellow.Script.Tests
             ("{ var {a} = null; }", "ERROR Cannot destructure null"),
             ("{ var {a} = undefined; }", "ERROR Cannot destructure undefined"),
             ("{ try { var {a} = null; } catch (e) { return e.name; } }", "TypeError"),
-            ("{ var [a, a] = [1, 2]; }", "ERROR a already declared"),
+            ("{ var [a, a] = [1, 2]; return a; }", "2"),
             ("{ var [a]; }", "ERROR Not complete"),
             ("{ var {a}; }", "ERROR Not complete"),
             ("{ var [...r, a] = [1]; }", "ERROR Not complete"),
@@ -78,7 +78,7 @@ namespace Mellow.Script.Tests
             ("{ var a; var b; var r = [a, b] = [1, 2]; return [r, a]; }", "[[1, 2], 1]"),
             // The right side is evaluated before anything is assigned.
             ("{ var l = [1, 2, 3]; [l[0], l[1]] = [l[1], l[0]]; return l; }", "[2, 1, 3]"),
-            ("{ [missing] = [1]; }", "ERROR missing does not exist"),
+            ("{ [missing] = [1]; }", "ERROR missing is not defined"),
             ("{ [1, 2] = [3, 4]; }", "ERROR Not complete"),
             ("{ var f; [f()] = [1]; }", "ERROR Not complete"),
             ("{ var o; [o?.a] = [1]; }", "ERROR Not complete"),
@@ -91,19 +91,19 @@ namespace Mellow.Script.Tests
             ("{ var f = function([a]) { return a; }; return f(); }", "ERROR undefined is not iterable, so it can't be destructured"),
             ("{ var pairs = [[1, \"a\"], [2, \"b\"]]; return pairs.map(function([n, s]) { return s + n; }); }", "[\"a1\", \"b2\"]"),
             ("{ var people = [{name: \"x\", age: 1}]; return people.map(function({name}) { return name; }); }", "[\"x\"]"),
-            ("{ var f = function(args, ...rest) { return args; }; return f(1, 2); }", "1"),
-            ("{ var f = function({args}) { return args; }; return f({args: 3}); }", "3"),
-            ("{ var f = function([args]) { return args; }; return f([4]); }", "4"),
+            ("{ var f = function(arguments, ...rest) { return arguments; }; return f(1, 2); }", "1"),
+            ("{ var f = function({arguments}) { return arguments; }; return f({arguments: 3}); }", "3"),
+            ("{ var f = function([arguments]) { return arguments; }; return f([4]); }", "4"),
             // Default parameters
             ("{ var f = function(a, b = 2) { return [a, b]; }; return [f(1), f(1, 3), f(1, undefined), f(1, null)]; }", "[[1, 2], [1, 3], [1, 2], [1, null]]"),
             ("{ function g(a, b = a * 2, c = a + b) { return [a, b, c]; } return [g(1), g(1, 5)]; }", "[[1, 2, 3], [1, 5, 6]]"),
-            ("{ var f = function(a = args.length) { return a; }; return [f(), f(undefined, 1)]; }", "[0, 2]"),
+            ("{ var f = function(a = arguments.length) { return a; }; return [f(), f(undefined, 1)]; }", "[0, 2]"),
             ("{ var calls = 0; var f = function(a = calls += 1) { return a; }; f(1); f(); f(); return calls; }", "2"),
             ("{ var x = \"outer\"; var f = function(a = x) { var x = \"inner\"; return a; }; return f(); }", "outer"),
             ("{ var f = function(a = 1, ...r) { return [a, r]; }; return f(); }", "[1, []]"),
             // A default can't see later parameters. (Reading a name that doesn't exist gives undefined here, where
             // JavaScript throws.)
-            ("{ var f = function(a = b, b = 1) { return [a, b]; }; return f(); }", "[undefined, 1]"),
+            ("{ var f = function(a = b, b = 1) { return [a, b]; }; return f(); }", "ERROR b is not defined"),
             // Catch clauses
             ("{ try { throw Error(\"boom\"); } catch ({message}) { return message; } }", "boom"),
             ("{ try { throw TypeError(\"t\"); } catch ({name, message: m}) { return name + \": \" + m; } }", "TypeError: t"),

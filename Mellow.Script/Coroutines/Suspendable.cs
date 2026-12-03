@@ -55,9 +55,9 @@ namespace Mellow.Script.Coroutines
         /// <summary>True for a <c>yield</c> or <c>await</c>, false for a nested function or class (which has its own), otherwise null.</summary>
         private static bool? Kind(object node) => node switch
         {
-            Yield or YieldDelegate or Await => true,
+            Yield or YieldDelegate or Await or ForAwaitLoop => true,
             FunctionDeclaration or FunctionInitialiser or ArrowFunction or MethodLikeDefinition
-                or ClassDeclaration or ClassExpression or FieldDefinition => false,
+                or ClassDeclaration or ClassExpression or FieldDefinition or StaticBlock => false,
             _ => null,
         };
 

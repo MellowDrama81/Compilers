@@ -26,7 +26,7 @@ namespace Mellow.Script
         {
             Elements = elements.ToArray();
             Rest = rest is null ? null : new BindingElement(rest, null);
-            BindsArgs = Elements.Append(Rest).Any(element => element?.Target.Names.Contains("args") == true);
+            BindsArguments = Elements.Append(Rest).Any(element => element?.Target.Names.Contains("arguments") == true);
         }
 
         /// <summary>Plain named parameters, as a host might create them.</summary>
@@ -46,7 +46,7 @@ namespace Mellow.Script
         public BindingElement? Rest { get; }
 
         /// <summary>Whether a parameter is called <c>args</c>, which then replaces the built-in <c>args</c> list.</summary>
-        public bool BindsArgs { get; }
+        public bool BindsArguments { get; }
 
         public override string ToString() =>
             string.Join(", ", Rest is null ? Elements.Select(element => element.ToString()) : Elements.Select(element => element.ToString()).Append("..." + Rest));

@@ -60,7 +60,7 @@ namespace Mellow.Script.Tests
             ("{ var n = 0; while (true) { switch (n) { case 3: return n; } n += 1; } }", "3"),
             ("{ var log = []; switch (1) { case 1: for (var i = 0; i < 5; i += 1) { if (i == 2) break; log.push(i); } log.push(\"after\"); } return log; }", "[0, 1, \"after\"]"),
             ("{ switch (1) { case 1: var a = 5; case 2: return a + 1; } }", "6"),
-            ("{ switch (1) { case 1: var a = 5; } return a; }", "undefined"),
+            ("{ switch (1) { case 1: var a = 5; } return a; }", "5"),
             ("{ switch (2) { case 1: { var inner = 1; } case 2: return \"ok\"; } }", "ok"),
             ("{ try { switch (1) { case 1: throw \"from case\"; } } catch (e) { return e; } }", "from case"),
             ("{ var defaulted = 1; var cases = 2; var switched = 3; return defaulted + cases + switched; }", "6"),

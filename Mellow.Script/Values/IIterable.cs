@@ -114,6 +114,8 @@ namespace Mellow.Script.Values
                         .Where(error.HasOwn).Select(KeyString);
                 case ListValue list:
                     return Indexes(() => list.Items.Count, list.Items.Count);
+                case Builtins.TypedArrayValue typed:
+                    return Indexes(() => typed.Length, typed.Length);
                 case StringValue text:
                     return Indexes(() => text.Value.Length, text.Value.Length);
                 default:

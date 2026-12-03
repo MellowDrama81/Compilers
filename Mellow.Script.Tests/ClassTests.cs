@@ -25,7 +25,7 @@ namespace Mellow.Script.Tests
             ("{ var lib = {Thing: function(n) { this.n = n; }}; return new lib[\"Thing\"](3).n; }", "3"),
             ("{ var make = function() { return function(n) { this.n = n; }; }; return new (make())(7).n; }", "7"),
             ("{ function F() { this.v = 1; } return new F().v + 1; }", "2"),
-            ("{ function F() { this.args = args; } return new F(1, 2).args; }", "[1, 2]"),
+            ("{ function F() { this.arguments = arguments; } return new F(1, 2).arguments; }", "[1, 2]"),
             ("{ function F(...items) { this.items = items; } return new F(...[1, 2]).items; }", "[1, 2]"),
             ("{ var o = {}; return new o(); }", "ERROR o is not a constructor"),
             ("{ var n = 1; return new n; }", "ERROR n is not a constructor"),
@@ -75,7 +75,7 @@ namespace Mellow.Script.Tests
             ("{ var make = base => class extends base { two() { return 2; } }; class A { one() { return 1; } } var C = make(A); var c = new C(); return c.one() + c.two(); }", "3"),
 
             // Fields
-            ("{ class A { x = 1; y; } return new A(); }", "A {x: 1}"),
+            ("{ class A { x = 1; y; } return new A(); }", "A {x: 1, y: undefined}"),
             ("{ class A { x = 1; y = this.x + 1; } return new A(); }", "A {x: 1, y: 2}"),
             ("{ class A { x = 1; constructor() { this.y = this.x * 10; } } return new A(); }", "A {x: 1, y: 10}"),
             ("{ var n = 0; class A { id = ++n; } new A(); return new A().id; }", "2"),
@@ -114,7 +114,7 @@ namespace Mellow.Script.Tests
             ("{ class A { m() { return 1; } } class B extends A { m() { return super[\"m\"]() + 1; } } return new B().m(); }", "2"),
             ("{ class A {} class B extends A { m() { return super.missing; } } return new B().m(); }", "undefined"),
             ("{ class A { constructor() { this.order = [\"A\"]; } } class B extends A { f = this.order.push(\"field\"); constructor() { super(); this.order.push(\"B\"); } } return new B().order; }", "[\"A\", \"field\", \"B\"]"),
-            ("{ class A { constructor() { this.kind = new.target; } } return 1; }", "ERROR Not complete"),
+            ("{ class A { constructor() { this.kind = new.target.name; } } return new A().kind; }", "A"),
             ("{ class A {} class B extends A { constructor() { this.x = 1; super(); } } new B(); }", "ERROR Must call super constructor in derived class before accessing 'this'"),
             ("{ class A {} class B extends A { constructor() {} } new B(); }", "ERROR Must call super constructor in derived class before accessing 'this' or returning from derived constructor"),
             ("{ class A {} class B extends A { constructor() { return {own: 1}; } } return new B(); }", "{own: 1}"),

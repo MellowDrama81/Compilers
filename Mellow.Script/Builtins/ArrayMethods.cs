@@ -14,12 +14,14 @@ namespace Mellow.Script.Builtins
             // Mutators
             Method("push", (list, args) =>
             {
+                list.CheckChange(adds: args.Count > 0, removes: false, writes: false);
                 list.Items.AddRange(args);
                 return new IntegerValue(list.Items.Count);
             }),
             Method("pop", (list, args) =>
             {
                 if (list.Items.Count == 0) return UndefinedValue.Instance;
+                list.CheckChange(adds: false, removes: true, writes: false);
                 IValue last = list.Items[^1];
                 list.Items.RemoveAt(list.Items.Count - 1);
                 return last;
@@ -27,12 +29,14 @@ namespace Mellow.Script.Builtins
             Method("shift", (list, args) =>
             {
                 if (list.Items.Count == 0) return UndefinedValue.Instance;
+                list.CheckChange(adds: false, removes: true, writes: true);
                 IValue first = list.Items[0];
                 list.Items.RemoveAt(0);
                 return first;
             }),
             Method("unshift", (list, args) =>
             {
+                list.CheckChange(adds: args.Count > 0, removes: false, writes: args.Count > 0);
                 list.Items.InsertRange(0, args);
                 return new IntegerValue(list.Items.Count);
             }),
@@ -42,6 +46,8 @@ namespace Mellow.Script.Builtins
                 int deleteCount = Arguments.IsMissing(args, 1)
                     ? list.Items.Count - start
                     : Math.Clamp(Arguments.Integer(args, 1, 0), 0, list.Items.Count - start);
+                int inserted = Math.Max(0, args.Count - 2);
+                list.CheckChange(adds: inserted > deleteCount, removes: deleteCount > inserted, writes: inserted + deleteCount > 0);
                 List<IValue> removed = list.Items.GetRange(start, deleteCount);
                 list.Items.RemoveRange(start, deleteCount);
                 list.Items.InsertRange(start, args.Skip(2));
@@ -49,18 +55,22 @@ namespace Mellow.Script.Builtins
             }),
             Method("reverse", (list, args) =>
             {
+                list.CheckChange(adds: false, removes: false, writes: list.Items.Count > 1);
                 list.Items.Reverse();
                 return list;
             }),
-            // Unlike JavaScript, the default order uses the language's own comparison (numbers numerically, strings
-            // ordinally) rather than comparing everything as strings, so [10, 9].sort() is [9, 10].
             Method("sort", (list, args) =>
             {
+                list.CheckChange(adds: false, removes: false, writes: list.Items.Count > 1);
+                // As in JavaScript, with no comparer items are compared as text (so [10, 9, 1] sorts to [1, 10, 9]), and
+                // undefined items go last without being compared.
                 Comparison<IValue> compare = Arguments.IsMissing(args, 0)
-                    ? Operations.Compare
+                    ? (left, right) => string.CompareOrdinal(left.AsString(), right.AsString())
                     : CompareWith(Arguments.Function(args, 0, "sort"));
                 // OrderBy is stable, like JavaScript's sort.
-                IValue[] sorted = list.Items.OrderBy(item => item, Comparer<IValue>.Create(compare)).ToArray();
+                IValue[] sorted = list.Items.Where(item => item is not UndefinedValue)
+                    .OrderBy(item => item, Comparer<IValue>.Create(compare))
+                    .Concat(list.Items.Where(item => item is UndefinedValue)).ToArray();
                 list.Items.Clear();
                 list.Items.AddRange(sorted);
                 return list;
@@ -103,53 +113,53 @@ namespace Mellow.Script.Builtins
                 }
             }),
 
-            // Iteration. Callbacks receive (element, index, list).
+            // Iteration. Callbacks receive (element, index, list), with the optional second argument as this.
             Method("forEach", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "forEach");
-                ForEach(list, callback, (item, result) => true);
+                ForEach(list, callback, Arguments.Get(args, 1), (item, result) => true);
                 return UndefinedValue.Instance;
             }),
             Method("map", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "map");
                 List<IValue> result = new List<IValue>();
-                ForEach(list, callback, (item, mapped) => { result.Add(mapped); return true; });
+                ForEach(list, callback, Arguments.Get(args, 1), (item, mapped) => { result.Add(mapped); return true; });
                 return new ListValue(result);
             }),
             Method("filter", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "filter");
                 List<IValue> result = new List<IValue>();
-                ForEach(list, callback, (item, keep) => { if (keep.AsBool()) result.Add(item); return true; });
+                ForEach(list, callback, Arguments.Get(args, 1), (item, keep) => { if (keep.AsBool()) result.Add(item); return true; });
                 return new ListValue(result);
             }),
             Method("find", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "find");
                 IValue found = UndefinedValue.Instance;
-                ForEach(list, callback, (item, match) => { if (match.AsBool()) { found = item; return false; } return true; });
+                ForEach(list, callback, Arguments.Get(args, 1), (item, match) => { if (match.AsBool()) { found = item; return false; } return true; });
                 return found;
             }),
             Method("findIndex", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "findIndex");
                 int index = 0, found = -1;
-                ForEach(list, callback, (item, match) => { if (match.AsBool()) { found = index; return false; } index++; return true; });
+                ForEach(list, callback, Arguments.Get(args, 1), (item, match) => { if (match.AsBool()) { found = index; return false; } index++; return true; });
                 return new IntegerValue(found);
             }),
             Method("some", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "some");
                 bool any = false;
-                ForEach(list, callback, (item, match) => { any = match.AsBool(); return !any; });
+                ForEach(list, callback, Arguments.Get(args, 1), (item, match) => { any = match.AsBool(); return !any; });
                 return BooleanValue.From(any);
             }),
             Method("every", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "every");
                 bool all = true;
-                ForEach(list, callback, (item, match) => { all = match.AsBool(); return all; });
+                ForEach(list, callback, Arguments.Get(args, 1), (item, match) => { all = match.AsBool(); return all; });
                 return BooleanValue.From(all);
             }),
             Method("reduce", (list, args) =>
@@ -183,15 +193,15 @@ namespace Mellow.Script.Builtins
                 implementation(thisValue as ListValue ?? throw new Exception($"{name} called on something that isn't a list"), args));
 
         /// <summary>
-        /// Calls <paramref name="callback"/> with (element, index, list) for each element, over a snapshot of the
+        /// Calls <paramref name="callback"/> with (element, index, list), and <paramref name="thisArg"/> as <c>this</c>, for each element, over a snapshot of the
         /// list, passing each result to <paramref name="handle"/>. Stops when <paramref name="handle"/> returns false.
         /// </summary>
-        private static void ForEach(ListValue list, IFunction callback, Func<IValue, IValue, bool> handle)
+        private static void ForEach(ListValue list, IFunction callback, IValue thisArg, Func<IValue, IValue, bool> handle)
         {
             IValue[] items = list.Items.ToArray();
             for (int i = 0; i < items.Length; i++)
             {
-                IValue result = callback.Call(UndefinedValue.Instance, new[] { items[i], new IntegerValue(i), list });
+                IValue result = callback.Call(thisArg, new[] { items[i], new IntegerValue(i), list });
                 if (!handle(items[i], result)) return;
             }
         }

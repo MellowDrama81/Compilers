@@ -34,6 +34,28 @@ namespace Mellow.Script.Builtins
             ["Proxy"] = ReflectMethods.Proxy,
             ["WeakMap"] = WeakCollections.WeakMapConstructor,
             ["WeakSet"] = WeakCollections.WeakSetConstructor,
+            ["WeakRef"] = WeakRefValue.Constructor,
+            ["FinalizationRegistry"] = FinalizationRegistryValue.Constructor,
+            ["Iterator"] = IteratorHelpers.Constructor,
+            ["encodeURIComponent"] = WebMethods.EncodeURIComponent,
+            ["encodeURI"] = WebMethods.EncodeURI,
+            ["decodeURIComponent"] = WebMethods.DecodeURIComponent,
+            ["decodeURI"] = WebMethods.DecodeURI,
+            ["structuredClone"] = WebMethods.StructuredClone,
+            ["ArrayBuffer"] = BinaryData.ArrayBufferConstructor,
+            ["DataView"] = BinaryData.DataViewConstructor,
+            ["Intl"] = IntlMethods.Create(),
+            ["Int8Array"] = BinaryData.ConstructorFor(TypedArrayKind.Int8),
+            ["Uint8Array"] = BinaryData.ConstructorFor(TypedArrayKind.Uint8),
+            ["Uint8ClampedArray"] = BinaryData.ConstructorFor(TypedArrayKind.Uint8Clamped),
+            ["Int16Array"] = BinaryData.ConstructorFor(TypedArrayKind.Int16),
+            ["Uint16Array"] = BinaryData.ConstructorFor(TypedArrayKind.Uint16),
+            ["Int32Array"] = BinaryData.ConstructorFor(TypedArrayKind.Int32),
+            ["Uint32Array"] = BinaryData.ConstructorFor(TypedArrayKind.Uint32),
+            ["Float32Array"] = BinaryData.ConstructorFor(TypedArrayKind.Float32),
+            ["Float64Array"] = BinaryData.ConstructorFor(TypedArrayKind.Float64),
+            ["BigInt64Array"] = BinaryData.ConstructorFor(TypedArrayKind.BigInt64),
+            ["BigUint64Array"] = BinaryData.ConstructorFor(TypedArrayKind.BigUint64),
             ["Array"] = ArrayConstructor,
             ["Boolean"] = CreateBoolean(),
             ["eval"] = Evaluation.Eval,
@@ -126,7 +148,7 @@ namespace Mellow.Script.Builtins
                 ? new IntegerValue(Math.Abs(integer.Value))
                 : new NumberValue(Math.Abs(Number(args, 0)))),
             // .NET's Math.Sign throws for NaN; JavaScript returns NaN.
-            Member("sign", args => double.IsNaN(Number(args, 0)) ? new NumberValue(double.NaN) : new IntegerValue(Math.Sign(Number(args, 0)))),
+            Member("sign", args => double.IsNaN(Number(args, 0)) || Number(args, 0) == 0 ? Whole(Number(args, 0)) : new IntegerValue(Math.Sign(Number(args, 0)))),
             Member("min", args => Extreme(args, preferLower: true)),
             Member("max", args => Extreme(args, preferLower: false)),
             Member("pow", args => Operations.Power(Arguments.Get(args, 0), Arguments.Get(args, 1))),
@@ -136,7 +158,7 @@ namespace Mellow.Script.Builtins
             Member("ceil", args => Whole(Math.Ceiling(Number(args, 0)))),
             Member("trunc", args => Whole(Math.Truncate(Number(args, 0)))),
             // Halves round up, as in JavaScript: Math.round(-2.5) is -2.
-            Member("round", args => Whole(Math.Floor(Number(args, 0) + 0.5))),
+            Member("round", args => Round(Number(args, 0))),
 
             Member("sqrt", args => new NumberValue(Math.Sqrt(Number(args, 0)))),
             Member("cbrt", args => new NumberValue(Math.Cbrt(Number(args, 0)))),
@@ -162,8 +184,18 @@ namespace Mellow.Script.Builtins
         }
 
         /// <summary>A whole-number result as an integer, or as a number if it's out of range (or NaN/infinite).</summary>
-        private static IValue Whole(double value) =>
-            double.IsFinite(value) && value >= long.MinValue && value <= long.MaxValue ? new IntegerValue((long)value) : new NumberValue(value);
+        /// <summary>A whole result: an integer within the exact range, otherwise (including -0) a number.</summary>
+        private static IValue Whole(double value) => Operations.FromDouble(value);
+
+        /// <summary>
+        /// <c>Math.round</c>: halves round up, towards +Infinity. A negative number that rounds to zero gives -0, as in
+        /// JavaScript.
+        /// </summary>
+        private static IValue Round(double value)
+        {
+            double rounded = Math.Floor(value + 0.5);
+            return Whole(rounded == 0 && (value < 0 || double.IsNegative(value)) ? -0.0 : rounded);
+        }
 
         private static IValue Extreme(IReadOnlyList<IValue> args, bool preferLower)
         {
@@ -209,8 +241,6 @@ namespace Mellow.Script.Builtins
             Member("parseFloat", ParseFloat),
             Constant("MAX_SAFE_INTEGER", new IntegerValue(9007199254740991)),
             Constant("MIN_SAFE_INTEGER", new IntegerValue(-9007199254740991)),
-            Constant("MAX_INTEGER", new IntegerValue(long.MaxValue)),
-            Constant("MIN_INTEGER", new IntegerValue(long.MinValue)),
             // The gap between 1 and the next double, as in JavaScript. (.NET's double.Epsilon is the smallest positive double.)
             Constant("EPSILON", new NumberValue(Math.Pow(2, -52))),
             Constant("NaN", new NumberValue(double.NaN)),
@@ -376,6 +406,9 @@ namespace Mellow.Script.Builtins
                 FunctionValue function => function.OwnProperties.ToArray(),
                 // A Map's entries and a Set's values aren't properties, so, as in JavaScript, there are none to list.
                 MapValue or SetValue => Array.Empty<KeyValuePair<IValue, IValue>>(),
+                // A typed array's own properties are its elements.
+                TypedArrayValue typed => Enumerable.Range(0, typed.Length)
+                    .Select(i => new KeyValuePair<IValue, IValue>(new StringValue(i.ToString(CultureInfo.InvariantCulture)), typed.GetElement(i))).ToArray(),
                 _ => throw new Exception($"Object.{method} expects an object"),
             };
 

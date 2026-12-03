@@ -1,4 +1,4 @@
-using Mellow.Compilers;
+﻿using Mellow.Compilers;
 using Mellow.Script.Constants;
 using Mellow.Script.Operators;
 using Mellow.Script.Values;
@@ -39,7 +39,11 @@ namespace Mellow.Script.Initialisers
         {
             ObjectValue result = Realm.NewObject();
             foreach (PropertyDefinition property in Properties)
+            {
+                if (property is DataProperty { Name.IsPrivate: true } or MethodLikeDefinition { Name.IsPrivate: true })
+                    throw new ScriptException(new ErrorValue("SyntaxError", "Private names can only be used in a class"));
                 property.Apply(context, result);
+            }
             return result;
         }
 
@@ -76,13 +80,26 @@ namespace Mellow.Script.Initialisers
             Computed = key;
         }
 
+        /// <summary><c>#x</c>: a private name, which only a class's members can have.</summary>
+        [Nonterminal]
+        public PropertyName(Token<Patterns.PrivateIdentifier> name)
+        {
+            Private = name.Value;
+        }
+
+        /// <summary>For a private name, its spelling, with the <c>#</c>; otherwise <c>null</c>.</summary>
+        public string? Private { get; }
+
+        public bool IsPrivate => Private is not null;
+
         /// <summary>The key, or <c>null</c> if it's computed.</summary>
         public IValue? Key { get; }
 
         /// <summary>The expression in brackets for a computed key, or <c>null</c>.</summary>
         public IResolvable? Computed { get; }
 
-        public IValue Resolve(Context context) => Key ?? Computed!.Resolve(context);
+        public IValue Resolve(Context context) =>
+            Key ?? (Private is not null ? PrivateName.Find(context, Private) : Computed!.Resolve(context));
 
         /// <summary>Whether this is the plain name <paramref name="name"/>, not computed: as <c>constructor</c> must be.</summary>
         public bool Is(string name) => Key is StringValue text && text.Value == name;
@@ -93,10 +110,11 @@ namespace Mellow.Script.Initialisers
             StringValue text => text.Value,
             // As in JavaScript: [Symbol.iterator]() { ... } is named "[Symbol.iterator]".
             SymbolValue symbol => $"[{symbol.Description}]",
+            PrivateName name => name.Description,
             _ => key.AsString(),
         };
 
-        public override string ToString() => Computed is null ? ValueFormatter.FormatKey(Key!) : $"[{Computed}]";
+        public override string ToString() => Private ?? (Computed is null ? ValueFormatter.FormatKey(Key!) : $"[{Computed}]");
     }
 
     /// <summary>One entry in an object literal. See the subclasses for each kind.</summary>
@@ -240,7 +258,7 @@ namespace Mellow.Script.Initialisers
             target.DefineOwn(key, CreateFunction(scope, target, PropertyName.FunctionName(key), Mode), enumerable);
         }
 
-        public override string ToString() => $"{(Mode == FunctionMode.Async ? "async " : "*")}{Name}({Parameters}) {{ ... }}";
+        public override string ToString() => $"{Mode switch { FunctionMode.Async => "async ", FunctionMode.AsyncGenerator => "async *", _ => "*" }}{Name}({Parameters}) {{ ... }}";
     }
 
     /// <summary><c>*name(a, b) { ... }</c>: a generator method.</summary>
@@ -265,6 +283,15 @@ namespace Mellow.Script.Initialisers
         [Nonterminal]
         public AsyncMethodDefinition([Keyword("async")] Token async, [SameLine] PropertyName name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
             : base(name, Parameters.None, body, FunctionMode.Async) { }
+
+        /// <summary><c>async *name(a, b) { ... }</c>: an async generator method.</summary>
+        [Nonterminal]
+        public AsyncMethodDefinition([Keyword("async")] Token async, [SameLine, Literal("*")] Token star, PropertyName name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(name, parameters, body, FunctionMode.AsyncGenerator) { }
+
+        [Nonterminal]
+        public AsyncMethodDefinition([Keyword("async")] Token async, [SameLine, Literal("*")] Token star, PropertyName name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(name, Parameters.None, body, FunctionMode.AsyncGenerator) { }
     }
 
     /// <summary><c>get name() { ... }</c>: reading the property calls the function, with the object as <c>this</c>.</summary>

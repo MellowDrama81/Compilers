@@ -14,7 +14,7 @@ namespace Mellow.Script.Tests
             ("{ var a = 1, b = \"x\"; return {a, b}; }", "{a: 1, b: \"x\"}"),
             ("{ var a = 1; return {a, c: 2}; }", "{a: 1, c: 2}"),
             ("{ var a = 1; return {a,}; }", "{a: 1}"),
-            ("{ return {missing}; }", "{}"),
+            ("{ return {missing}; }", "ERROR missing is not defined"),
 
             // Methods
             ("{ var o = {n: 2, double() { return this.n * 2; }}; return o.double(); }", "4"),

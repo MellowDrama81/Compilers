@@ -32,11 +32,11 @@ namespace Mellow.Script.Tests
             ("{ var variable = 3; return variable; }","3"),
             ("{ var returnValue = 4; returnValue = returnValue + 1; return returnValue; }","5"),
             ("{ var iffy = 2; var elsewhere = 3; var fork = 4; var whilst = 1; var truthy = 1; return iffy + elsewhere + fork + whilst + truthy; }","11"),
-            ("{ var x = 1; if (x) {} elsewhere = 1; return 0; }","ERROR elsewhere does not exist"),
+            ("{ var x = 1; if (x) {} elsewhere = 1; return 0; }","ERROR elsewhere is not defined"),
             ("{ var a = 1; a; 1 + 2; return a; }","1"),
             ("{ var x = 1; return x == 1 ? \"one\" : \"other\"; }","one"),
             ("{ return (function(a) { return a + 1; })(1); }","2"),
-            ("{ var f = function() { return args.length; }; return f(1, 2, 3); }","3"),
+            ("{ var f = function() { return arguments.length; }; return f(1, 2, 3); }","3"),
             ("{ var a = 1; var b = 2; a = b = 5; return a + b; }","10"),
             ("{ var f = function(n) { return n > 0 && g(); }; return f(0); }","false"),
             ("{ var s = \"ab\"; return s.length + s[0]; }","2a"),
@@ -60,12 +60,12 @@ namespace Mellow.Script.Tests
             ("{ var doubled = 1; var casement = 2; var defaults = 3; var nullable = 4; var trueish = 5; var catcher = 6; var tryst = 7; var finallyDone = 8; var switcher = 9; var undefinedish = 10; var functional = 11; return doubled + casement + defaults + nullable + trueish + catcher + tryst + finallyDone + switcher + undefinedish + functional; }", "66"),
             ("{ var forEachDone = 1; var whileLoop = 2; var ifs = 3; var elsewise = 4; return forEachDone + whileLoop + ifs + elsewise; }", "10"),
             ("{ var returnx = 5; returnx; return returnx; }", "5"),
-            ("{ var x = 1; if (x) {} elsex = 2; }", "ERROR elsex does not exist"),
+            ("{ var x = 1; if (x) {} elsex = 2; }", "ERROR elsex is not defined"),
             ("{ var breakout = 1; for (var i = 0; i < 2; i += 1) { breakout; } return breakout; }", "1"),
             // declaring without a value
             ("{ var x; return x; }", "undefined"),
             ("{ var x; x = 3; return x; }", "3"),
-            ("{ var x; var x; }", "ERROR x already declared"),
+            ("{ var x = 1; var x; return x; }", "1"),
         };
 
         public static IEnumerable<object[]> Programs => Cases(programs);

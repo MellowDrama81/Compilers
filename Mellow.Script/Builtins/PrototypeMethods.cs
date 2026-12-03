@@ -101,6 +101,13 @@ namespace Mellow.Script.Builtins
             SetValue => "Set",
             PromiseValue => "Promise",
             GeneratorValue => "Generator",
+            AsyncGeneratorValue => "AsyncGenerator",
+            IteratorValue => "Iterator",
+            WeakRefValue => "WeakRef",
+            FinalizationRegistryValue => "FinalizationRegistry",
+            ArrayBufferValue => "ArrayBuffer",
+            DataViewValue => "DataView",
+            TypedArrayValue typed => BinaryData.Name(typed.Kind),
             _ => "Object",
         };
     }

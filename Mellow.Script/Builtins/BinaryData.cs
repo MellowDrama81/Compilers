@@ -1,0 +1,437 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using Mellow.Script.Operators;
+using Mellow.Script.Values;
+
+namespace Mellow.Script.Builtins
+{
+    /// <summary>The element types a typed array or a <c>DataView</c> can read and write.</summary>
+    public enum TypedArrayKind
+    {
+        Int8, Uint8, Uint8Clamped, Int16, Uint16, Int32, Uint32, Float32, Float64, BigInt64, BigUint64,
+    }
+
+    /// <summary>
+    /// The <c>ArrayBuffer</c>, <c>DataView</c> and typed array constructors (<c>Int8Array</c>, <c>Uint8Array</c>,
+    /// <c>Uint8ClampedArray</c>, <c>Int16Array</c>, <c>Uint16Array</c>, <c>Int32Array</c>, <c>Uint32Array</c>,
+    /// <c>Float32Array</c>, <c>Float64Array</c>, <c>BigInt64Array</c> and <c>BigUint64Array</c>), and the conversions
+    /// between numbers and their bytes that they share.
+    /// </summary>
+    public static class BinaryData
+    {
+        public static int Size(TypedArrayKind kind) => kind switch
+        {
+            TypedArrayKind.Int8 or TypedArrayKind.Uint8 or TypedArrayKind.Uint8Clamped => 1,
+            TypedArrayKind.Int16 or TypedArrayKind.Uint16 => 2,
+            TypedArrayKind.Int32 or TypedArrayKind.Uint32 or TypedArrayKind.Float32 => 4,
+            _ => 8,
+        };
+
+        public static string Name(TypedArrayKind kind) => kind + "Array";
+
+        public static bool IsBigInt(TypedArrayKind kind) => kind is TypedArrayKind.BigInt64 or TypedArrayKind.BigUint64;
+
+        internal static ScriptException RangeError(string message) => new ScriptException(new ErrorValue("RangeError", message));
+
+        internal static ScriptException TypeError(string message) => new ScriptException(new ErrorValue("TypeError", message));
+
+        /// <summary>Reads an element's bytes at <paramref name="offset"/> as a value.</summary>
+        internal static IValue Read(TypedArrayKind kind, byte[] data, int offset, bool littleEndian)
+        {
+            Span<byte> bytes = data.AsSpan(offset, Size(kind));
+            return kind switch
+            {
+                TypedArrayKind.Int8 => new IntegerValue((sbyte)bytes[0]),
+                TypedArrayKind.Uint8 or TypedArrayKind.Uint8Clamped => new IntegerValue(bytes[0]),
+                TypedArrayKind.Int16 => new IntegerValue(littleEndian ? BinaryPrimitives.ReadInt16LittleEndian(bytes) : BinaryPrimitives.ReadInt16BigEndian(bytes)),
+                TypedArrayKind.Uint16 => new IntegerValue(littleEndian ? BinaryPrimitives.ReadUInt16LittleEndian(bytes) : BinaryPrimitives.ReadUInt16BigEndian(bytes)),
+                TypedArrayKind.Int32 => new IntegerValue(littleEndian ? BinaryPrimitives.ReadInt32LittleEndian(bytes) : BinaryPrimitives.ReadInt32BigEndian(bytes)),
+                TypedArrayKind.Uint32 => new IntegerValue(littleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(bytes) : BinaryPrimitives.ReadUInt32BigEndian(bytes)),
+                TypedArrayKind.Float32 => Operations.FromDouble(littleEndian ? BinaryPrimitives.ReadSingleLittleEndian(bytes) : BinaryPrimitives.ReadSingleBigEndian(bytes)),
+                TypedArrayKind.Float64 => Operations.FromDouble(littleEndian ? BinaryPrimitives.ReadDoubleLittleEndian(bytes) : BinaryPrimitives.ReadDoubleBigEndian(bytes)),
+                TypedArrayKind.BigInt64 => new BigIntValue(littleEndian ? BinaryPrimitives.ReadInt64LittleEndian(bytes) : BinaryPrimitives.ReadInt64BigEndian(bytes)),
+                _ => new BigIntValue(littleEndian ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : BinaryPrimitives.ReadUInt64BigEndian(bytes)),
+            };
+        }
+
+        /// <summary>
+        /// Converts <paramref name="value"/> for an element of this kind, as JavaScript does: integers wrap around
+        /// (300 in a <c>Uint8Array</c> is 44), <c>Uint8ClampedArray</c> clamps and rounds to even, and the BigInt
+        /// kinds need a BigInt. Done before the bytes are written, so a conversion that throws leaves them as they were.
+        /// </summary>
+        internal static object Convert(TypedArrayKind kind, IValue value)
+        {
+            if (IsBigInt(kind))
+            {
+                BigInteger big = value switch
+                {
+                    BigIntValue b => b.Value,
+                    BooleanValue boolean => boolean.Value ? BigInteger.One : BigInteger.Zero,
+                    _ => throw TypeError($"Cannot convert {ValueFormatter.FormatNested(value)} to a BigInt"),
+                };
+                BigInteger wrapped = big & ulong.MaxValue;
+                return kind == TypedArrayKind.BigInt64 ? (object)unchecked((long)(ulong)wrapped) : (ulong)wrapped;
+            }
+
+            double number = Operations.ToArithmetic(value).AsDouble();
+            switch (kind)
+            {
+                case TypedArrayKind.Float32: return (float)number;
+                case TypedArrayKind.Float64: return number;
+                case TypedArrayKind.Uint8Clamped:
+                    return double.IsNaN(number) ? (byte)0 : (byte)Math.Round(Math.Clamp(number, 0, 255), MidpointRounding.ToEven);
+            }
+
+            uint bits = double.IsFinite(number) ? unchecked((uint)(long)(Math.Truncate(number) % 4294967296.0)) : 0;
+            return kind switch
+            {
+                TypedArrayKind.Int8 => unchecked((sbyte)bits),
+                TypedArrayKind.Uint8 => unchecked((byte)bits),
+                TypedArrayKind.Int16 => unchecked((short)bits),
+                TypedArrayKind.Uint16 => unchecked((ushort)bits),
+                TypedArrayKind.Int32 => unchecked((int)bits),
+                _ => bits,
+            };
+        }
+
+        /// <summary>Writes a value <see cref="Convert"/> gave at <paramref name="offset"/>.</summary>
+        internal static void Write(byte[] data, int offset, object converted, bool littleEndian)
+        {
+            Span<byte> bytes = data.AsSpan(offset);
+            switch (converted)
+            {
+                case sbyte b: bytes[0] = unchecked((byte)b); break;
+                case byte b: bytes[0] = b; break;
+                case short s: if (littleEndian) BinaryPrimitives.WriteInt16LittleEndian(bytes, s); else BinaryPrimitives.WriteInt16BigEndian(bytes, s); break;
+                case ushort s: if (littleEndian) BinaryPrimitives.WriteUInt16LittleEndian(bytes, s); else BinaryPrimitives.WriteUInt16BigEndian(bytes, s); break;
+                case int i: if (littleEndian) BinaryPrimitives.WriteInt32LittleEndian(bytes, i); else BinaryPrimitives.WriteInt32BigEndian(bytes, i); break;
+                case uint i: if (littleEndian) BinaryPrimitives.WriteUInt32LittleEndian(bytes, i); else BinaryPrimitives.WriteUInt32BigEndian(bytes, i); break;
+                case float f: if (littleEndian) BinaryPrimitives.WriteSingleLittleEndian(bytes, f); else BinaryPrimitives.WriteSingleBigEndian(bytes, f); break;
+                case double d: if (littleEndian) BinaryPrimitives.WriteDoubleLittleEndian(bytes, d); else BinaryPrimitives.WriteDoubleBigEndian(bytes, d); break;
+                case long l: if (littleEndian) BinaryPrimitives.WriteInt64LittleEndian(bytes, l); else BinaryPrimitives.WriteInt64BigEndian(bytes, l); break;
+                case ulong l: if (littleEndian) BinaryPrimitives.WriteUInt64LittleEndian(bytes, l); else BinaryPrimitives.WriteUInt64BigEndian(bytes, l); break;
+            }
+        }
+
+        /// <summary>A length or offset argument: a whole number from 0 up, or a <c>RangeError</c>.</summary>
+        internal static int Index(IValue value, string what)
+        {
+            if (value is UndefinedValue) return 0;
+            double number = Operations.ToArithmetic(value).AsDouble();
+            if (double.IsNaN(number)) return 0;
+            number = Math.Truncate(number);
+            if (number < 0 || number > int.MaxValue) throw RangeError($"Invalid {what}: {ValueFormatter.FormatNested(value)}");
+            return (int)number;
+        }
+
+        #region ArrayBuffer
+
+        /// <summary><c>new ArrayBuffer(byteLength)</c>, a block of bytes filled with zeros, and <c>ArrayBuffer.isView</c>.</summary>
+        public static NativeFunction ArrayBufferConstructor { get; } = new NativeFunction("ArrayBuffer",
+            (thisValue, args) => new ArrayBufferValue(new byte[Index(Arguments.Get(args, 0), "array buffer length")]),
+            new[]
+            {
+                new KeyValuePair<string, IValue>("isView", new NativeFunction("isView", (thisValue, args) =>
+                    BooleanValue.From(Arguments.Get(args, 0) is TypedArrayValue or DataViewValue))),
+            }) { InstanceTest = value => value is ArrayBufferValue };
+
+        #endregion
+
+        #region Typed arrays
+
+        private static readonly Dictionary<TypedArrayKind, NativeFunction> constructors =
+            Enum.GetValues<TypedArrayKind>().ToDictionary(kind => kind, TypedArrayConstructor);
+
+        /// <summary>The typed array constructors, by name.</summary>
+        public static IEnumerable<KeyValuePair<string, IValue>> TypedArrayConstructors =>
+            constructors.Select(entry => new KeyValuePair<string, IValue>(Name(entry.Key), entry.Value));
+
+        internal static NativeFunction ConstructorFor(TypedArrayKind kind) => constructors[kind];
+
+        /// <summary>
+        /// <c>new Int8Array(...)</c> and the rest. The argument is a length (filled with zeros); another typed array,
+        /// a list or any iterable, or an array-like, whose items are converted and copied; or an <c>ArrayBuffer</c>,
+        /// with an optional byte offset and length, to view its bytes rather than copy them.
+        /// </summary>
+        private static NativeFunction TypedArrayConstructor(TypedArrayKind kind) => new NativeFunction(Name(kind),
+            (thisValue, args) => Create(kind, args),
+            new[]
+            {
+                new KeyValuePair<string, IValue>("BYTES_PER_ELEMENT", new IntegerValue(Size(kind))),
+                new KeyValuePair<string, IValue>("of", new NativeFunction("of", (thisValue, args) => FromItems(kind, args.ToList()))),
+                new KeyValuePair<string, IValue>("from", new NativeFunction("from", (thisValue, args) =>
+                {
+                    IValue source = Arguments.Get(args, 0);
+                    IFunction? map = Arguments.IsMissing(args, 1) ? null : Arguments.Function(args, 1, Name(kind) + ".from");
+                    List<IValue> items = Items(source);
+                    if (map is not null) items = items.Select((item, index) => map.Call(UndefinedValue.Instance, new[] { item, new IntegerValue(index) })).ToList();
+                    return FromItems(kind, items);
+                })),
+            }) { InstanceTest = value => value is TypedArrayValue typed && typed.Kind == kind };
+
+        private static IValue Create(TypedArrayKind kind, IReadOnlyList<IValue> args)
+        {
+            IValue first = Arguments.Get(args, 0);
+            int size = Size(kind);
+            switch (first)
+            {
+                case ArrayBufferValue buffer:
+                {
+                    int offset = Index(Arguments.Get(args, 1), "offset");
+                    if (offset % size != 0) throw RangeError($"start offset of {Name(kind)} should be a multiple of {size}");
+                    int length;
+                    if (Arguments.IsMissing(args, 2))
+                    {
+                        if (buffer.Data.Length % size != 0) throw RangeError($"byte length of {Name(kind)} should be a multiple of {size}");
+                        if (offset > buffer.Data.Length) throw RangeError($"Start offset {offset} is outside the bounds of the buffer");
+                        length = (buffer.Data.Length - offset) / size;
+                    }
+                    else
+                    {
+                        length = Index(Arguments.Get(args, 2), "typed array length");
+                        if ((long)offset + (long)length * size > buffer.Data.Length) throw RangeError($"Invalid typed array length: {length}");
+                    }
+                    return new TypedArrayValue(kind, buffer, offset, length);
+                }
+                case UndefinedValue or NullValue:
+                    return new TypedArrayValue(kind, 0);
+            }
+            if (!PropertyAccess.IsObject(first) && first is not ListValue and not TypedArrayValue)
+            {
+                int length = Index(first, "typed array length");
+                if ((long)length * size > int.MaxValue) throw RangeError($"Invalid typed array length: {length}");
+                return new TypedArrayValue(kind, length);
+            }
+            return FromItems(kind, Items(first));
+        }
+
+        private static List<IValue> Items(IValue source)
+        {
+            if (Iteration.IsIterable(source)) return Iteration.Values(source, ValueFormatter.FormatNested(source)).ToList();
+            if (Operations.IsNullish(source)) throw TypeError($"{source} is not iterable");
+            long length = Operations.ToInteger(source[new StringValue("length")]);
+            List<IValue> items = new List<IValue>();
+            for (long i = 0; i < length; i++) items.Add(source[new IntegerValue(i)]);
+            return items;
+        }
+
+        internal static TypedArrayValue FromItems(TypedArrayKind kind, IReadOnlyList<IValue> items)
+        {
+            TypedArrayValue array = new TypedArrayValue(kind, items.Count);
+            for (int i = 0; i < items.Count; i++) array.SetElement(i, items[i]);
+            return array;
+        }
+
+        #endregion
+
+        #region DataView
+
+        /// <summary><c>new DataView(buffer, byteOffset?, byteLength?)</c>, for reading and writing numbers of any type at any offset.</summary>
+        public static NativeFunction DataViewConstructor { get; } = new NativeFunction("DataView", (thisValue, args) =>
+        {
+            ArrayBufferValue buffer = Arguments.Get(args, 0) as ArrayBufferValue ?? throw TypeError("First argument to DataView constructor must be an ArrayBuffer");
+            int offset = Index(Arguments.Get(args, 1), "DataView offset");
+            if (offset > buffer.Data.Length) throw RangeError($"Start offset {offset} is outside the bounds of the buffer");
+            int length = Arguments.IsMissing(args, 2) ? buffer.Data.Length - offset : Index(Arguments.Get(args, 2), "DataView length");
+            if ((long)offset + length > buffer.Data.Length) throw RangeError($"Invalid DataView length {length}");
+            return new DataViewValue(buffer, offset, length);
+        }) { InstanceTest = value => value is DataViewValue };
+
+        #endregion
+    }
+
+    /// <summary>What <c>new ArrayBuffer(n)</c> gives: <c>n</c> bytes, which typed arrays and <c>DataView</c>s read and write.</summary>
+    public sealed class ArrayBufferValue : IValue
+    {
+        public ArrayBufferValue(byte[] data)
+        {
+            Data = data;
+        }
+
+        public byte[] Data { get; }
+
+        private static readonly NativeFunction slice = new NativeFunction("slice", (thisValue, args) =>
+        {
+            ArrayBufferValue buffer = thisValue as ArrayBufferValue ?? throw BinaryData.TypeError("slice called on something that isn't an ArrayBuffer");
+            int start = Arguments.Position(args, 0, buffer.Data.Length, 0);
+            int end = Arguments.Position(args, 1, buffer.Data.Length, buffer.Data.Length);
+            return new ArrayBufferValue(buffer.Data.AsSpan(start, Math.Max(0, end - start)).ToArray());
+        });
+
+        public IValue this[IValue key]
+        {
+            get => key switch
+            {
+                StringValue { Value: "byteLength" } => new IntegerValue(Data.Length),
+                StringValue { Value: "slice" } => slice,
+                StringValue { Value: "constructor" } => BinaryData.ArrayBufferConstructor,
+                _ when key == SymbolValue.ToStringTag => new StringValue("ArrayBuffer"),
+                _ => UndefinedValue.Instance,
+            };
+            set { }
+        }
+
+        public bool Equals(IValue? other) => ReferenceEquals(this, other);
+
+        public override string ToString() => $"ArrayBuffer {{ byteLength: {Data.Length} }}";
+    }
+
+    /// <summary>
+    /// What <c>new DataView(buffer)</c> gives: methods such as <c>getInt16(offset, littleEndian?)</c> and
+    /// <c>setFloat64(offset, value, littleEndian?)</c> that read and write numbers at any byte offset. Without
+    /// <c>littleEndian</c>, the bytes are big-endian, as in JavaScript.
+    /// </summary>
+    public sealed class DataViewValue : IValue
+    {
+        public DataViewValue(ArrayBufferValue buffer, int byteOffset, int byteLength)
+        {
+            Buffer = buffer;
+            ByteOffset = byteOffset;
+            ByteLength = byteLength;
+        }
+
+        public ArrayBufferValue Buffer { get; }
+        public int ByteOffset { get; }
+        public int ByteLength { get; }
+
+        private static readonly Dictionary<string, NativeFunction> methods = Enum.GetValues<TypedArrayKind>()
+            .Where(kind => kind != TypedArrayKind.Uint8Clamped)
+            .SelectMany(kind => new[] { Getter(kind), Setter(kind) })
+            .ToDictionary(method => method.Name);
+
+        private static NativeFunction Getter(TypedArrayKind kind) => new NativeFunction("get" + kind, (thisValue, args) =>
+        {
+            DataViewValue view = This(thisValue, "get" + kind);
+            int offset = view.Offset(Arguments.Get(args, 0), kind);
+            return BinaryData.Read(kind, view.Buffer.Data, offset, Arguments.Get(args, 1).AsBool());
+        });
+
+        private static NativeFunction Setter(TypedArrayKind kind) => new NativeFunction("set" + kind, (thisValue, args) =>
+        {
+            DataViewValue view = This(thisValue, "set" + kind);
+            int offset = view.Offset(Arguments.Get(args, 0), kind);
+            object converted = BinaryData.Convert(kind, Arguments.Get(args, 1));
+            BinaryData.Write(view.Buffer.Data, offset, converted, Arguments.Get(args, 2).AsBool());
+            return UndefinedValue.Instance;
+        });
+
+        private int Offset(IValue value, TypedArrayKind kind)
+        {
+            int offset = BinaryData.Index(value, "offset");
+            if ((long)offset + BinaryData.Size(kind) > ByteLength) throw BinaryData.RangeError("Offset is outside the bounds of the DataView");
+            return ByteOffset + offset;
+        }
+
+        private static DataViewValue This(IValue thisValue, string name) => thisValue as DataViewValue
+            ?? throw BinaryData.TypeError($"{name} called on something that isn't a DataView");
+
+        public IValue this[IValue key]
+        {
+            get => key switch
+            {
+                StringValue { Value: "buffer" } => Buffer,
+                StringValue { Value: "byteOffset" } => new IntegerValue(ByteOffset),
+                StringValue { Value: "byteLength" } => new IntegerValue(ByteLength),
+                StringValue { Value: "constructor" } => BinaryData.DataViewConstructor,
+                StringValue name when methods.TryGetValue(name.Value, out NativeFunction? method) => method,
+                _ when key == SymbolValue.ToStringTag => new StringValue("DataView"),
+                _ => UndefinedValue.Instance,
+            };
+            set { }
+        }
+
+        public bool Equals(IValue? other) => ReferenceEquals(this, other);
+
+        public override string ToString() => $"DataView {{ byteLength: {ByteLength}, byteOffset: {ByteOffset} }}";
+    }
+
+    /// <summary>
+    /// What <c>new Uint8Array(...)</c> and the other typed array constructors give: a fixed-length list of numbers
+    /// of one type (BigInts for <c>BigInt64Array</c> and <c>BigUint64Array</c>), stored as bytes in an
+    /// <c>ArrayBuffer</c> that other typed arrays and <c>DataView</c>s can share. Elements are read and written by
+    /// index, converted as they're stored; reading or writing outside the array does nothing. It has most of the
+    /// array methods; those that make a new array (<c>map</c>, <c>filter</c>, <c>slice</c>) make a typed array of
+    /// the same kind, while <c>subarray</c> gives a view of the same bytes.
+    /// </summary>
+    public sealed class TypedArrayValue : IIterable
+    {
+        internal TypedArrayValue(TypedArrayKind kind, int length)
+            : this(kind, new ArrayBufferValue(new byte[length * BinaryData.Size(kind)]), 0, length) { }
+
+        public TypedArrayValue(TypedArrayKind kind, ArrayBufferValue buffer, int byteOffset, int length)
+        {
+            Kind = kind;
+            Buffer = buffer;
+            ByteOffset = byteOffset;
+            Length = length;
+        }
+
+        public TypedArrayKind Kind { get; }
+        public ArrayBufferValue Buffer { get; }
+        public int ByteOffset { get; }
+        public int Length { get; }
+        public int ElementSize => BinaryData.Size(Kind);
+
+        public IValue GetElement(int index) => BinaryData.Read(Kind, Buffer.Data, ByteOffset + index * ElementSize, BitConverter.IsLittleEndian);
+
+        public void SetElement(int index, IValue value)
+        {
+            object converted = BinaryData.Convert(Kind, value);
+            if (index >= 0 && index < Length) BinaryData.Write(Buffer.Data, ByteOffset + index * ElementSize, converted, BitConverter.IsLittleEndian);
+        }
+
+        public IEnumerable<IValue> Iterate()
+        {
+            for (int i = 0; i < Length; i++) yield return GetElement(i);
+        }
+
+        internal List<IValue> Elements() => Iterate().ToList();
+
+        /// <summary>The index a key names, if it's a whole number; otherwise null, so the key is an ordinary property name.</summary>
+        private static double? Index(IValue key) => key switch
+        {
+            IntegerValue integer => integer.Value,
+            NumberValue number => number.Value,
+            StringValue text when text.Value.Length > 0 && (char.IsAsciiDigit(text.Value[0]) || text.Value[0] == '-')
+                && double.TryParse(text.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double parsed)
+                && Operations.AsString(Operations.FromDouble(parsed)) == text.Value => parsed,
+            _ => null,
+        };
+
+        public IValue this[IValue key]
+        {
+            get
+            {
+                if (Index(key) is double index)
+                    return index >= 0 && index < Length && index == Math.Floor(index) ? GetElement((int)index) : UndefinedValue.Instance;
+                return key switch
+                {
+                    StringValue { Value: "length" } => new IntegerValue(Length),
+                    StringValue { Value: "byteLength" } => new IntegerValue(Length * ElementSize),
+                    StringValue { Value: "byteOffset" } => new IntegerValue(ByteOffset),
+                    StringValue { Value: "buffer" } => Buffer,
+                    StringValue { Value: "BYTES_PER_ELEMENT" } => new IntegerValue(ElementSize),
+                    StringValue { Value: "constructor" } => BinaryData.ConstructorFor(Kind),
+                    StringValue name => TypedArrayMethods.Get(name.Value),
+                    _ when key == SymbolValue.Iterator => Iteration.IteratorMethod,
+                    _ when key == SymbolValue.ToStringTag => new StringValue(BinaryData.Name(Kind)),
+                    _ => UndefinedValue.Instance,
+                };
+            }
+            set
+            {
+                if (Index(key) is double index)
+                {
+                    if (index == Math.Floor(index) && index >= 0 && index < Length) SetElement((int)index, value);
+                    else BinaryData.Convert(Kind, value);
+                }
+            }
+        }
+
+        public bool Equals(IValue? other) => ReferenceEquals(this, other);
+
+        /// <summary>As JavaScript consoles show it: <c>Uint8Array(3) [1, 2, 3]</c>.</summary>
+        public override string ToString() =>
+            $"{BinaryData.Name(Kind)}({Length}) [{string.Join(", ", Iterate().Select(ValueFormatter.FormatNested))}]";
+    }
+}

@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Mellow.Compilers\Mellow.Compilers.csproj" />
+    <InternalsVisibleTo Include="Mellow.Script.Test262" />
+    <InternalsVisibleTo Include="Mellow.Script.Tests" />
   </ItemGroup>
 
 </Project>

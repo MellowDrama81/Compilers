@@ -82,9 +82,13 @@ namespace Mellow.Script.Builtins
             }
             else if (value is ObjectValue obj)
             {
-                // Setting a property to undefined removes it, as returning undefined from a reviver should.
+                // Returning undefined from a reviver removes the property.
                 foreach (IValue propertyKey in obj.OwnKeys.Where(key => key is not SymbolValue).ToArray())
-                    obj[propertyKey] = Revive(obj, propertyKey, reviver);
+                {
+                    IValue revived = Revive(obj, propertyKey, reviver);
+                    if (revived is UndefinedValue) obj.DeleteOwn(propertyKey);
+                    else obj[propertyKey] = revived;
+                }
             }
 
             // Keys are passed as strings, as in JavaScript ("0" for the first element of a list).
@@ -166,6 +170,11 @@ namespace Mellow.Script.Builtins
                     case MapValue map: return WriteConverted(map, JsonShape(map), indent);
                     // As in JavaScript, a regular expression has no enumerable properties.
                     case RegexValue: return "{}";
+                    // As in JavaScript, a typed array is written as an object keyed by index; binary buffers and views
+                    // have no enumerable properties.
+                    case Builtins.TypedArrayValue typed:
+                        return WriteObject(typed, indent, Enumerable.Range(0, typed.Length).Select(i => (i.ToString(CultureInfo.InvariantCulture), (IValue)new IntegerValue(i))));
+                    case Builtins.ArrayBufferValue or Builtins.DataViewValue or Builtins.WeakRefValue or Builtins.FinalizationRegistryValue: return "{}";
                     // As in JavaScript, via toJSON: the ISO string, or null for an invalid date.
                     case DateValue date: return date.IsValid ? Quote(DateValue.FormatIso(date.Time)) : "null";
                     case ObjectValue obj:

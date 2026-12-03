@@ -29,7 +29,7 @@ namespace Mellow.Script.Builtins
             {
                 IFunction callback = Arguments.Function(args, 0, "flatMap");
                 List<IValue> result = new List<IValue>();
-                ForEach(list, callback, (item, mapped) =>
+                ForEach(list, callback, Arguments.Get(args, 1), (item, mapped) =>
                 {
                     if (mapped is ListValue inner) result.AddRange(inner.Items);
                     else result.Add(mapped);
@@ -40,14 +40,15 @@ namespace Mellow.Script.Builtins
             Method("findLast", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "findLast");
-                int index = FindLast(list, callback);
+                int index = FindLast(list, callback, Arguments.Get(args, 1));
                 return index < 0 ? UndefinedValue.Instance : list.Items[index];
             }),
-            Method("findLastIndex", (list, args) => new IntegerValue(FindLast(list, Arguments.Function(args, 0, "findLastIndex")))),
+            Method("findLastIndex", (list, args) => new IntegerValue(FindLast(list, Arguments.Function(args, 0, "findLastIndex"), Arguments.Get(args, 1)))),
             Method("fill", (list, args) =>
             {
                 int start = Arguments.Position(args, 1, list.Items.Count, 0);
                 int end = Arguments.Position(args, 2, list.Items.Count, list.Items.Count);
+                list.CheckChange(adds: false, removes: false, writes: end > start);
                 for (int i = start; i < end; i++) list.Items[i] = Arguments.Get(args, 0);
                 return list;
             }),
@@ -58,6 +59,7 @@ namespace Mellow.Script.Builtins
                 int start = Arguments.Position(args, 1, count, 0);
                 int end = Arguments.Position(args, 2, count, count);
                 IValue[] copied = list.Items.Skip(start).Take(Math.Max(0, Math.Min(end - start, count - target))).ToArray();
+                list.CheckChange(adds: false, removes: false, writes: copied.Length > 0);
                 for (int i = 0; i < copied.Length; i++) list.Items[target + i] = copied[i];
                 return list;
             }),
@@ -123,11 +125,11 @@ namespace Mellow.Script.Builtins
             }
         }
 
-        private static int FindLast(ListValue list, IFunction callback)
+        private static int FindLast(ListValue list, IFunction callback, IValue thisArg)
         {
             IValue[] items = list.Items.ToArray();
             for (int i = items.Length - 1; i >= 0; i--)
-                if (callback.Call(UndefinedValue.Instance, new[] { items[i], new IntegerValue(i), list }).AsBool()) return i;
+                if (callback.Call(thisArg, new[] { items[i], new IntegerValue(i), list }).AsBool()) return i;
             return -1;
         }
     }
@@ -158,6 +160,9 @@ namespace Mellow.Script.Builtins
                     ? char.ConvertToUtf32(text[i], text[i + 1])
                     : text[i]);
             }),
+            // isWellFormed() / toWellFormed(): whether the text has no lone surrogates, and a copy with each replaced by U+FFFD.
+            Method("isWellFormed", (text, args) => BooleanValue.From(!HasLoneSurrogate(text))),
+            Method("toWellFormed", (text, args) => new StringValue(HasLoneSurrogate(text) ? WellFormed(text) : text)),
             Method("normalize", (text, args) => new StringValue(text.Normalize(Arguments.Text(args, 0, "NFC") switch
             {
                 "NFC" => NormalizationForm.FormC,
@@ -166,18 +171,42 @@ namespace Mellow.Script.Builtins
                 "NFKD" => NormalizationForm.FormKD,
                 string form => throw new ScriptException(new ErrorValue("RangeError", $"The normalization form should be one of NFC, NFD, NFKC, NFKD, not {form}")),
             }))),
-            // Compares using the invariant culture's rules (not the host's), giving -1, 0 or 1.
-            Method("localeCompare", (text, args) =>
-                new IntegerValue(Math.Sign(string.Compare(text, Arguments.Text(args, 0, "undefined"), CultureInfo.InvariantCulture, CompareOptions.None)))),
+            // localeCompare(other, locales?, options?): compares as an Intl.Collator with those arguments would (en-US by default), giving -1, 0 or 1.
+            Method("localeCompare", (text, args) => new IntegerValue(IntlMethods.Compare(
+                text, Arguments.Text(args, 0, "undefined"), IntlMethods.ReadCollatorOptions(Arguments.Get(args, 1), Arguments.Get(args, 2))))),
             Method("toString", (text, args) => new StringValue(text)),
             Method("valueOf", (text, args) => new StringValue(text)),
         };
+
+        private static bool HasLoneSurrogate(string text)
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1])) i++;
+                else if (char.IsSurrogate(text[i])) return true;
+            }
+            return false;
+        }
+
+        private static string WellFormed(string text)
+        {
+            char[] result = text.ToCharArray();
+            for (int i = 0; i < result.Length; i++)
+            {
+                if (char.IsHighSurrogate(result[i]) && i + 1 < result.Length && char.IsLowSurrogate(result[i + 1])) i++;
+                else if (char.IsSurrogate(result[i])) result[i] = '�';
+            }
+            return new string(result);
+        }
     }
 
     public static partial class NumberMethods
     {
         private static IEnumerable<NativeFunction> AddedMethods() => new[]
         {
+            // toLocaleString(locales?, options?): formats as an Intl.NumberFormat with those arguments would (en-US by default).
+            Method("toLocaleString", (number, args) => new StringValue(IntlMethods.FormatNumber(
+                number, IntlMethods.ReadNumberOptions(Arguments.Get(args, 0), Arguments.Get(args, 1))))),
             // toExponential(digits?): one digit before the point and `digits` after, as many as needed if left out.
             Method("toExponential", (number, args) =>
             {
@@ -278,6 +307,7 @@ namespace Mellow.Script.Builtins
         {
             Member("isArray", args => BooleanValue.From(Arguments.Get(args, 0) is ListValue)),
             Member("of", args => new ListValue(args.ToList())),
+            Member("fromAsync", args => IteratorHelpers.FromAsync(args)),
             // Array.from(iterable or array-like, mapFn?): an array-like is anything with a length.
             Member("from", args =>
             {
@@ -383,35 +413,57 @@ namespace Mellow.Script.Builtins
 
         private static IEnumerable<KeyValuePair<string, IValue>> AddedObject() => new[]
         {
-            Member("freeze", args => { (Store(Arguments.Get(args, 0)))?.Freeze(); return Arguments.Get(args, 0); }),
-            Member("seal", args => { (Store(Arguments.Get(args, 0)))?.Seal(); return Arguments.Get(args, 0); }),
-            Member("preventExtensions", args => { (Store(Arguments.Get(args, 0)))?.PreventExtensions(); return Arguments.Get(args, 0); }),
+            Member("freeze", args => Lock(Arguments.Get(args, 0), ListIntegrity.Frozen)),
+            Member("seal", args => Lock(Arguments.Get(args, 0), ListIntegrity.Sealed)),
+            Member("preventExtensions", args =>
+            {
+                IValue target = Arguments.Get(args, 0);
+                if (!ObjectOperations.PreventExtensions(target))
+                    throw new ScriptException(new ErrorValue("TypeError", "'preventExtensions' on proxy: trap returned falsish"));
+                return target;
+            }),
             // As in JavaScript, values that aren't objects count as frozen and sealed, and not extensible.
-            Member("isFrozen", args => BooleanValue.From(Store(Arguments.Get(args, 0))?.IsFrozen ?? !IsObjectLike(Arguments.Get(args, 0)))),
-            Member("isSealed", args => BooleanValue.From(Store(Arguments.Get(args, 0))?.IsSealed ?? !IsObjectLike(Arguments.Get(args, 0)))),
-            Member("isExtensible", args => BooleanValue.From(Store(Arguments.Get(args, 0))?.IsExtensible ?? IsObjectLike(Arguments.Get(args, 0)))),
+            Member("isFrozen", args => BooleanValue.From(Arguments.Get(args, 0) switch
+            {
+                ListValue list => list.Integrity == ListIntegrity.Frozen,
+                IValue value => Store(value)?.IsFrozen ?? !IsObjectLike(value),
+            })),
+            Member("isSealed", args => BooleanValue.From(Arguments.Get(args, 0) switch
+            {
+                ListValue list => list.Integrity >= ListIntegrity.Sealed,
+                IValue value => Store(value)?.IsSealed ?? !IsObjectLike(value),
+            })),
+            Member("isExtensible", args => BooleanValue.From(ObjectOperations.IsExtensible(Arguments.Get(args, 0)))),
             Member("defineProperty", args =>
             {
-                ObjectValue target = Store(Arguments.Get(args, 0))
-                    ?? throw new ScriptException(new ErrorValue("TypeError", "Object.defineProperty called on non-object"));
-                target.DefineProperty(Arguments.Get(args, 1), Arguments.Get(args, 2));
-                return Arguments.Get(args, 0);
+                IValue target = Arguments.Get(args, 0);
+                if (!ObjectOperations.Define(target, Arguments.Get(args, 1), Arguments.Get(args, 2)))
+                    throw new ScriptException(new ErrorValue("TypeError", $"'defineProperty' on proxy: trap returned falsish for property '{ValueFormatter.FormatKey(Arguments.Get(args, 1))}'"));
+                return target;
             }),
             Member("defineProperties", args =>
             {
-                ObjectValue target = Store(Arguments.Get(args, 0))
-                    ?? throw new ScriptException(new ErrorValue("TypeError", "Object.defineProperties called on non-object"));
+                IValue target = Arguments.Get(args, 0);
+                if (!IsObjectLike(target)) throw new ScriptException(new ErrorValue("TypeError", "Object.defineProperties called on non-object"));
                 if (Arguments.Get(args, 1) is ObjectValue descriptors)
                     foreach (KeyValuePair<IValue, IValue> property in descriptors.OwnProperties.ToArray())
-                        target.DefineProperty(property.Key, property.Value);
-                return Arguments.Get(args, 0);
+                        if (!ObjectOperations.Define(target, property.Key, property.Value))
+                            throw new ScriptException(new ErrorValue("TypeError", $"'defineProperty' on proxy: trap returned falsish for property '{ValueFormatter.FormatKey(property.Key)}'"));
+                return target;
             }),
-            Member("getOwnPropertyDescriptor", args => Store(Arguments.Get(args, 0))?.DescribeProperty(Arguments.Get(args, 1)) ?? UndefinedValue.Instance),
+            Member("getOwnPropertyDescriptor", args => ObjectOperations.Describe(Arguments.Get(args, 0), Arguments.Get(args, 1))),
             Member("getOwnPropertyDescriptors", args =>
             {
                 ObjectValue result = Realm.NewObject();
-                if (Store(Arguments.Get(args, 0)) is ObjectValue source)
-                    foreach ((IValue key, bool _) in source.AllOwnKeys.ToArray()) result[key] = source.DescribeProperty(key);
+                IValue source = Arguments.Get(args, 0);
+                IEnumerable<IValue> keys = source switch
+                {
+                    ProxyValue proxy => proxy.OwnKeys(),
+                    ListValue list => Enumerable.Range(0, list.Items.Count).Select(i => (IValue)new StringValue(i.ToString(CultureInfo.InvariantCulture))).Append(new StringValue("length")),
+                    _ => Store(source)?.AllOwnKeys.Select(key => key.Key) ?? Enumerable.Empty<IValue>(),
+                };
+                foreach (IValue key in keys.ToArray())
+                    if (ObjectOperations.Describe(source, key) is ObjectValue descriptor) result[key] = descriptor;
                 return result;
             }),
             // Every own string key, enumerable or not.
@@ -427,17 +479,10 @@ namespace Mellow.Script.Builtins
             Member("setPrototypeOf", args =>
             {
                 IValue prototype = Arguments.Get(args, 1);
-                if (prototype is not (ObjectValue or NullValue))
+                if (prototype is not (ObjectValue or NullValue or ProxyValue))
                     throw new ScriptException(new ErrorValue("TypeError", $"Object prototype may only be an Object or null: {ValueFormatter.FormatNested(prototype)}"));
-                if (Arguments.Get(args, 0) is ObjectValue target)
-                {
-                    for (IValue current = prototype; current is ObjectValue ancestor; current = ancestor.Prototype)
-                        if (ReferenceEquals(ancestor, target))
-                            throw new ScriptException(new ErrorValue("TypeError", "Cyclic __proto__ value"));
-                    if (!target.IsExtensible && !ReferenceEquals(target.Prototype, prototype))
-                        throw new ScriptException(new ErrorValue("TypeError", "Cannot set the prototype of an object that isn't extensible"));
-                    target.Prototype = prototype is NullValue ? UndefinedValue.Instance : prototype;
-                }
+                if (!ObjectOperations.SetPrototype(Arguments.Get(args, 0), prototype, throwing: true))
+                    throw new ScriptException(new ErrorValue("TypeError", "'setPrototypeOf' on proxy: trap returned falsish"));
                 return Arguments.Get(args, 0);
             }),
             // Object.groupBy(items, callback): an object from each key the callback gives to a list of the items that gave it.
@@ -464,12 +509,22 @@ namespace Mellow.Script.Builtins
         }
 
         /// <summary>Where a value's own properties live, for the functions that change their attributes: an object's, or a function's.</summary>
-        private static ObjectValue? Store(IValue value) => value switch
+        private static ObjectValue? Store(IValue value) => ObjectOperations.Store(value);
+
+        /// <summary><c>Object.freeze</c> and <c>Object.seal</c>, for objects, functions' own properties and lists.</summary>
+        private static IValue Lock(IValue value, ListIntegrity level)
         {
-            ObjectValue obj => obj,
-            FunctionValue function => function.OwnPropertyStore,
-            _ => null,
-        };
+            if (value is ListValue list)
+            {
+                if (list.Integrity < level) list.Integrity = level;
+            }
+            else if (Store(value) is ObjectValue store)
+            {
+                if (level == ListIntegrity.Frozen) store.Freeze();
+                else store.Seal();
+            }
+            return value;
+        }
 
         private static bool IsObjectLike(IValue value) => PropertyAccess.IsObject(value);
     }

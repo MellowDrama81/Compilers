@@ -23,6 +23,9 @@
         /// <summary><c>Symbol.iterator</c>: the key of the method that gives an object's iterator.</summary>
         public static SymbolValue Iterator { get; } = new SymbolValue("Symbol.iterator");
 
+        /// <summary><c>Symbol.asyncIterator</c>: the key of the method that gives an object's async iterator, for <c>for await</c>.</summary>
+        public static SymbolValue AsyncIterator { get; } = new SymbolValue("Symbol.asyncIterator");
+
         /// <summary><c>Symbol.toPrimitive</c>: the key of the method that converts an object to a primitive, given a hint.</summary>
         public static SymbolValue ToPrimitive { get; } = new SymbolValue("Symbol.toPrimitive");
 
@@ -98,8 +101,8 @@
             {
                 "next" => next,
                 "return" => returnMethod,
-                _ => UndefinedValue.Instance,
-            } : key == SymbolValue.Iterator ? Iteration.ReturnThis : UndefinedValue.Instance;
+                _ => Builtins.IteratorHelpers.Method(name.Value),
+            } : key == SymbolValue.Iterator ? Iteration.ReturnThis : key == SymbolValue.ToStringTag ? new StringValue("Iterator") : UndefinedValue.Instance;
             set => throw new Exception("An iterator's properties can't be set");
         }
 

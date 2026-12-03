@@ -51,12 +51,13 @@ namespace Mellow.Script.Tests
         public void HostVariablesCanBeReadBackButScriptDeclarationsAreScoped()
         {
             // Variables the host adds are shared with the script. Variables the script declares with var belong to the
-            // program's block, so the host doesn't see them afterwards.
+            // program, so the host doesn't see them afterwards: reading one is a ReferenceError.
             Context context = ContextWith(("result", NullValue.Instance));
             Interpreter.Run("{ var local = 5; result = local * 2; }", context);
 
             Assert.Equal(new IntegerValue(10), context["result"]);
-            Assert.Equal(UndefinedValue.Instance, context["local"]);
+            ScriptException error = Assert.ThrowsAny<ScriptException>(() => context["local"]);
+            Assert.Equal("local is not defined", error.Message);
         }
 
         [Fact]

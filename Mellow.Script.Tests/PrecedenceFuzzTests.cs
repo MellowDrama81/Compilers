@@ -1,4 +1,4 @@
-using Mellow.Script.Values;
+﻿using Mellow.Script.Values;
 
 namespace Mellow.Script.Tests
 {
@@ -159,6 +159,9 @@ namespace Mellow.Script.Tests
         private static object Actual(IValue value) => value switch
         {
             IntegerValue integer => integer.Value,
+            // The model has no -0, which -(0) and 0 * -1 give, and a whole number plus -0 is a number, so whole
+            // numbers compare as integers.
+            NumberValue number when number.Value == Math.Floor(number.Value) && Math.Abs(number.Value) < 1e15 => (long)number.Value,
             BooleanValue boolean => boolean.Value,
             _ => value.ToString() ?? "",
         };

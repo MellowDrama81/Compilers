@@ -50,7 +50,7 @@ namespace Mellow.Script.Tests
 
             // async functions
             ("{ async function f() { return 1; } return f(); }", "Promise {1}"),
-            ("{ async function f() {} return f(); }", "Promise {null}"),
+            ("{ async function f() {} return f(); }", "Promise {undefined}"),
             ("{ async function f() { throw Error(\"async throw\"); } return f().catch(e => e.message); }", "Promise {\"async throw\"}"),
             ("{ async function f() { var x = await 2; var y = await Promise.resolve(3); return x * y; } return f(); }", "Promise {6}"),
             ("{ async function f() { try { await Promise.reject(Error(\"awaited\")); } catch (e) { return \"caught \" + e.message; } } return f(); }", "Promise {\"caught awaited\"}"),
@@ -120,9 +120,7 @@ namespace Mellow.Script.Tests
 
         private static readonly string[] invalid =
         {
-            "async function* g() {}",
             "async => 1 => 2;",
-            "class A { async *m() {} }",
             "await;",
         };
 

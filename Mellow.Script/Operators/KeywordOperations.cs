@@ -8,12 +8,25 @@ namespace Mellow.Script.Operators
     /// <summary>
     /// <c>typeof x</c>: <c>"number"</c>, <c>"string"</c> (characters too), <c>"boolean"</c>, <c>"undefined"</c>,
     /// <c>"function"</c> or <c>"object"</c> (which includes <c>null</c>, as in JavaScript). A name that doesn't exist
-    /// gives <c>"undefined"</c> rather than an error.
+    /// gives <c>"undefined"</c> rather than a <c>ReferenceError</c>.
     /// </summary>
     public class TypeOf : UnaryOperation, IUnary
     {
         [Nonterminal]
         public TypeOf([Keyword("typeof")] Token op, IUnary child) : base(op, child) { }
+
+        public override IValue Resolve(Context context)
+        {
+            if (Child is not Variable) return base.Resolve(context);
+            try
+            {
+                return base.Resolve(context);
+            }
+            catch (UndeclaredException)
+            {
+                return new StringValue("undefined");
+            }
+        }
 
         public override IValue Apply(IValue child) => new StringValue(Operations.TypeOf(child));
     }

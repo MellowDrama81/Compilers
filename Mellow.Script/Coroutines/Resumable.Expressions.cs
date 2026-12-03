@@ -39,7 +39,8 @@ namespace Mellow.Script.Coroutines
                 ObjectInitialiser obj => EvaluateObject(obj, context, result),
                 TemplateInitialiser template => EvaluateTemplate(template, context, result),
                 New construction => EvaluateNew(construction, context, result),
-                IPostfix postfix when postfix is MemberAccess or Index or Call or OptionalMemberAccess or OptionalIndex or SuperMember =>
+                IPostfix postfix when postfix is MemberAccess or Index or Call or OptionalMemberAccess or OptionalIndex or SuperMember
+                        or PrivateMemberAccess or OptionalPrivateMemberAccess =>
                     EvaluateChain(postfix, context, result),
                 _ => throw Unsupported(expression),
             };
@@ -393,6 +394,20 @@ namespace Mellow.Script.Coroutines
                     int depth = CallStack.Enter(function, call.LeftBracket);
                     value.Value = function.Call(thisValue.Value, arguments);
                     CallStack.TrimTo(depth);
+                    break;
+
+                case PrivateMemberAccess member:
+                    foreach (Suspension step in Link(member.Target, context, target, unused)) yield return step;
+                    owner.Value = target.Value ?? UndefinedValue.Instance;
+                    value.Value = target.Value is null ? null : PrivateElements.Get(target.Value, PrivateName.Find(context, member.Name));
+                    break;
+
+                case OptionalPrivateMemberAccess member:
+                    foreach (Suspension step in Link(member.Target, context, target, unused)) yield return step;
+                    owner.Value = target.Value ?? UndefinedValue.Instance;
+                    value.Value = target.Value is null || Operations.IsNullish(target.Value)
+                        ? null
+                        : PrivateElements.Get(target.Value, PrivateName.Find(context, member.Name));
                     break;
 
                 case SuperMember:

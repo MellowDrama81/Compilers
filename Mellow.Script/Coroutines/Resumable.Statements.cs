@@ -147,9 +147,7 @@ namespace Mellow.Script.Coroutines
 
                 Slot<IValue> value = new Slot<IValue>(UndefinedValue.Instance);
                 foreach (Suspension suspension in Evaluate(declarator.Value, context, value)) yield return suspension;
-                declarator.Target.Bind(context, value.Value);
-                if (declaration.Kind == DeclarationKind.Const)
-                    foreach (string name in declarator.Target.Names) context.MakeConstant(name);
+                declarator.Bind(context, declaration.Kind, value.Value);
             }
         }
 
@@ -270,6 +268,12 @@ namespace Mellow.Script.Coroutines
         /// <summary>See <see cref="ForEachLoop.Run(Context, IReadOnlyCollection{string})"/>.</summary>
         private static IEnumerable<Suspension> RunForEach(ForEachLoop loop, Context context, IReadOnlyCollection<string> labels)
         {
+            if (loop is ForAwaitLoop forAwait)
+            {
+                foreach (Suspension suspension in RunForAwait(forAwait, context, labels)) yield return suspension;
+                yield break;
+            }
+
             Slot<IValue> source = new Slot<IValue>(UndefinedValue.Instance);
             IEnumerable<IValue> items;
             switch (loop)
@@ -295,6 +299,92 @@ namespace Mellow.Script.Coroutines
                 {
                     if (scope != context) context.TakeInterruption(scope);
                     yield break;
+                }
+            }
+        }
+
+        /// <summary>
+        /// <c>for await (binding of iterable)</c> (see <see cref="ForAwaitLoop"/>). With an async iterator, each
+        /// <c>next()</c> is awaited; with an ordinary iterable, each item is. Leaving the loop early (<c>break</c>,
+        /// <c>return</c>) calls the async iterator's <c>return()</c>, and awaits it.
+        /// </summary>
+        private static IEnumerable<Suspension> RunForAwait(ForAwaitLoop loop, Context context, IReadOnlyCollection<string> labels)
+        {
+            Slot<IValue> source = new Slot<IValue>(UndefinedValue.Instance);
+            foreach (Suspension suspension in Evaluate(loop.Iterable, context, source)) yield return suspension;
+
+            IValue? iterator = null, nextMethod = null;
+            IEnumerator<IValue>? items = null;
+            if (source.Value[SymbolValue.AsyncIterator] is IFunction asyncIterator)
+            {
+                iterator = asyncIterator.Call(source.Value, Array.Empty<IValue>());
+                nextMethod = iterator[new StringValue("next")];
+                if (nextMethod is not IFunction)
+                    throw new ScriptException(new ErrorValue("TypeError", "The async iterator has no next method"));
+            }
+            else
+            {
+                items = Iteration.Values(source.Value, loop.Iterable, "looped over with for await").GetEnumerator();
+            }
+
+            bool finished = false;
+            try
+            {
+                while (true)
+                {
+                    IValue item;
+                    Suspension step;
+                    if (iterator is not null)
+                    {
+                        step = new Suspension(SuspensionKind.Await, ((IFunction)nextMethod!).Call(iterator, Array.Empty<IValue>()));
+                        yield return step;
+                        IValue result = step.Result();
+                        if (!PropertyAccess.IsObject(result))
+                            throw new ScriptException(new ErrorValue("TypeError", $"Iterator result {ValueFormatter.FormatNested(result)} is not an object"));
+                        if (result[new StringValue("done")].AsBool())
+                        {
+                            finished = true;
+                            yield break;
+                        }
+                        item = result[new StringValue("value")];
+                    }
+                    else
+                    {
+                        if (!items!.MoveNext())
+                        {
+                            finished = true;
+                            yield break;
+                        }
+                        step = new Suspension(SuspensionKind.Await, items.Current);
+                        yield return step;
+                        item = step.Result();
+                    }
+
+                    Context scope = loop.Binding.Bind(context, item);
+                    foreach (Suspension suspension in Run(loop.Body, scope)) yield return suspension;
+                    if (LoopControl.ShouldExit(scope, labels))
+                    {
+                        if (scope != context) context.TakeInterruption(scope);
+                        // Leaving early closes the iterator, and waits for it to finish closing.
+                        finished = true;
+                        if (iterator is not null && iterator[new StringValue("return")] is IFunction close)
+                        {
+                            Suspension closing = new Suspension(SuspensionKind.Await, close.Call(iterator, Array.Empty<IValue>()));
+                            yield return closing;
+                            closing.Result();
+                        }
+                        yield break;
+                    }
+                }
+            }
+            finally
+            {
+                items?.Dispose();
+                // An exception in the body closes the iterator too, though nothing waits for it.
+                if (!finished && iterator is not null && iterator[new StringValue("return")] is IFunction close)
+                {
+                    try { close.Call(iterator, Array.Empty<IValue>()); }
+                    catch (ScriptException) { }
                 }
             }
         }

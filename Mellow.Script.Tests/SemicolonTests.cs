@@ -46,7 +46,7 @@ namespace Mellow.Script.Tests
             // A } ends the statement before it, in a block or anywhere else.
             ("function f(x) {\n  if (!x) return\n  return x * 2\n}\nreturn [f(0), f(2)]", "[undefined, 4]"),
             ("const f = () => { if (true) return 1 }\nreturn f()", "1"),
-            ("function f() { if (false) return 1 }\nreturn f()", "null"),
+            ("function f() { if (false) return 1 }\nreturn f()", "undefined"),
             ("class P { x = 1; y = 2 }\nreturn new P()", "P {x: 1, y: 2}"),
             ("class P {\n  x = 1\n  y = 2\n  sum() { return this.x + this.y }\n}\nreturn new P().sum()", "3"),
             ("switch (1) { case 1: return 'one' }", "one"),

@@ -1,4 +1,4 @@
-using Mellow.Script.Values;
+﻿using Mellow.Script.Values;
 
 namespace Mellow.Script
 {
@@ -7,6 +7,15 @@ namespace Mellow.Script
     /// exception, with the thrown value in <see cref="Value"/>. If the value is an error the script caught from .NET and
     /// rethrew, the original .NET exception is the <see cref="Exception.InnerException"/>.
     /// </summary>
+    /// <summary>
+    /// The <c>ReferenceError</c> for using a name that isn't declared anywhere, which <c>typeof</c> catches: for
+    /// <c>typeof x</c>, a name that doesn't exist gives <c>"undefined"</c>.
+    /// </summary>
+    internal sealed class UndeclaredException : ScriptException
+    {
+        public UndeclaredException(string name) : base(new ErrorValue("ReferenceError", $"{name} is not defined")) { }
+    }
+
     public class ScriptException : Exception
     {
         public ScriptException(IValue value) : base(Describe(value), (value as ErrorValue)?.HostException)

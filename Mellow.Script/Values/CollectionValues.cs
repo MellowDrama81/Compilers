@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using Mellow.Script.Operators;
 
 namespace Mellow.Script.Values
@@ -29,6 +29,9 @@ namespace Mellow.Script.Values
             _ => value.GetHashCode(),
         };
 
+        /// <summary>A key as a Map or Set stores it: -0 becomes 0, as in JavaScript.</summary>
+        public static IValue Normalise(IValue key) => key is NumberValue { Value: 0 } ? new IntegerValue(0) : key;
+
         // Integers and numbers with the same value must hash alike, as must 0 and -0; NaN hashes to one value.
         private static int HashNumber(double value) => double.IsNaN(value) ? 5 : value == 0 ? 0 : value.GetHashCode();
     }
@@ -46,7 +49,7 @@ namespace Mellow.Script.Values
 
         public MapValue(IEnumerable<KeyValuePair<IValue, IValue>> entries)
         {
-            foreach (KeyValuePair<IValue, IValue> entry in entries) Entries[entry.Key] = entry.Value;
+            foreach (KeyValuePair<IValue, IValue> entry in entries) Entries[KeyComparer.Normalise(entry.Key)] = entry.Value;
         }
 
         /// <summary>The entries, in the order they were added. Setting an existing key keeps its position.</summary>
@@ -93,7 +96,11 @@ namespace Mellow.Script.Values
         public int Count => items.Count;
 
         /// <summary>Adds a value unless an equal one is already there (which keeps its position).</summary>
-        public void Add(IValue value) => items.TryAdd(value, value);
+        public void Add(IValue value)
+        {
+            value = KeyComparer.Normalise(value);
+            items.TryAdd(value, value);
+        }
         public bool Contains(IValue value) => items.ContainsKey(value);
         public bool Remove(IValue value) => items.Remove(value);
         public void Clear() => items.Clear();

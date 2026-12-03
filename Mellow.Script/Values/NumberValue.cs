@@ -32,7 +32,8 @@ namespace Mellow.Script.Values
         public bool Equals(NumberValue? other) => other is not null && Value == other.Value;
         public override bool Equals(object? obj) => Equals(obj as NumberValue);
         public override int GetHashCode() => Value.GetHashCode();
-        public override string ToString() => Format(Value);
+        /// <summary>The number as a result is shown: as <see cref="Format"/>, except that -0 shows as <c>-0</c>, as a console shows it.</summary>
+        public override string ToString() => Value == 0 && double.IsNegative(Value) ? "-0" : Format(Value);
 
         /// <summary>
         /// Formats a number the way JavaScript does, whatever the host's culture: NaN, Infinity and -Infinity by name,

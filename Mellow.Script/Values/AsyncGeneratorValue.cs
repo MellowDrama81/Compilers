@@ -1,0 +1,192 @@
+﻿using Mellow.Script.Coroutines;
+
+namespace Mellow.Script.Values
+{
+    /// <summary>
+    /// What calling an async generator function (<c>async function* f() { ... }</c>) gives: an async iterator, whose
+    /// <c>next()</c>, <c>return()</c> and <c>throw()</c> each give a promise for <c>{value, done}</c>. The body can
+    /// <c>await</c> as well as <c>yield</c>, and <c>for await</c> steps through it.
+    /// </summary>
+    /// <remarks>
+    /// <para>Requests are queued, as in JavaScript: calling <c>next()</c> twice without waiting gives two promises, which
+    /// settle in order, the second once the body has reached the <c>yield</c> after the first.</para>
+    /// <para>A yielded promise is awaited first, so <c>yield fetchIt()</c> gives the result, not the promise. A rejected
+    /// one is thrown at the <c>yield</c>, where the body can catch it. What the body returns is awaited too.</para>
+    /// </remarks>
+    public sealed class AsyncGeneratorValue : IValue
+    {
+        private enum State { NotStarted, SuspendedAtYield, Running, Finished }
+
+        private sealed record Request(ResumeKind Kind, IValue Value, PromiseValue Promise);
+
+        private static readonly NativeFunction next = Method("next", ResumeKind.Next);
+        private static readonly NativeFunction returnMethod = Method("return", ResumeKind.Return);
+        private static readonly NativeFunction throwMethod = Method("throw", ResumeKind.Throw);
+
+        private readonly IEnumerator<Suspension> steps;
+        private readonly Context scope;
+        private readonly Queue<Request> requests = new Queue<Request>();
+        private State state = State.NotStarted;
+        private Suspension? paused;
+
+        /// <summary>Whether the request at the front of the queue is being worked on: the body is running or awaiting.</summary>
+        private bool busy;
+
+        internal AsyncGeneratorValue(FunctionValue function, Context scope)
+        {
+            Function = function;
+            this.scope = scope;
+            steps = Resumable.Body(function.Body, scope).GetEnumerator();
+        }
+
+        /// <summary>The async generator function that made it.</summary>
+        public FunctionValue Function { get; }
+
+        public IValue this[IValue key]
+        {
+            get => key is StringValue name ? name.Value switch
+            {
+                "next" => next,
+                "return" => returnMethod,
+                "throw" => throwMethod,
+                _ => UndefinedValue.Instance,
+            } : key == SymbolValue.AsyncIterator ? Iteration.ReturnThis : key == SymbolValue.ToStringTag ? new StringValue("AsyncGenerator") : UndefinedValue.Instance;
+            set => throw new Exception("An async generator's properties can't be set");
+        }
+
+        private PromiseValue Enqueue(ResumeKind kind, IValue value)
+        {
+            PromiseValue promise = new PromiseValue();
+            requests.Enqueue(new Request(kind, value, promise));
+            if (!busy) Serve();
+            return promise;
+        }
+
+        /// <summary>Works on the request at the front of the queue, if there is one and nothing is in progress.</summary>
+        private void Serve()
+        {
+            while (!busy && requests.Count > 0)
+            {
+                Request request = requests.Peek();
+
+                // Returning or throwing before the body has started finishes it without running any of it.
+                if (state == State.NotStarted && request.Kind != ResumeKind.Next) Finish();
+
+                if (state == State.Finished)
+                {
+                    switch (request.Kind)
+                    {
+                        case ResumeKind.Next:
+                            Settle(GeneratorValue.Result(UndefinedValue.Instance, true));
+                            break;
+                        case ResumeKind.Throw:
+                            SettleRejected(request.Value);
+                            break;
+                        default:
+                            // return(value) awaits the value, as in JavaScript.
+                            busy = true;
+                            PromiseValue.From(request.Value).Subscribe(
+                                value => { busy = false; Settle(GeneratorValue.Result(value, true)); Serve(); },
+                                reason => { busy = false; SettleRejected(reason); Serve(); });
+                            return;
+                    }
+                    continue;
+                }
+
+                if (state == State.SuspendedAtYield) paused!.Resume(request.Kind, request.Value);
+                busy = true;
+                state = State.Running;
+                Step();
+            }
+        }
+
+        /// <summary>Runs the body until it yields, returns, throws, or awaits something that hasn't settled.</summary>
+        private void Step()
+        {
+            bool more;
+            try
+            {
+                StackGuard.Check();
+                more = steps.MoveNext();
+            }
+            catch (GeneratorReturn returned)
+            {
+                Finish();
+                Complete(returned.Value);
+                return;
+            }
+            catch (Exception exception)
+            {
+                Finish();
+                busy = false;
+                SettleRejected(ScriptException.ToValue(exception));
+                Serve();
+                return;
+            }
+
+            if (!more)
+            {
+                Finish();
+                if (scope.Jump != Jump.None)
+                {
+                    busy = false;
+                    SettleRejected(new ErrorValue("Error", scope.UnhandledJumpMessage()));
+                    Serve();
+                    return;
+                }
+                Complete(scope.Return ?? UndefinedValue.Instance);
+                return;
+            }
+
+            Suspension suspension = steps.Current;
+            if (suspension.Kind == SuspensionKind.Await)
+            {
+                PromiseValue.From(suspension.Value).Subscribe(
+                    value => { suspension.Resume(ResumeKind.Next, value); Step(); },
+                    reason => { suspension.Resume(ResumeKind.Throw, reason); Step(); });
+                return;
+            }
+
+            // A yielded value is awaited first; a rejection is thrown at the yield.
+            PromiseValue.From(suspension.Value).Subscribe(
+                value =>
+                {
+                    paused = suspension;
+                    state = State.SuspendedAtYield;
+                    busy = false;
+                    Settle(GeneratorValue.Result(value, false));
+                    Serve();
+                },
+                reason => { suspension.Resume(ResumeKind.Throw, reason); Step(); });
+        }
+
+        /// <summary>The body has returned <paramref name="value"/>, which is awaited before it's given as <c>{value, done: true}</c>.</summary>
+        private void Complete(IValue value)
+        {
+            PromiseValue.From(value).Subscribe(
+                result => { busy = false; Settle(GeneratorValue.Result(result, true)); Serve(); },
+                reason => { busy = false; SettleRejected(reason); Serve(); });
+        }
+
+        private void Settle(IValue result) => requests.Dequeue().Promise.Resolve(result);
+
+        private void SettleRejected(IValue reason) => requests.Dequeue().Promise.Reject(reason);
+
+        private void Finish()
+        {
+            if (state == State.Finished) return;
+            state = State.Finished;
+            paused = null;
+            steps.Dispose();
+        }
+
+        private static NativeFunction Method(string name, ResumeKind kind) =>
+            new NativeFunction(name, (thisValue, args) => thisValue is AsyncGeneratorValue generator
+                ? generator.Enqueue(kind, Arguments.Get(args, 0))
+                : PromiseValue.Rejected(new ErrorValue("TypeError", $"{name} called on something that isn't an async generator")));
+
+        public bool Equals(IValue? other) => ReferenceEquals(this, other);
+
+        public override string ToString() => "[object AsyncGenerator]";
+    }
+}

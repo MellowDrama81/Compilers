@@ -66,4 +66,16 @@ namespace Mellow.Script
         public AsyncFunctionDeclaration([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
             : base(keyword, name, Parameters.None, body, FunctionMode.Async) { }
     }
+
+    /// <summary><c>async function* name(a, b) { ... }</c>: an async generator function (see <see cref="AsyncGeneratorValue"/>). Hoisted like any function declaration.</summary>
+    public class AsyncGeneratorDeclaration : FunctionDeclaration
+    {
+        [Nonterminal]
+        public AsyncGeneratorDeclaration([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, [Literal("*")] Token star, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, Parameters parameters, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, name, parameters, body, FunctionMode.AsyncGenerator) { }
+
+        [Nonterminal]
+        public AsyncGeneratorDeclaration([Keyword("async")] Token async, [SameLine, Keyword("function")] Token keyword, [Literal("*")] Token star, Token<Patterns.Identifier> name, [Literal("(")] Token leftBracket, [Literal(")")] Token rightBracket, Block body)
+            : base(keyword, name, Parameters.None, body, FunctionMode.AsyncGenerator) { }
+    }
 }

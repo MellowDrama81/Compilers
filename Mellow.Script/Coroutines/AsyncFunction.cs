@@ -48,7 +48,7 @@ namespace Mellow.Script.Coroutines
                 if (scope.Jump != Jump.None)
                     promise.Reject(new ErrorValue("Error", scope.UnhandledJumpMessage()));
                 else
-                    promise.Resolve(scope.Return ?? NullValue.Instance);
+                    promise.Resolve(scope.Return ?? UndefinedValue.Instance);
                 return;
             }
 

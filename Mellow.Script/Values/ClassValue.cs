@@ -46,6 +46,11 @@
         /// <summary>Adds an instance field, set on each new object in the order the fields were declared.</summary>
         internal void AddField(IValue key, IResolvable? initialiser) => fields.Add(new FieldInitialiser(key, initialiser));
 
+        /// <summary>The private methods, getters and setters each new object gets, before its fields are set.</summary>
+        private List<(PrivateName Name, PrivateElements.Slot Slot)>? privateMethods;
+
+        internal void AddPrivateMethods(List<(PrivateName Name, PrivateElements.Slot Slot)> methods) => privateMethods = methods;
+
         public override IValue Call(IValue ThisValue, IEnumerable<IValue> arguments) =>
             throw new ScriptException(new ErrorValue("TypeError", $"Class constructor {Describe()} cannot be invoked without 'new'"));
 
@@ -83,11 +88,15 @@
 
         private void InitialiseFields(IValue instance)
         {
+            if (privateMethods is not null)
+                foreach ((PrivateName name, PrivateElements.Slot slot) in privateMethods) PrivateElements.Add(instance, name, slot);
+
             foreach (FieldInitialiser field in fields)
             {
                 // Each initialiser runs with this as the new object, so arrow functions in it keep that this.
                 IValue value = field.Initialiser?.Resolve(new Context(Scope, instance)) ?? UndefinedValue.Instance;
-                if (instance is IPropertyHolder holder) holder.DefineOwn(field.Key, value);
+                if (field.Key is PrivateName name) PrivateElements.Add(instance, name, PrivateElements.Slot.Field(value));
+                else if (instance is IPropertyHolder holder) holder.DefineOwn(field.Key, value);
                 else instance[field.Key] = value;
             }
         }

@@ -30,10 +30,9 @@ namespace Mellow.Script.ControlFlow
 
         public override Context Bind(Context outer, IValue item)
         {
+            // A var is the function's, so it keeps the last item after the loop; let and const are the iteration's own.
             Context scope = new Context(outer);
-            Target.Bind(scope, item);
-            if (Kind == DeclarationKind.Const)
-                foreach (string name in Target.Names) scope.MakeConstant(name);
+            VariableDeclarator.BindTarget(Target, scope, Kind, item);
             return scope;
         }
 

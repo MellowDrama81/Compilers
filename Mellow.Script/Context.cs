@@ -21,6 +21,9 @@ namespace Mellow.Script
 
         public Context? Parent { get; }
 
+        /// <summary>Allows the Test262 host to run separate harness files in one prepared scope.</summary>
+        internal Context? BlockScope { get; init; }
+
         /// <summary>The outermost scope: the one the host passed in, where the program's settings live.</summary>
         internal Context Root
         {
@@ -68,7 +71,9 @@ namespace Mellow.Script
         { 
             get
             {
-                if (key == "this" && ThisValue is not UndefinedValue)
+                // A function's own scope always answers this, even when it's undefined (an unbound call), so it doesn't
+                // see the this of the code around it. Other scopes (blocks, arrow functions) take it from their parent.
+                if (key == "this" && (ThisValue is not UndefinedValue || Function is not null))
                     return ThisValue is UninitialisedThis ? throw UninitialisedThis.Error() : ThisValue;
 
                 if (variables.TryGetValue(key, out IValue? value))
@@ -78,16 +83,9 @@ namespace Mellow.Script
                     return value is LiveBinding live ? live.Read() : value;
                 }
 
-                // A method can read its object's members by name. Only an object's: a list's or string's built-in methods
-                // (keys, values, at...) would otherwise hide the script's own variables of those names.
-                if (ThisValue is ObjectValue)
-                {
-                    value = ThisValue[new StringValue(key)];
-                    if(value is not UndefinedValue) return value;
-                }
                 
                 // Built-ins (Math, Object, parseInt...) are found last, so a script's own variables shadow them.
-                if (Parent is null) return key == "globalThis" ? Realm.Current.Global : Realm.Current.Global.Get(key);
+                if (Parent is null) return key == "globalThis" ? Realm.Current.Global : ReadGlobal(key);
 
                 return Parent[key];
             } 
@@ -111,7 +109,7 @@ namespace Mellow.Script
                     }
                     if (Builtins.Globals.Get(key) is not UndefinedValue)
                         throw new Exception($"{key} is built in and can't be assigned; declare it with var to shadow it");
-                    throw new Exception($"{key} does not exist");
+                    throw NotDefined(key);
                 }
                 else
                 {
@@ -134,6 +132,11 @@ namespace Mellow.Script
         /// </summary>
         public void Add(string key, IValue value)
         {
+            if (AssignsDeclarations)
+            {
+                Parent![key] = value;
+                return;
+            }
             if (variables.ContainsKey(key))
             {
                 if (uninitialised is null || !uninitialised.Remove(key)) throw new Exception($"{key} already declared");
@@ -155,6 +158,24 @@ namespace Mellow.Script
             (uninitialised ??= new HashSet<string>()).Add(key);
         }
 
+        /// <summary>
+        /// Set on a scope that a <c>var</c> pattern is bound in: its names are assigned in the scopes around it, where
+        /// the function declared them, rather than declared here.
+        /// </summary>
+        internal bool AssignsDeclarations { get; init; }
+
+        /// <summary>
+        /// Declares a <c>var</c> name as <c>undefined</c>, as a function or program does for each one in its body when
+        /// it starts. A name already declared, such as a parameter, keeps its value.
+        /// </summary>
+        internal void DeclareVar(string key) => variables.TryAdd(key, UndefinedValue.Instance);
+
+        /// <summary>Declares every name in <paramref name="names"/> (see <see cref="DeclareVar"/>).</summary>
+        internal void DeclareVars(string[] names)
+        {
+            foreach (string name in names) DeclareVar(name);
+        }
+
         /// <summary>Makes a name declared in this scope read-only, as <c>const</c> does.</summary>
         public void MakeConstant(string key) => (constants ??= new HashSet<string>()).Add(key);
 
@@ -174,6 +195,17 @@ namespace Mellow.Script
             }
             return copy;
         }
+
+        /// <summary>A global by name. One that doesn't exist is a <c>ReferenceError</c>, as in JavaScript.</summary>
+        private static IValue ReadGlobal(string key)
+        {
+            IValue value = Realm.Current.Global.Get(key);
+            // Outside any function, this is undefined, as in a module.
+            if (value is UndefinedValue && key != "this" && !Realm.Current.Global.Has(key)) throw NotDefined(key);
+            return value;
+        }
+
+        private static UndeclaredException NotDefined(string key) => new UndeclaredException(key);
 
         private static ScriptException NotInitialised(string key) =>
             new ScriptException(new ErrorValue("ReferenceError", $"Cannot access '{key}' before initialization"));

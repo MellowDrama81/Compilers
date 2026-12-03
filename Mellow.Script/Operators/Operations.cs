@@ -14,15 +14,15 @@ namespace Mellow.Script.Operators
         {
             if (value is BigIntValue big) return new BigIntValue(-big.Value);
             value = ToArithmetic(value);
-            // -long.MinValue doesn't fit in an integer.
-            return value is IntegerValue integer && integer.Value != long.MinValue
+            // -0 is a number of its own, as in JavaScript: 1 / -0 is -Infinity.
+            return value is IntegerValue integer && integer.Value != 0
                 ? new IntegerValue(-integer.Value)
                 : new NumberValue(-value.AsDouble());
         }
 
         public static IValue Positive(IValue value) => ToArithmetic(value);
 
-        public static IValue BitwiseNot(IValue value) => value is BigIntValue big ? new BigIntValue(-big.Value - 1) : new IntegerValue(~ToInteger(value));
+        public static IValue BitwiseNot(IValue value) => value is BigIntValue big ? new BigIntValue(-big.Value - 1) : new IntegerValue(~ToInt32(value));
 
         public static IValue LogicalNot(IValue value)
         {
@@ -46,8 +46,17 @@ namespace Mellow.Script.Operators
         public static IValue Subtract(IValue left, IValue right) =>
             BigIntOperations.Binary(left, right, (a, b) => a - b) ?? Arithmetic(left, right, (a, b) => checked(a - b), (a, b) => a - b);
 
-        public static IValue Multiply(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => a * b) ?? Arithmetic(left, right, (a, b) => checked(a * b), (a, b) => a * b);
+        public static IValue Multiply(IValue left, IValue right)
+        {
+            if (BigIntOperations.Binary(left, right, (a, b) => a * b) is IValue big) return big;
+            left = ToArithmetic(left);
+            right = ToArithmetic(right);
+            // 0 times a negative number is -0, which only a number can hold.
+            if (left is IntegerValue { Value: 0 } && right is IntegerValue { Value: < 0 }
+                || right is IntegerValue { Value: 0 } && left is IntegerValue { Value: < 0 })
+                return new NumberValue(-0.0);
+            return Arithmetic(left, right, (a, b) => checked(a * b), (a, b) => a * b);
+        }
 
         /// <summary>
         /// Dividing integers gives an integer when the result is exact (<c>6 / 2</c> is 3) and a number otherwise
@@ -65,8 +74,8 @@ namespace Mellow.Script.Operators
             {
                 long dividend = integerLeft.Value, divisor = integerRight.Value;
                 if (divisor == 0) return new NumberValue(dividend / 0.0);
-                // long.MinValue / -1 doesn't fit in an integer.
-                if (divisor == -1 && dividend == long.MinValue) return new NumberValue(-(double)dividend);
+                // 0 divided by a negative number is -0.
+                if (dividend == 0 && divisor < 0) return new NumberValue(-0.0);
                 return dividend % divisor == 0 ? new IntegerValue(dividend / divisor) : new NumberValue((double)dividend / divisor);
             }
 
@@ -83,38 +92,40 @@ namespace Mellow.Script.Operators
             if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
             {
                 if (integerRight.Value == 0) return new NumberValue(double.NaN);
-                // Any integer % -1 is 0, and long.MinValue % -1 would overflow.
-                if (integerRight.Value == -1) return new IntegerValue(0);
-                return new IntegerValue(integerLeft.Value % integerRight.Value);
+                long remainder = integerLeft.Value % integerRight.Value;
+                // A zero remainder takes the sign of the left side, so -4 % 2 is -0.
+                return remainder == 0 && integerLeft.Value < 0 ? new NumberValue(-0.0) : new IntegerValue(remainder);
             }
 
             return new NumberValue(left.AsDouble() % right.AsDouble());
         }
 
+        // As in JavaScript, the bitwise operators work on 32-bit integers (see ToInt32): 2147483648 | 0 is -2147483648.
+        // Shift counts are taken modulo 32.
+
         public static IValue BitwiseAnd(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => a & b) ?? new IntegerValue(ToInteger(left) & ToInteger(right));
+            BigIntOperations.Binary(left, right, (a, b) => a & b) ?? new IntegerValue(ToInt32(left) & ToInt32(right));
 
         public static IValue BitwiseOr(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => a | b) ?? new IntegerValue(ToInteger(left) | ToInteger(right));
+            BigIntOperations.Binary(left, right, (a, b) => a | b) ?? new IntegerValue(ToInt32(left) | ToInt32(right));
 
         public static IValue BitwiseXor(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => a ^ b) ?? new IntegerValue(ToInteger(left) ^ ToInteger(right));
+            BigIntOperations.Binary(left, right, (a, b) => a ^ b) ?? new IntegerValue(ToInt32(left) ^ ToInt32(right));
 
         public static IValue ShiftLeft(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => BigIntOperations.Shift(a, b, left: true)) ?? new IntegerValue(ToInteger(left) << (int)ToInteger(right));
+            BigIntOperations.Binary(left, right, (a, b) => BigIntOperations.Shift(a, b, left: true)) ?? new IntegerValue(ToInt32(left) << (ToInt32(right) & 31));
 
         public static IValue ShiftRight(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => BigIntOperations.Shift(a, b, left: false)) ?? new IntegerValue(ToInteger(left) >> (int)ToInteger(right));
+            BigIntOperations.Binary(left, right, (a, b) => BigIntOperations.Shift(a, b, left: false)) ?? new IntegerValue(ToInt32(left) >> (ToInt32(right) & 31));
 
         /// <summary>
-        /// <c>&gt;&gt;&gt;</c>. Unlike the other bitwise operators, which work on 64-bit integers, this one works on 32 bits as
-        /// in JavaScript, because the point of it is a non-negative result: <c>-1 &gt;&gt;&gt; 0</c> is <c>4294967295</c>.
-        /// The left side is taken modulo 2³² and the shift count modulo 32.
+        /// <c>&gt;&gt;&gt;</c>: like <c>&gt;&gt;</c>, but the left side is read as unsigned, so the result is never negative:
+        /// <c>-1 &gt;&gt;&gt; 0</c> is <c>4294967295</c>.
         /// </summary>
         public static IValue UnsignedShiftRight(IValue left, IValue right) => left is BigIntValue || right is BigIntValue
             ? throw new ScriptException(new ErrorValue("TypeError", "BigInts have no unsigned right shift, use >> instead"))
             :
-            new IntegerValue((uint)ToInteger(left) >> (int)(ToInteger(right) & 31));
+            new IntegerValue((uint)ToInt32(left) >> (ToInt32(right) & 31));
 
         /// <summary><c>**</c> and <c>Math.pow</c>. Integer powers stay integers unless they overflow or the exponent is negative.</summary>
         public static IValue Power(IValue baseValue, IValue exponent)
@@ -133,7 +144,7 @@ namespace Mellow.Script.Operators
                         if ((remaining & 1) == 1) result = checked(result * factor);
                         if (remaining > 1) factor = checked(factor * factor);
                     }
-                    return new IntegerValue(result);
+                    return FromLong(result);
                 }
                 catch (OverflowException)
                 {
@@ -158,8 +169,9 @@ namespace Mellow.Script.Operators
         };
 
         /// <summary>
-        /// <c>key in obj</c>. A list has its indexes and <c>length</c>; anything else has a property if reading it gives
-        /// something other than <c>undefined</c> (objects can't hold <c>undefined</c>: setting it removes the property).
+        /// <c>key in obj</c>. A list has its indexes and <c>length</c>. An object or function has the property if it, or
+        /// an object on its prototype chain, has it as its own, even when its value is <c>undefined</c>. Anything else
+        /// has a property if reading it gives something other than <c>undefined</c>.
         /// </summary>
         public static bool In(IValue key, IValue obj)
         {
@@ -175,7 +187,24 @@ namespace Mellow.Script.Operators
                 if (key is IntegerValue index) return index.Value >= 0 && index.Value < list.Length;
             }
 
-            return obj[key] is not UndefinedValue;
+            for (IValue current = obj; ;)
+            {
+                switch (current)
+                {
+                    case ObjectValue owner:
+                        if (owner.HasOwn(key)) return true;
+                        current = owner.Prototype;
+                        break;
+                    case FunctionValue function:
+                        if (function.OwnPropertyStore.HasOwn(key)) return true;
+                        current = function.OwnPropertyStore.Prototype;
+                        break;
+                    case NullValue or UndefinedValue:
+                        return false;
+                    default:
+                        return current[key] is not UndefinedValue;
+                }
+            }
         }
 
         /// <summary><c>value instanceof type</c>: see <see cref="InstanceOf"/>.</summary>
@@ -222,7 +251,11 @@ namespace Mellow.Script.Operators
                     holder.DeleteOwn(key);
                     return true;
                 case ListValue list when key is IntegerValue index:
-                    if (index.Value >= 0 && index.Value < list.Length) list[(int)index.Value] = UndefinedValue.Instance;
+                    if (index.Value >= 0 && index.Value < list.Length)
+                    {
+                        list.CheckChange(adds: false, removes: true, writes: true);
+                        list[(int)index.Value] = UndefinedValue.Instance;
+                    }
                     return true;
                 default:
                     return obj[key] is UndefinedValue;
@@ -392,7 +425,18 @@ namespace Mellow.Script.Operators
             _ => new NumberValue(double.NaN),
         };
 
-        /// <summary>An operand as a whole number for bitwise operators: truncated, with NaN and infinities as 0, as in JavaScript.</summary>
+        /// <summary>
+        /// JavaScript's ToInt32, which the bitwise operators apply to their operands: the number truncated, with NaN and
+        /// infinities as 0, then wrapped into the 32-bit signed range (modulo 2³²).
+        /// </summary>
+        internal static int ToInt32(IValue value) => ToArithmetic(value) switch
+        {
+            IntegerValue integer => unchecked((int)integer.Value),
+            NumberValue number when double.IsFinite(number.Value) => unchecked((int)(long)(Math.Truncate(number.Value) % 4294967296.0)),
+            _ => 0,
+        };
+
+        /// <summary>A whole number: truncated, with NaN and infinities as 0.</summary>
         internal static long ToInteger(IValue value) => ToArithmetic(value) switch
         {
             IntegerValue integer => integer.Value,
@@ -402,8 +446,7 @@ namespace Mellow.Script.Operators
 
         /// <summary>
         /// Applies an arithmetic operator: on integers if both sides are integers, otherwise on numbers. An integer
-        /// result that doesn't fit in 64 bits becomes a number rather than wrapping around, as JavaScript (which only
-        /// has numbers) would compute it.
+        /// result outside the safe integer range becomes a number, rounded as JavaScript (which only has numbers) would.
         /// </summary>
         private static IValue Arithmetic(IValue left, IValue right, Func<long, long, long> integers, Func<double, double, double> numbers)
         {
@@ -411,17 +454,27 @@ namespace Mellow.Script.Operators
             right = ToArithmetic(right);
             if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
             {
-                try { return new IntegerValue(integers(integerLeft.Value, integerRight.Value)); }
+                try { return FromLong(integers(integerLeft.Value, integerRight.Value)); }
                 catch (OverflowException) { return new NumberValue(numbers(integerLeft.Value, integerRight.Value)); }
             }
             return new NumberValue(numbers(left.AsDouble(), right.AsDouble()));
         }
 
-        /// <summary>A whole number within the safe integer range as an integer, anything else as a number.</summary>
-        private static IValue FromDouble(double value) =>
-            double.IsFinite(value) && value == Math.Floor(value) && Math.Abs(value) <= 9007199254740992
+        /// <summary>
+        /// The largest integer an <see cref="IntegerValue"/> holds, 2⁵³. Every integer up to it is exactly a double, so
+        /// integers behave exactly as JavaScript's numbers; beyond it, values are numbers, and round as doubles do.
+        /// </summary>
+        internal const long MaxExactInteger = 9007199254740992;
+
+        /// <summary>A whole number within the exact range as an integer, anything else (including -0) as a number.</summary>
+        internal static IValue FromDouble(double value) =>
+            double.IsFinite(value) && value == Math.Floor(value) && Math.Abs(value) <= MaxExactInteger && !(value == 0 && double.IsNegative(value))
                 ? new IntegerValue((long)value)
                 : new NumberValue(value);
+
+        /// <summary>An integer result: an <see cref="IntegerValue"/> within the exact range, otherwise the nearest number.</summary>
+        internal static IValue FromLong(long value) =>
+            value >= -MaxExactInteger && value <= MaxExactInteger ? new IntegerValue(value) : new NumberValue(value);
 
         private static readonly System.Text.RegularExpressions.Regex decimalText = new System.Text.RegularExpressions.Regex(
             @"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -527,7 +580,7 @@ namespace Mellow.Script.Operators
                 return integerValue.ToString();
 
             if (value is NumberValue numberValue)
-                return numberValue.ToString();
+                return NumberValue.Format(numberValue.Value);
 
             if (value is BooleanValue booleanValue)
                 return booleanValue.Value ? "true" : "false";
