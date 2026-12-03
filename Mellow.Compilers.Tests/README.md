@@ -16,7 +16,7 @@ xUnit test project for [Mellow.Compilers](../Mellow.Compilers/README.md), the gr
 
 The two work-per-character guards count parser steps and parse paths through internal diagnostics (`Parser<T>.Steps` and `Paths`, visible to this project). Both were checked by undoing the fixes they protect: without merging of equivalent paths, paths per character jump to about 200 on a 10-item list; without settling statuses from scratch, steps per character reach about 4,000 on a long expression.
 
-The larger Mellow.Script grammar in [Mellow.Script.Tests](../Mellow.Script.Tests/README.md) exercises the library too.
+The larger Mellow.EcmaScript grammar in [Mellow.EcmaScript.Tests](../Mellow.EcmaScript.Tests/README.md) exercises the library too.
 
 ## Running
 
@@ -39,7 +39,7 @@ At the last measurement (December 2026), with the reports merged:
 | Assembly | Lines | Branches |
 |---|---|---|
 | Mellow.Compilers | 94.4% | 88.2% |
-| Mellow.Script | 94.6% | 87.6% |
+| Mellow.EcmaScript | 94.6% | 87.6% |
 
 What's left uncovered is mostly small `Equals` overloads, indexers on primitive values, and defensive fallbacks. Coverage only shows code was run, not that every combination of inputs is right; the fuzz tests help with that.
 

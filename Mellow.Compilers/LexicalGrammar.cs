@@ -68,14 +68,30 @@ public class LexicalReader(string text, int offset)
 
     public bool TryReadFixedDigits(int radix, int count, out int value)
     {
+        int position = Offset;
+        bool succeeded = TryReadFixedDigits(Text, ref position, radix, count, out value, consumeOnFailure: true);
+        Offset = position;
+        return succeeded;
+    }
+
+    /// <summary>Reads exactly the requested digits. A failed read can leave the cursor at the first invalid digit.</summary>
+    public static bool TryReadFixedDigits(ReadOnlySpan<char> text, ref int offset, int radix, int count, out int value,
+        bool consumeOnFailure = false)
+    {
         value = 0;
+        int position = offset;
         for (int index = 0; index < count; index++)
         {
-            int digit = DigitValue(At(Offset));
-            if (digit >= radix) return false;
+            int digit = position < text.Length ? DigitValue(text[position]) : int.MaxValue;
+            if (digit >= radix)
+            {
+                if (consumeOnFailure) offset = position;
+                return false;
+            }
             value = value * radix + digit;
-            Offset++;
+            position++;
         }
+        offset = position;
         return true;
     }
 

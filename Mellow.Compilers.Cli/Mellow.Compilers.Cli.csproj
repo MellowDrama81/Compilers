@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Mellow.Script\Mellow.Script.csproj" />
+    <ProjectReference Include="..\Mellow.EcmaScript\Mellow.EcmaScript.csproj" />
   </ItemGroup>
 
 </Project>

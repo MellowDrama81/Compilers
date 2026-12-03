@@ -14,11 +14,15 @@ Assignment result = Parser.Parse<Assignment>("x = 1 + 2");
 
 Use `TokenGrammarParser.Parse<T>(ITokenSource)` when the grammar determines how the input should be tokenized. It discovers the same `[Nonterminal]` constructors. A parameter marked `[Terminal(name, lexicalGoal)]` asks the supplied token source to recognize that terminal at the current source offset. Different grammar paths can request different lexical goals at the same offset. Constructor invocation happens after choosing a successful parse, and a token source can represent virtual terminals such as inserted semicolons.
 
+A root marked `[TokenGrammar(typeof(Definition))]` can also be parsed through `Parser.Parse<Root>(source)`. Its `ITokenGrammar<Root>` definition supplies the token source and context, along with optional validation and completion hooks. Pass `ParseOptions` when the grammar needs caller settings.
+
+Use `RepeatedTokens<T>` for consecutive items or `SeparatedTokens<T, TSeparator>` for a nonempty list with a grammar-defined separator. `SourceMap` maps offsets to line and column, and `TokenTreeRanges` derives production ranges from the grammar's terminal ranges.
+
 For source text, define ordered `LexicalRule` productions and pass them to `Tokenizer`. The tokenizer skips the grammar's whitespace and comments and reports whether trivia contains a line break. `LexicalReader` provides reusable scanning for identifiers, digit sequences, literals, and delimited text. `LexicalTokenSource` caches each read by offset and lexical goal and applies the grammar's terminal conditions.
 
-Use `[GrammarContext(Enable = ..., Disable = ...)]` on a parameter to set or clear context flags for that part of a production. The parser passes those flags to the token source. Mellow.Script uses them for rules such as when `yield` is a keyword.
+Use `[GrammarContext(Enable = ..., Disable = ...)]` on a parameter to set or clear context flags for that part of a production. The parser passes those flags to the token source. Mellow.EcmaScript uses them for rules such as when `yield` is a keyword.
 
-For a virtual token that should match only when no production can consume input at the current offset, set `TerminalMatch.OnlyAtOffendingToken`. Mellow.Script uses this for automatic semicolon insertion.
+For a virtual token that should match only when no production can consume input at the current offset, set `TerminalMatch.OnlyAtOffendingToken`. Mellow.EcmaScript uses this for automatic semicolon insertion.
 
 The project targets **.NET 9** and has no dependencies.
 
@@ -201,7 +205,7 @@ public interface ISourceNode : IIgnore<WhitespacePattern> { }   // or implement 
 - Several patterns can be ignored at once: `[Ignore(typeof(WhitespacePattern), typeof(CommentPattern))]`.
 - Ignored text may appear before the first parameter, between parameters, after the last one, and between list items and separators.
 - Ignoring is applied **per rule**. Inside a token (a literal or pattern), no characters are skipped.
-- **An ignored pattern can end anywhere it's complete.** There's no longest-match rule, so a line comment defined as `"//"` followed by any characters could stop early, and the rest of the line would be parsed as code. Make such patterns end with something definite: include the newline in a line comment (`Sequence("//", Repeat(Not('\n')).Optional(), '\n')`), and the closing `*/` in a block comment. See [Mellow.Script's patterns](../Mellow.Script/Patterns.cs).
+- **An ignored pattern can end anywhere it's complete.** There's no longest-match rule, so a line comment defined as `"//"` followed by any characters could stop early, and the rest of the line would be parsed as code. Make such patterns end with something definite: include the newline in a line comment (`Sequence("//", Repeat(Not('\n')).Optional(), '\n')`), and the closing `*/` in a block comment. See [Mellow.EcmaScript's patterns](../Mellow.EcmaScript/Patterns.cs).
 
 ## Patterns (tokens)
 
@@ -256,7 +260,7 @@ Implicit conversions keep patterns short: a `char` becomes `Character`, a `strin
 
 **Rules** (`Mellow.Compilers.Rules`) are single-character predicates: `Rule.Character('x')`, `Rule.Letter`, `Rule.Digit`, `Rule.LetterOrDigit`, `Rule.Whitespace`, `Rule.Wildcard`, `Rule.Any(...)` and `Rule.Not(...)`. A `char` converts to a `Rule` implicitly.
 
-Examples from [Mellow.Script](../Mellow.Script/Patterns.cs):
+Examples from [Mellow.EcmaScript](../Mellow.EcmaScript/Patterns.cs):
 
 ```csharp
 public class Identifier : SequencePattern
@@ -334,7 +338,7 @@ public class StatementEnd
 ```
 
 - **The reading whose rules add up to the lowest cost wins.** A rule's cost counts once for each time the reading uses it; most rules cost 0. Between readings that cost the same, which wins is still arbitrary.
-- So a costly rule acts as a fallback. Mellow.Script uses this for JavaScript's semicolon insertion (above), and to prefer a function declaration to a named function expression where both fit.
+- So a costly rule acts as a fallback. Mellow.EcmaScript uses this for JavaScript's semicolon insertion (above), and to prefer a function declaration to a named function expression where both fit.
 - Costs only affect which reading is chosen, not what's accepted: input the grammar accepts with a costly rule is still accepted.
 
 `[SameLine]` on a parameter says it must start on the line the previous parameter ended on, whatever the ignored text allows in between:
@@ -369,7 +373,7 @@ A rough picture, useful when debugging:
 - **Lists need at least one item**, and separated lists don't accept trailing separators (see [Lists](#lists)).
 - **Open generic rules** are supported: a generic class that implements a generic interface is closed over the requested type's arguments.
 - **Constructors run during parsing.** A node is built each time its sub-parse completes, which can be several times for different prefixes of the input. Keep constructors cheap and free of side effects, and don't change the nodes they're given: one node can be handed to several alternatives that are still being tried. Do validation and evaluation later, on the finished tree.
-- **Performance** is linear in input length for the grammars tested, but the constant is large: Mellow.Script parses about 12,000 characters per second, with roughly 330 parser steps per character.
+- **Performance** is linear in input length for the grammars tested, but the constant is large: Mellow.EcmaScript parses about 12,000 characters per second, with roughly 330 parser steps per character.
 - Parsing is thread-safe in the sense that separate `Parser<T>` instances can run concurrently. A single `Parser<T>` isn't thread-safe.
 
 ## Source layout

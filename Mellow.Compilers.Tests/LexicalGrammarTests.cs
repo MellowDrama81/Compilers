@@ -2,6 +2,16 @@ namespace Mellow.Compilers.Tests;
 
 public class LexicalGrammarTests
 {
+    [Fact]
+    public void FixedDigitReadsCanPreserveOrAdvanceTheCursorOnFailure()
+    {
+        int offset = 1;
+        Assert.False(LexicalReader.TryReadFixedDigits(" 1z", ref offset, 16, 2, out _));
+        Assert.Equal(1, offset);
+        Assert.False(LexicalReader.TryReadFixedDigits(" 1z", ref offset, 16, 2, out _, consumeOnFailure: true));
+        Assert.Equal(2, offset);
+    }
+
     public readonly record struct Symbol(string Value, int End, bool AfterLineBreak = false);
 
     public sealed class Production

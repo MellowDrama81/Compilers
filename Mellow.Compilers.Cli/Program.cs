@@ -1,7 +1,7 @@
-﻿using Mellow.Script;
-using Mellow.Script.Initialisers;
-using Mellow.Script.Operators.Arithmetic;
-using Mellow.Script.Values;
+﻿using Mellow.EcmaScript;
+using Mellow.EcmaScript.Initialisers;
+using Mellow.EcmaScript.Operators.Arithmetic;
+using Mellow.EcmaScript.Values;
 
 namespace Mellow.Compilers.Cli
 {

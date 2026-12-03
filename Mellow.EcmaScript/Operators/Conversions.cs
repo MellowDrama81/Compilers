@@ -1,0 +1,69 @@
+﻿using Mellow.EcmaScript.Values;
+
+namespace Mellow.EcmaScript.Operators
+{
+    /// <summary>Which kind of value an object is being converted for (see <see cref="Conversions.ToPrimitive"/>).</summary>
+    public enum PrimitiveHint
+    {
+        /// <summary>For <c>+</c> and <c>==</c>, which take either: <c>valueOf</c> is tried first (text first for a date).</summary>
+        Default,
+        /// <summary>For arithmetic and comparison: <c>valueOf</c> first.</summary>
+        Number,
+        /// <summary>For text: templates, <c>String(x)</c>, property keys. <c>toString</c> first.</summary>
+        String,
+    }
+
+    /// <summary>Turning objects into primitives, as JavaScript's ToPrimitive does.</summary>
+    public static class Conversions
+    {
+        /// <summary>
+        /// A primitive for <paramref name="value"/>: the value itself if it's already one; otherwise what the object's
+        /// <c>[Symbol.toPrimitive](hint)</c> method gives, or else its <c>valueOf()</c> or <c>toString()</c>, whichever
+        /// comes first for the hint and gives a primitive. So <c>[1, 2] + ""</c> is <c>"1,2"</c>, <c>{} + ""</c> is
+        /// <c>"[object Object]"</c>, and an object with <c>valueOf() { return 42 }</c> works in arithmetic. If none gives a
+        /// primitive, it's a <c>TypeError</c>.
+        /// </summary>
+        public static IValue ToPrimitive(IValue value, PrimitiveHint hint)
+        {
+            if (!PropertyAccess.IsObject(value)) return value;
+
+            switch (value)
+            {
+                // A date is text, except for arithmetic, as in JavaScript.
+                case DateValue date:
+                    return hint == PrimitiveHint.Number ? date.TimeValue : new StringValue(date.ToString());
+                case RegexValue regex:
+                    return new StringValue(regex.ToString());
+                case External.ObjectWrapper wrapper:
+                    return new StringValue(wrapper.Instance.ToString() ?? "");
+            }
+
+            if (value is ObjectValue or FunctionValue or ProxyValue && value[SymbolValue.ToPrimitive] is IFunction exotic)
+            {
+                IValue result = exotic.Call(value, new IValue[] { new StringValue(hint.ToString().ToLowerInvariant()) });
+                return PropertyAccess.IsObject(result)
+                    ? throw new ScriptException(new ErrorValue("TypeError", "Cannot convert object to primitive value"))
+                    : result;
+            }
+
+            foreach (string name in hint == PrimitiveHint.String ? new[] { "toString", "valueOf" } : new[] { "valueOf", "toString" })
+            {
+                if (Method(value, name) is not IFunction method) continue;
+                IValue result = method.Call(value, Array.Empty<IValue>());
+                if (!PropertyAccess.IsObject(result)) return result;
+            }
+
+            throw new ScriptException(new ErrorValue("TypeError", "Cannot convert object to primitive value"));
+        }
+
+        /// <summary>
+        /// The value's method called <paramref name="name"/>, or <c>Object.prototype</c>'s for values (Maps, errors,
+        /// promises and so on) that don't inherit from it themselves.
+        /// </summary>
+        private static IValue Method(IValue value, string name)
+        {
+            IValue method = value[new StringValue(name)];
+            return method is IFunction ? method : Realm.Current.ObjectPrototype.Get(new StringValue(name), value);
+        }
+    }
+}

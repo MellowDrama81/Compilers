@@ -1,0 +1,15 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mellow.Compilers\Mellow.Compilers.csproj" />
+    <InternalsVisibleTo Include="Mellow.EcmaScript.Test262" />
+    <InternalsVisibleTo Include="Mellow.EcmaScript.Tests" />
+  </ItemGroup>
+
+</Project>

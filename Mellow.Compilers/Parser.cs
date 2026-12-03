@@ -4,6 +4,7 @@ using Microsoft.VisualBasic;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -12,10 +13,22 @@ namespace Mellow.Compilers
     public static class Parser
     {
         public static T Parse<T>(string source) => Parser<T>.Parse(source);
+
+        public static T Parse<T>(string source, ParseOptions options) => Parser<T>.Parse(source, options);
     }
 
     public class Parser<T>
     {
+        private static readonly ITokenGrammar<T>? tokenGrammar = LoadTokenGrammar();
+
+        private static ITokenGrammar<T>? LoadTokenGrammar()
+        {
+            var attribute = typeof(T).GetCustomAttribute<TokenGrammarAttribute>();
+            if (attribute is null) return null;
+            return Activator.CreateInstance(attribute.Definition, nonPublic: true) as ITokenGrammar<T>
+                ?? throw new InvalidOperationException($"{attribute.Definition} must implement {typeof(ITokenGrammar<T>)}.");
+        }
+
         private int count = 0;
         private char previous = '\0';
         private int line = 1, column = 1;
@@ -98,8 +111,13 @@ namespace Mellow.Compilers
             return (T)parser.Read();
         }
 
-        public static T Parse(string source)
+        public static T Parse(string source) => Parse(source, null);
+
+        public static T Parse(string source, ParseOptions? options)
         {
+            if (tokenGrammar is not null) return tokenGrammar.Create(source, options).Parse();
+            if (options is not null)
+                throw new ArgumentException("This root does not define a token grammar.", nameof(options));
             Parser<T> parser = new Parser<T>();
             parser.Write(source);
             return parser.Read();

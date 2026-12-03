@@ -228,7 +228,10 @@ public static class TokenGrammarParser
                 ? [symbol]
                 : ParserHelpers.GetNonterminalImplementations(symbol);
             Rule[] rules = implementations
-                .SelectMany(ParserHelpers.GetNonterminalConstructors)
+                .SelectMany(type => type == symbol && symbol.IsDefined(typeof(TokenGrammarAttribute), inherit: false)
+                    ? type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                        .Where(ParserHelpers.IsNonterminal)
+                    : ParserHelpers.GetNonterminalConstructors(type))
                 .Select(constructor =>
                 {
                     int cost = constructor.GetCustomAttribute<NonterminalAttribute>()!.Cost;

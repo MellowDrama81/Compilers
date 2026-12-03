@@ -2,7 +2,7 @@ using Mellow.Compilers.Patterns;
 
 namespace Mellow.Compilers.Tests
 {
-    // A small calculator grammar, used to test the parser engine without Mellow.Script.
+    // A small calculator grammar, used to test the parser engine without Mellow.EcmaScript.
     [Ignore(typeof(WhitespacePattern))]
     public interface ICalcExpression { long Evaluate(); }
     public interface ICalcTerm : ICalcExpression { }

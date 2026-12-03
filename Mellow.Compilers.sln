@@ -7,11 +7,11 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mellow.Compilers.Cli", "Mel
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mellow.Compilers", "Mellow.Compilers\Mellow.Compilers.csproj", "{BA378F8A-A26F-43F4-9AB7-9FE05FE11827}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mellow.Script", "Mellow.Script\Mellow.Script.csproj", "{999F6117-150D-43CC-9694-8B883D8AC0A3}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mellow.EcmaScript", "Mellow.EcmaScript\Mellow.EcmaScript.csproj", "{999F6117-150D-43CC-9694-8B883D8AC0A3}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mellow.Compilers.Tests", "Mellow.Compilers.Tests\Mellow.Compilers.Tests.csproj", "{A646628C-17B3-4E03-98C3-2ED263F995C4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mellow.Script.Tests", "Mellow.Script.Tests\Mellow.Script.Tests.csproj", "{26A6CB52-E0A8-418A-B9DC-8B39551B253A}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mellow.EcmaScript.Tests", "Mellow.EcmaScript.Tests\Mellow.EcmaScript.Tests.csproj", "{26A6CB52-E0A8-418A-B9DC-8B39551B253A}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
