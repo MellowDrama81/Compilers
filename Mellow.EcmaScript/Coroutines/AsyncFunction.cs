@@ -10,7 +10,9 @@ namespace Mellow.EcmaScript.Coroutines
     internal sealed class AsyncFunction
     {
         private readonly IEnumerator<Suspension> steps;
-        private readonly Context scope;
+        private readonly Context? scope;
+        private readonly Slot<IValue>? completion;
+        private readonly Realm? realm;
         private readonly PromiseValue promise = new PromiseValue();
 
         private AsyncFunction(IBlock body, Context scope)
@@ -27,8 +29,23 @@ namespace Mellow.EcmaScript.Coroutines
             return function.promise;
         }
 
+        private AsyncFunction(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm)
+        {
+            this.completion = completion;
+            this.realm = realm;
+            steps = body.GetEnumerator();
+        }
+
+        internal static PromiseValue Start(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm)
+        {
+            AsyncFunction function = new AsyncFunction(body, completion, realm);
+            function.Step();
+            return function.promise;
+        }
+
         private void Step()
         {
+            using IDisposable? realmScope = realm?.Enter();
             bool more;
             try
             {
@@ -45,10 +62,10 @@ namespace Mellow.EcmaScript.Coroutines
             if (!more)
             {
                 steps.Dispose();
-                if (scope.Jump != Jump.None)
+                if (scope is { Jump: not Jump.None })
                     promise.Reject(new ErrorValue("Error", scope.UnhandledJumpMessage()));
                 else
-                    promise.Resolve(scope.Return ?? UndefinedValue.Instance);
+                    promise.Resolve(completion?.Value ?? scope?.Return ?? UndefinedValue.Instance);
                 return;
             }
 

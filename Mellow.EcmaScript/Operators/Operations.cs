@@ -1,5 +1,7 @@
 ﻿using Mellow.EcmaScript.Builtins;
 using Mellow.EcmaScript.Values;
+using Mellow.EcmaScript.Syntax;
+using System.Numerics;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -12,8 +14,8 @@ namespace Mellow.EcmaScript.Operators
     {
         public static IValue Negative(IValue value)
         {
+            value = ToNumeric(value);
             if (value is BigIntValue big) return new BigIntValue(-big.Value);
-            value = ToArithmetic(value);
             // -0 is a number of its own, as in JavaScript: 1 / -0 is -Infinity.
             return value is IntegerValue integer && integer.Value != 0
                 ? new IntegerValue(-integer.Value)
@@ -22,7 +24,11 @@ namespace Mellow.EcmaScript.Operators
 
         public static IValue Positive(IValue value) => ToArithmetic(value);
 
-        public static IValue BitwiseNot(IValue value) => value is BigIntValue big ? new BigIntValue(-big.Value - 1) : new IntegerValue(~ToInt32(value));
+        public static IValue BitwiseNot(IValue value)
+        {
+            value = ToNumeric(value);
+            return value is BigIntValue big ? new BigIntValue(-big.Value - 1) : new IntegerValue(~ToInt32(value));
+        }
 
         public static IValue LogicalNot(IValue value)
         {
@@ -43,14 +49,17 @@ namespace Mellow.EcmaScript.Operators
                 ?? Arithmetic(left, right, (a, b) => checked(a + b), (a, b) => a + b);
         }
 
-        public static IValue Subtract(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => a - b) ?? Arithmetic(left, right, (a, b) => checked(a - b), (a, b) => a - b);
+        public static IValue Subtract(IValue left, IValue right)
+        {
+            (left, right) = NumericOperands(left, right);
+            return BigIntOperations.Binary(left, right, (a, b) => a - b)
+                ?? Arithmetic(left, right, (a, b) => checked(a - b), (a, b) => a - b);
+        }
 
         public static IValue Multiply(IValue left, IValue right)
         {
+            (left, right) = NumericOperands(left, right);
             if (BigIntOperations.Binary(left, right, (a, b) => a * b) is IValue big) return big;
-            left = ToArithmetic(left);
-            right = ToArithmetic(right);
             // 0 times a negative number is -0, which only a number can hold.
             if (left is IntegerValue { Value: 0 } && right is IntegerValue { Value: < 0 }
                 || right is IntegerValue { Value: 0 } && left is IntegerValue { Value: < 0 })
@@ -65,10 +74,9 @@ namespace Mellow.EcmaScript.Operators
         /// </summary>
         public static IValue Divide(IValue left, IValue right)
         {
+            (left, right) = NumericOperands(left, right);
             // BigInt division truncates, as in JavaScript.
             if (BigIntOperations.Binary(left, right, BigIntOperations.Divide) is IValue big) return big;
-            left = ToArithmetic(left);
-            right = ToArithmetic(right);
 
             if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
             {
@@ -85,9 +93,8 @@ namespace Mellow.EcmaScript.Operators
         /// <summary>The remainder, with the sign of the left side, as in JavaScript. A remainder after dividing by zero is NaN.</summary>
         public static IValue Modulo(IValue left, IValue right)
         {
+            (left, right) = NumericOperands(left, right);
             if (BigIntOperations.Binary(left, right, BigIntOperations.Remainder) is IValue big) return big;
-            left = ToArithmetic(left);
-            right = ToArithmetic(right);
 
             if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
             {
@@ -104,35 +111,44 @@ namespace Mellow.EcmaScript.Operators
         // Shift counts are taken modulo 32.
 
         public static IValue BitwiseAnd(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => a & b) ?? new IntegerValue(ToInt32(left) & ToInt32(right));
+            Bitwise(left, right, (a, b) => a & b, (a, b) => a & b);
 
         public static IValue BitwiseOr(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => a | b) ?? new IntegerValue(ToInt32(left) | ToInt32(right));
+            Bitwise(left, right, (a, b) => a | b, (a, b) => a | b);
 
         public static IValue BitwiseXor(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => a ^ b) ?? new IntegerValue(ToInt32(left) ^ ToInt32(right));
+            Bitwise(left, right, (a, b) => a ^ b, (a, b) => a ^ b);
 
         public static IValue ShiftLeft(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => BigIntOperations.Shift(a, b, left: true)) ?? new IntegerValue(ToInt32(left) << (ToInt32(right) & 31));
+            Bitwise(left, right, (a, b) => BigIntOperations.Shift(a, b, left: true), (a, b) => a << b);
 
         public static IValue ShiftRight(IValue left, IValue right) =>
-            BigIntOperations.Binary(left, right, (a, b) => BigIntOperations.Shift(a, b, left: false)) ?? new IntegerValue(ToInt32(left) >> (ToInt32(right) & 31));
+            Bitwise(left, right, (a, b) => BigIntOperations.Shift(a, b, left: false), (a, b) => a >> b);
+
+        private static IValue Bitwise(IValue left, IValue right, Func<BigInteger, BigInteger, BigInteger> bigints,
+            Func<int, int, int> numbers)
+        {
+            (left, right) = NumericOperands(left, right);
+            return BigIntOperations.Binary(left, right, bigints) ?? new IntegerValue(numbers(ToInt32(left), ToInt32(right)));
+        }
 
         /// <summary>
         /// <c>&gt;&gt;&gt;</c>: like <c>&gt;&gt;</c>, but the left side is read as unsigned, so the result is never negative:
         /// <c>-1 &gt;&gt;&gt; 0</c> is <c>4294967295</c>.
         /// </summary>
-        public static IValue UnsignedShiftRight(IValue left, IValue right) => left is BigIntValue || right is BigIntValue
-            ? throw new ScriptException(new ErrorValue("TypeError", "BigInts have no unsigned right shift, use >> instead"))
-            :
-            new IntegerValue((uint)ToInt32(left) >> (ToInt32(right) & 31));
+        public static IValue UnsignedShiftRight(IValue left, IValue right)
+        {
+            (left, right) = NumericOperands(left, right);
+            if (left is BigIntValue || right is BigIntValue)
+                throw new ScriptException(new ErrorValue("TypeError", "BigInts have no unsigned right shift, use >> instead"));
+            return new IntegerValue((uint)ToInt32(left) >> (ToInt32(right) & 31));
+        }
 
         /// <summary><c>**</c> and <c>Math.pow</c>. Integer powers stay integers unless they overflow or the exponent is negative.</summary>
         public static IValue Power(IValue baseValue, IValue exponent)
         {
+            (baseValue, exponent) = NumericOperands(baseValue, exponent);
             if (BigIntOperations.Binary(baseValue, exponent, BigIntOperations.Power) is IValue big) return big;
-            baseValue = ToArithmetic(baseValue);
-            exponent = ToArithmetic(exponent);
 
             if (baseValue is IntegerValue integerBase && exponent is IntegerValue integerExponent && integerExponent.Value >= 0)
             {
@@ -152,7 +168,8 @@ namespace Mellow.EcmaScript.Operators
                 }
             }
 
-            return new NumberValue(Math.Pow(baseValue.AsDouble(), exponent.AsDouble()));
+            double @base = baseValue.AsDouble(), power = exponent.AsDouble();
+            return new NumberValue(double.IsInfinity(power) && Math.Abs(@base) == 1 ? double.NaN : Math.Pow(@base, power));
         }
 
         /// <summary>What <c>typeof</c> gives for a value.</summary>
@@ -182,13 +199,32 @@ namespace Mellow.EcmaScript.Operators
 
             if (obj is ListValue list)
             {
-                if (key is StringValue text && long.TryParse(text.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long parsed))
-                    key = new IntegerValue(parsed);
-                if (key is IntegerValue index) return index.Value >= 0 && index.Value < list.Length;
+                if (list.IsExotic)
+                    return list.GetOwnDescriptor(key) is not null ||
+                        PropertyAccess.IsObject(list.ArrayPrototype) && In(key, list.ArrayPrototype);
+                if (PropertyAccess.IndexedKey(list, key) is IntegerValue index)
+                    return list.HasIndex(index.Value) || In(ObjectOperations.ToPropertyKey(index), Realm.Current.ArrayPrototype);
             }
 
             for (IValue current = obj; ;)
             {
+                if (Realm.Current.IsStandards)
+                {
+                    if (current is ProxyValue nested) return nested.Has(key);
+                    if (current is ListValue { IsExotic: true } array)
+                    {
+                        if (array.GetOwnDescriptor(key) is not null) return true;
+                        current = array.ArrayPrototype;
+                        continue;
+                    }
+                    if (current is TypedArrayValue { IsExotic: true } typed) return typed.HasProperty(key);
+                    if (ObjectOperations.Store(current) is ObjectValue store)
+                    {
+                        if (store.HasOwn(key)) return true;
+                        current = store.Prototype;
+                        continue;
+                    }
+                }
                 switch (current)
                 {
                     case ObjectValue owner:
@@ -211,8 +247,12 @@ namespace Mellow.EcmaScript.Operators
         public static bool InstanceOf(IValue value, IValue type)
         {
             // A class or object can decide for itself with a [Symbol.hasInstance] method.
-            if (type is ObjectValue or FunctionValue && type[SymbolValue.HasInstance] is IFunction custom)
-                return custom.Call(type, new[] { value }).AsBool();
+            if (PropertyAccess.IsObject(type))
+            {
+                IValue method = type[SymbolValue.HasInstance];
+                if (method is IFunction custom) return custom.Call(type, new[] { value }).AsBool();
+                if (!IsNullish(method)) throw new ScriptException(new ErrorValue("TypeError", "Symbol.hasInstance is not callable"));
+            }
 
             switch (type)
             {
@@ -220,13 +260,15 @@ namespace Mellow.EcmaScript.Operators
                     return native.InstanceTest?.Invoke(value) ?? false;
                 case BoundFunction bound:
                     return InstanceOf(value, bound.Target);
-                case FunctionValue function:
-                    if (function.PrototypeObject is not ObjectValue prototype)
-                        throw new ScriptException(new ErrorValue("TypeError", $"{function.Describe()} has no prototype, so it can't be used with instanceof"));
-                    for (IValue current = PropertyAccess.PrototypeOf(value); current is ObjectValue owner; current = owner.Prototype)
-                        if (ReferenceEquals(owner, prototype)) return true;
-                    return false;
-                case IFunction:
+                case IFunction function:
+                    if (!PropertyAccess.IsObject(value)) return false;
+                    IValue prototype = function[new StringValue("prototype")];
+                    if (!PropertyAccess.IsObject(prototype))
+                        throw new ScriptException(new ErrorValue("TypeError", function is FunctionValue legacy
+                            ? $"{legacy.Describe()} has no prototype, so it can't be used with instanceof"
+                            : "Function has a non-object prototype in instanceof"));
+                    for (IValue current = PropertyAccess.PrototypeOf(value); PropertyAccess.IsObject(current); current = PropertyAccess.PrototypeOf(current))
+                        if (ReferenceEquals(current, prototype)) return true;
                     return false;
                 default:
                     throw new ScriptException(new ErrorValue("TypeError", $"Right-hand side of 'instanceof' is not callable: {ValueFormatter.FormatNested(type)}"));
@@ -243,14 +285,19 @@ namespace Mellow.EcmaScript.Operators
             switch (obj)
             {
                 case ProxyValue proxy:
-                    return proxy.Delete(key);
+                    if (proxy.Delete(key)) return true;
+                    if (Realm.Current.IsStandards) return false;
+                    throw new ScriptException(new ErrorValue("TypeError", $"'deleteProperty' on proxy: trap returned false for '{key}'"));
                 case NullValue or UndefinedValue:
                     throw new ScriptException(new ErrorValue("TypeError", $"Cannot convert {obj} to object"));
                 // Removed directly, so a getter or setter goes too, rather than the setter being called.
                 case IPropertyHolder holder:
                     holder.DeleteOwn(key);
                     return true;
+                case ListValue { IsExotic: true } exotic:
+                    return exotic.TryDelete(key);
                 case ListValue list when key is IntegerValue index:
+                    if (Realm.Current.IsStandards) return list.DeleteIndex(index.Value);
                     if (index.Value >= 0 && index.Value < list.Length)
                     {
                         list.CheckChange(adds: false, removes: true, writes: true);
@@ -286,9 +333,7 @@ namespace Mellow.EcmaScript.Operators
 
         public static IValue GreaterThanOrEqual(IValue left, IValue right) => BooleanValue.From(Compare(left, right) >= 0);
 
-        private static bool IsNumeric(IValue value) => value is IntegerValue || value is NumberValue;
-
-        private enum Kind { Number, String, Boolean, Null, Undefined, Object, BigInt }
+        private enum Kind { Number, String, Boolean, Null, Undefined, Object, BigInt, Symbol }
 
         // Characters behave as one-character strings, so "abc"[0] == "a".
         private static IValue Normalise(IValue value) => value is CharacterValue character ? new StringValue(character.Value.ToString()) : value;
@@ -301,6 +346,7 @@ namespace Mellow.EcmaScript.Operators
             NullValue => Kind.Null,
             UndefinedValue => Kind.Undefined,
             BigIntValue => Kind.BigInt,
+            SymbolValue => Kind.Symbol,
             _ => Kind.Object,
         };
 
@@ -350,13 +396,8 @@ namespace Mellow.EcmaScript.Operators
         /// </summary>
         internal static bool LooselyEquals(IValue left, IValue right)
         {
-            // A symbol only equals itself, and isn't converted to compare with anything else.
-            if (left is SymbolValue || right is SymbolValue) return ReferenceEquals(left, right);
-
             left = Normalise(left);
             right = Normalise(right);
-            if (left is BigIntValue bigLeft && right is not (ObjectValue or ListValue)) return BigIntOperations.LooselyEquals(bigLeft, right);
-            if (right is BigIntValue bigRight && left is not (ObjectValue or ListValue)) return BigIntOperations.LooselyEquals(bigRight, left);
             Kind leftKind = KindOf(left), rightKind = KindOf(right);
 
             if (leftKind == rightKind) return StrictlyEquals(left, right);
@@ -370,13 +411,15 @@ namespace Mellow.EcmaScript.Operators
             if (leftKind == Kind.Number && rightKind == Kind.String) return StrictlyEquals(left, ToArithmetic(right));
             if (leftKind == Kind.String && rightKind == Kind.Number) return StrictlyEquals(ToArithmetic(left), right);
 
-            if (leftKind == Kind.Object && rightKind is Kind.Number or Kind.String) return LooselyEquals(Conversions.ToPrimitive(left, PrimitiveHint.Default), right);
-            if (rightKind == Kind.Object && leftKind is Kind.Number or Kind.String) return LooselyEquals(left, Conversions.ToPrimitive(right, PrimitiveHint.Default));
+            if (leftKind == Kind.Object) return LooselyEquals(Conversions.ToPrimitive(left, PrimitiveHint.Default), right);
+            if (rightKind == Kind.Object) return LooselyEquals(left, Conversions.ToPrimitive(right, PrimitiveHint.Default));
+            if (left is BigIntValue bigLeft) return BigIntOperations.LooselyEquals(bigLeft, right);
+            if (right is BigIntValue bigRight) return BigIntOperations.LooselyEquals(bigRight, left);
 
             return false;
         }
 
-        internal static int Compare(IValue left, IValue right)
+        private static int? Compare(IValue left, IValue right)
         {
             // Objects become primitives first, numbers if they can: an object with valueOf compares by it.
             left = Conversions.ToPrimitive(left, PrimitiveHint.Number);
@@ -385,23 +428,17 @@ namespace Mellow.EcmaScript.Operators
             // Characters compare as one-character strings, so 'a' < "b", as they do for ==.
             left = Normalise(left);
             right = Normalise(right);
-            left = ToNumeric(left);
-            right = ToNumeric(right);
-
-            if (left is BigIntValue || right is BigIntValue)
-                return BigIntOperations.Compare(left, right) ?? 1;
-
-            if (left is IntegerValue integerLeft && right is IntegerValue integerRight)
-                return integerLeft.Value.CompareTo(integerRight.Value);
-
-            if (IsNumeric(left) && IsNumeric(right))
-                return left.AsDouble().CompareTo(right.AsDouble());
-
             if (left is StringValue stringLeft && right is StringValue stringRight)
                 return string.CompareOrdinal(stringLeft.Value, stringRight.Value);
 
-
-            throw new Exception($"Cannot compare {left} and {right}");
+            if (left is BigIntValue && right is StringValue rightText)
+                return BigIntConstructor.Parse(rightText.Value) is BigInteger parsed ? BigIntOperations.Compare(left, new BigIntValue(parsed)) : null;
+            if (right is BigIntValue && left is StringValue leftText)
+                return BigIntConstructor.Parse(leftText.Value) is BigInteger parsed ? BigIntOperations.Compare(new BigIntValue(parsed), right) : null;
+            (left, right) = NumericOperands(left, right);
+            if (left is BigIntValue || right is BigIntValue) return BigIntOperations.Compare(left, right);
+            double x = left.AsDouble(), y = right.AsDouble();
+            return double.IsNaN(x) || double.IsNaN(y) ? null : x.CompareTo(y);
         }
 
         /// <summary>
@@ -477,7 +514,7 @@ namespace Mellow.EcmaScript.Operators
             value >= -MaxExactInteger && value <= MaxExactInteger ? new IntegerValue(value) : new NumberValue(value);
 
         private static readonly System.Text.RegularExpressions.Regex decimalText = new System.Text.RegularExpressions.Regex(
-            @"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            @"\A[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         /// <summary>
         /// Parses text as JavaScript's StringToNumber does: surrounding whitespace is ignored, empty text is 0, and
@@ -485,7 +522,7 @@ namespace Mellow.EcmaScript.Operators
         /// </summary>
         internal static double StringToNumber(string text)
         {
-            text = text.Trim();
+            text = TrimNumericText(text);
             if (text.Length == 0) return 0;
 
             switch (text)
@@ -496,9 +533,7 @@ namespace Mellow.EcmaScript.Operators
 
             if (text.Length > 2 && text[0] == '0' && "xXoObB".IndexOf(text[1]) >= 0)
             {
-                int radix = char.ToLowerInvariant(text[1]) switch { 'x' => 16, 'o' => 8, _ => 2 };
-                try { return Convert.ToInt64(text[2..], radix); }
-                catch (Exception exception) when (exception is FormatException or ArgumentException or OverflowException) { return double.NaN; }
+                return BigIntConstructor.Parse(text) is BigInteger integer ? (double)integer : double.NaN;
             }
 
             return decimalText.IsMatch(text)
@@ -506,11 +541,22 @@ namespace Mellow.EcmaScript.Operators
                 : double.NaN;
         }
 
-        /// <summary>
-        /// A date as its time value (milliseconds since 1970, or NaN), as JavaScript converts dates for arithmetic and
-        /// comparison. Other values are returned unchanged.
-        /// </summary>
-        internal static IValue ToNumeric(IValue value) => value is DateValue date ? date.TimeValue : value;
+        internal static string TrimNumericText(string text)
+        {
+            bool IsSpace(char character) => EcmaLexicalReader.IsWhiteSpace(character) || SourceText.IsLineTerminator(character);
+            int start = 0, end = text.Length;
+            while (start < end && IsSpace(text[start])) start++;
+            while (end > start && IsSpace(text[end - 1])) end--;
+            return text[start..end];
+        }
+
+        internal static IValue ToNumeric(IValue value)
+        {
+            IValue primitive = Conversions.ToPrimitive(value, PrimitiveHint.Number);
+            return primitive is BigIntValue ? primitive : ToArithmetic(primitive);
+        }
+
+        private static (IValue Left, IValue Right) NumericOperands(IValue left, IValue right) => (ToNumeric(left), ToNumeric(right));
 
         public static long AsLong(this IValue value)
         {
@@ -547,7 +593,8 @@ namespace Mellow.EcmaScript.Operators
             if (value is NullValue nullValue)
                 return 0;
 
-            return ToArithmetic(value) is IntegerValue integer ? integer.Value : ((NumberValue)ToArithmetic(value)).Value;
+            IValue number = ToArithmetic(value);
+            return number is IntegerValue integer ? integer.Value : ((NumberValue)number).Value;
         }
 
         public static bool AsBool(this IValue value)

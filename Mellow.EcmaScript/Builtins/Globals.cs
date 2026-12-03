@@ -85,6 +85,14 @@ namespace Mellow.EcmaScript.Builtins
 
         public static IEnumerable<string> Names => globals.Keys;
 
+        internal static bool IsNativeConstructor(NativeFunction function) =>
+            ReferenceEquals(Get(function.Name), function) && function.Name is
+                "Object" or "Number" or "String" or "Boolean" or "Array" or "Date" or "RegExp" or
+                "Map" or "Set" or "WeakMap" or "WeakSet" or "WeakRef" or "FinalizationRegistry" or
+                "ArrayBuffer" or "DataView" or "Int8Array" or "Uint8Array" or "Uint8ClampedArray" or
+                "Int16Array" or "Uint16Array" or "Int32Array" or "Uint32Array" or "Float32Array" or
+                "Float64Array" or "BigInt64Array" or "BigUint64Array";
+
         private static NativeFunction ErrorConstructor(string name) => new ErrorConstructor(name);
 
         private static NativeFunction Function(string name, Func<IReadOnlyList<IValue>, IValue> implementation) =>
@@ -92,6 +100,9 @@ namespace Mellow.EcmaScript.Builtins
 
         private static KeyValuePair<string, IValue> Member(string name, Func<IReadOnlyList<IValue>, IValue> implementation) =>
             new KeyValuePair<string, IValue>(name, Function(name, implementation));
+
+        private static KeyValuePair<string, IValue> Member(string name, int arity, Func<IReadOnlyList<IValue>, IValue> implementation) =>
+            new(name, new NativeFunction(name, (_, args) => implementation(args)) { Arity = arity });
 
         private static KeyValuePair<string, IValue> Constant(string name, IValue value) => new KeyValuePair<string, IValue>(name, value);
 
@@ -104,7 +115,11 @@ namespace Mellow.EcmaScript.Builtins
         private static NativeFunction CreateString() => new NativeFunction(
             "String",
             (thisValue, args) => new StringValue(args.Count == 0 ? "" : args[0] is SymbolValue symbol ? symbol.ToString() : args[0].AsString()),
-            new[] { Member("raw", StringRaw) }.Concat(AddedString())) { PrototypeObject = () => Realm.Current.StringPrototype };
+            new[] { Member("raw", StringRaw) }.Concat(AddedString()))
+            {
+                PrototypeObject = () => Realm.Current.StringPrototype,
+                InstanceTest = value => value is PrimitiveObject { Value: StringValue },
+            };
 
         /// <summary>
         /// <c>String.raw`a\n${x}`</c> gives <c>a\n</c> and the value of <c>x</c>, with the backslash kept. As in
@@ -199,16 +214,13 @@ namespace Mellow.EcmaScript.Builtins
 
         private static IValue Extreme(IReadOnlyList<IValue> args, bool preferLower)
         {
-            if (args.Count == 0) return new NumberValue(preferLower ? double.PositiveInfinity : double.NegativeInfinity);
-
-            IValue best = args[0];
-            foreach (IValue candidate in args.Skip(1))
+            double best = preferLower ? double.PositiveInfinity : double.NegativeInfinity;
+            foreach (IValue argument in args)
             {
-                if (double.IsNaN(candidate.AsDouble())) return candidate;
-                int comparison = Operations.Compare(candidate, best);
-                if (preferLower ? comparison < 0 : comparison > 0) best = candidate;
+                double candidate = argument.AsDouble();
+                best = preferLower ? Math.Min(best, candidate) : Math.Max(best, candidate);
             }
-            return best;
+            return Operations.FromDouble(best);
         }
 
         #endregion
@@ -219,9 +231,12 @@ namespace Mellow.EcmaScript.Builtins
         /// <c>Number(value)</c> converts a value to a number as <c>+value</c> does, except that a BigInt is allowed;
         /// <c>Number()</c> is 0. Its members are the number helpers, and <c>Number.prototype</c> has the methods.
         /// </summary>
-        private static NativeFunction CreateNumber() => new NativeFunction("Number", (thisValue, args) => args.Count == 0
-            ? new IntegerValue(0)
-            : args[0] is BigIntValue big ? NumberFromBigInt(big) : Operations.Positive(args[0]), new[]
+        private static NativeFunction CreateNumber() => new NativeFunction("Number", (thisValue, args) =>
+        {
+            if (args.Count == 0) return new IntegerValue(0);
+            IValue value = Operations.ToNumeric(args[0]);
+            return value is BigIntValue big ? NumberFromBigInt(big) : value;
+        }, new[]
         {
             Member("isInteger", args => BooleanValue.From(Arguments.Get(args, 0) switch
             {
@@ -246,7 +261,11 @@ namespace Mellow.EcmaScript.Builtins
             Constant("NaN", new NumberValue(double.NaN)),
             Constant("POSITIVE_INFINITY", new NumberValue(double.PositiveInfinity)),
             Constant("NEGATIVE_INFINITY", new NumberValue(double.NegativeInfinity)),
-        }.Concat(AddedNumber())) { PrototypeObject = () => Realm.Current.NumberPrototype };
+        }.Concat(AddedNumber()))
+        {
+            PrototypeObject = () => Realm.Current.NumberPrototype,
+            InstanceTest = value => value is PrimitiveObject { Value: IntegerValue or NumberValue },
+        };
 
         /// <summary>
         /// <c>parseInt(text, radix?)</c>: reads an optional sign and as many digits as are valid in the radix, ignoring
@@ -333,19 +352,28 @@ namespace Mellow.EcmaScript.Builtins
         /// are the object helpers, and <c>Object.prototype</c> is what every object inherits.
         /// </summary>
         private static NativeFunction CreateObject() => new NativeFunction("Object", (thisValue, args) =>
-            Arguments.Get(args, 0) is NullValue or UndefinedValue ? Realm.NewObject() : Arguments.Get(args, 0), new[]
+        {
+            IValue value = Arguments.Get(args, 0);
+            if (Operations.IsNullish(value)) return Realm.NewObject();
+            return Realm.Current.IsStandards ? Conversions.ToObject(value) : value;
+        }, new[]
         {
             // As in JavaScript, these leave out symbol keys: see getOwnPropertySymbols.
-            Member("keys", args => new ListValue(OwnProperties(args, "keys").Where(NotSymbol).Select(property => property.Key).ToArray())),
-            Member("values", args => new ListValue(OwnProperties(args, "values").Where(NotSymbol).Select(property => property.Value).ToArray())),
-            Member("entries", args => new ListValue(OwnProperties(args, "entries").Where(NotSymbol)
+            Member("keys", 1, args => new ListValue(Realm.Current.IsStandards
+                ? ObjectOperations.EnumerableOwnKeys(Conversions.ToObject(Arguments.Get(args, 0)), stringsOnly: true)
+                : OwnProperties(args, "keys").Where(NotSymbol).Select(property => property.Key))),
+            Member("values", 1, args => new ListValue(OwnProperties(args, "values").Where(NotSymbol).Select(property => property.Value).ToArray())),
+            Member("entries", 1, args => new ListValue(OwnProperties(args, "entries").Where(NotSymbol)
                 .Select(property => (IValue)new ListValue(new[] { property.Key, property.Value })).ToArray())),
-            Member("getOwnPropertySymbols", args => new ListValue(Arguments.Get(args, 0) switch
+            Member("getOwnPropertySymbols", 1, args => new ListValue(Realm.Current.IsStandards
+                ? Reflection.OwnKeys(Conversions.ToObject(Arguments.Get(args, 0)), includeHidden: true).Where(key => key is SymbolValue)
+                : Arguments.Get(args, 0) switch
             {
+                ListValue { IsExotic: true } list => list.ArrayOwnKeys(includeHidden: true).OfType<SymbolValue>().ToArray<IValue>(),
                 ObjectValue obj => obj.AllOwnKeys.Select(key => key.Key).OfType<SymbolValue>().ToArray<IValue>(),
                 _ => Array.Empty<IValue>(),
             })),
-            Member("fromEntries", args =>
+            Member("fromEntries", 1, args =>
             {
                 ObjectValue result = Realm.NewObject();
                 if (Arguments.Get(args, 0) is MapValue map)
@@ -361,8 +389,21 @@ namespace Mellow.EcmaScript.Builtins
                 }
                 return result;
             }),
-            Member("assign", args =>
+            Member("assign", 2, args =>
             {
+                if (Realm.Current.IsStandards)
+                {
+                    IValue destination = Conversions.ToObject(Arguments.Get(args, 0));
+                    foreach (IValue value in args.Skip(1))
+                    {
+                        if (Operations.IsNullish(value)) continue;
+                        IValue source = Conversions.ToObject(value);
+                        foreach (IValue key in ObjectOperations.EnumerableOwnKeys(source))
+                            if (!ObjectOperations.Set(destination, key, PropertyAccess.Get(source, key, source), destination))
+                                throw new ScriptException(new ErrorValue("TypeError", $"Cannot assign property '{key}'"));
+                    }
+                    return destination;
+                }
                 if (Arguments.Get(args, 0) is not ObjectValue target) throw new Exception("Object.assign expects an object to copy into");
                 foreach (IValue source in args.Skip(1))
                 {
@@ -372,32 +413,49 @@ namespace Mellow.EcmaScript.Builtins
                 }
                 return target;
             }),
-            Member("hasOwn", args => BooleanValue.From(Arguments.Get(args, 0) switch
+            Member("hasOwn", 2, args => BooleanValue.From(Realm.Current.IsStandards
+                ? PrototypeMethods.HasOwn(Conversions.ToObject(Arguments.Get(args, 0)), ObjectOperations.ToPropertyKey(Arguments.Get(args, 1)))
+                : Arguments.Get(args, 0) switch
             {
                 ObjectValue value => value.HasOwn(Arguments.Get(args, 1)),
                 ErrorValue error => error.HasOwn(Arguments.Get(args, 1)),
                 _ => false,
             })),
             // Object.create(proto) makes an empty object whose prototype is proto (or none, for null).
-            Member("create", args => Arguments.Get(args, 0) switch
+            Member("create", 2, args =>
             {
-                NullValue => new ObjectValue(UndefinedValue.Instance),
-                ObjectValue prototype => new ObjectValue(prototype),
-                IValue other => throw new ScriptException(new ErrorValue("TypeError", $"Object prototype may only be an Object or null: {ValueFormatter.FormatNested(other)}")),
+                IValue prototype = Arguments.Get(args, 0);
+                if (prototype is not NullValue && !PropertyAccess.IsObject(prototype))
+                    throw new ScriptException(new ErrorValue("TypeError", $"Object prototype may only be an Object or null: {ValueFormatter.FormatNested(prototype)}"));
+                ObjectValue result = new(prototype is NullValue ? UndefinedValue.Instance : prototype);
+                IValue properties = Arguments.Get(args, 1);
+                return Realm.Current.IsStandards && properties is not UndefinedValue
+                    ? ObjectOperations.DefineProperties(result, properties) : result;
             }),
-            Member("getPrototypeOf", args =>
+            Member("getPrototypeOf", 1, args =>
             {
-                IValue prototype = PropertyAccess.PrototypeOf(Arguments.Get(args, 0));
+                IValue argument = Arguments.Get(args, 0);
+                IValue prototype = PropertyAccess.PrototypeOf(Realm.Current.IsStandards ? Conversions.ToObject(argument) : argument);
                 return prototype is UndefinedValue ? NullValue.Instance : prototype;
             }),
-        }.Concat(AddedObject())) { PrototypeObject = () => Realm.Current.ObjectPrototype, InstanceTest = IsObjectInstance };
+        }.Concat(AddedObject())) { PrototypeObject = () => Realm.Current.ObjectPrototype, InstanceTest = IsObjectInstance, Arity = 1 };
 
         private static bool NotSymbol(KeyValuePair<IValue, IValue> property) => property.Key is not SymbolValue;
 
-        private static IEnumerable<KeyValuePair<IValue, IValue>> OwnProperties(IReadOnlyList<IValue> args, string method) =>
-            Arguments.Get(args, 0) switch
+        private static IEnumerable<KeyValuePair<IValue, IValue>> OwnProperties(IReadOnlyList<IValue> args, string method)
+        {
+            IValue argument = Arguments.Get(args, 0);
+            if (Realm.Current.IsStandards)
+            {
+                IValue value = Conversions.ToObject(argument);
+                return ObjectOperations.EnumerableOwnKeys(value, stringsOnly: true)
+                    .Select(key => new KeyValuePair<IValue, IValue>(key, PropertyAccess.Get(value, key, value)));
+            }
+            return argument switch
             {
                 ObjectValue value => value.OwnProperties.ToArray(),
+                ListValue { IsExotic: true } value => value.ArrayOwnKeys(includeHidden: false).Select(key =>
+                    new KeyValuePair<IValue, IValue>(key, value[key])).ToArray(),
                 // As in JavaScript, an error's name, message and cause aren't enumerable.
                 ErrorValue error => error.OwnProperties.ToArray(),
                 ModuleNamespaceValue module => module.OwnProperties.ToArray(),
@@ -411,6 +469,7 @@ namespace Mellow.EcmaScript.Builtins
                     .Select(i => new KeyValuePair<IValue, IValue>(new StringValue(i.ToString(CultureInfo.InvariantCulture)), typed.GetElement(i))).ToArray(),
                 _ => throw new Exception($"Object.{method} expects an object"),
             };
+        }
 
         #endregion
     }

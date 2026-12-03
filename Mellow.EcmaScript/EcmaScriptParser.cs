@@ -42,6 +42,8 @@ public sealed class EcmaSyntaxTree
 
     public TokenParseNode Root { get; }
 
+    internal string Text => source.Text;
+
     /// <summary>The span of the entire source, including leading and trailing trivia.</summary>
     public SourceSpan Span => source.Span(0, source.Text.Length);
 

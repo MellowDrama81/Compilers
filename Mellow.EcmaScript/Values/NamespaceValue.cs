@@ -1,8 +1,8 @@
 namespace Mellow.EcmaScript.Values
 {
     /// <summary>
-    /// A read-only collection of built-in functions and constants, such as <c>Math</c>. Scripts can read its members
-    /// (<c>Math.PI</c>, <c>Math.max(1, 2)</c>) but not change them, since it's shared by every script.
+    /// A collection of built-in functions and constants, such as <c>Math</c>. The compatibility API exposes
+    /// shared read-only members. The standards runtime supplies a property store per realm.
     /// </summary>
     public class NamespaceValue : IValue
     {
@@ -18,10 +18,26 @@ namespace Mellow.EcmaScript.Values
 
         public IEnumerable<string> MemberNames => members.Keys;
 
+        internal ObjectValue CreateProperties(Realm realm)
+        {
+            ObjectValue result = new(realm.ObjectPrototype);
+            foreach ((string name, IValue value) in members)
+                result.DefineDataProperty(new StringValue(name), value, writable: value is IFunction,
+                    enumerable: false, configurable: value is IFunction);
+            result.DefineDataProperty(SymbolValue.ToStringTag, new StringValue(Name), false, false, true);
+            return result;
+        }
+
         public IValue this[IValue key]
         {
-            get => key is StringValue name && members.TryGetValue(name.Value, out IValue? member) ? member : UndefinedValue.Instance;
-            set => throw new Exception($"{Name} is read-only");
+            get => Realm.Current.IsStandards ? Realm.Current.NamespaceProperties(this).Get(key, this)
+                : key is StringValue name && members.TryGetValue(name.Value, out IValue? member) ? member : UndefinedValue.Instance;
+            set
+            {
+                if (!Realm.Current.IsStandards) throw new Exception($"{Name} is read-only");
+                if (!Realm.Current.NamespaceProperties(this).TrySet(key, value, this))
+                    throw new ScriptException(new ErrorValue("TypeError", $"Cannot assign property '{key}'"));
+            }
         }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);

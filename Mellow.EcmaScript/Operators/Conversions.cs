@@ -16,6 +16,34 @@ namespace Mellow.EcmaScript.Operators
     /// <summary>Turning objects into primitives, as JavaScript's ToPrimitive does.</summary>
     public static class Conversions
     {
+        internal static IValue ToObject(IValue value, IValue? customPrototype = null)
+        {
+            if (PropertyAccess.IsObject(value)) return value;
+            if (Operations.IsNullish(value))
+                throw new ScriptException(new ErrorValue("TypeError", "Cannot convert null or undefined to object"));
+            if (value is CharacterValue character) value = new StringValue(character.Value.ToString());
+            IValue prototype = customPrototype ?? (value switch
+            {
+                StringValue => Realm.Current.StringPrototype,
+                BooleanValue => Realm.Current.BooleanPrototype,
+                IntegerValue or NumberValue => Realm.Current.NumberPrototype,
+                SymbolValue => Realm.Current.SymbolPrototype,
+                BigIntValue => Realm.Current.BigIntPrototype,
+                _ => Realm.Current.ObjectPrototype,
+            });
+            PrimitiveObject result = new(prototype, value);
+            if (value is StringValue text)
+            {
+                result.DefineDataProperty(new StringValue("length"), new IntegerValue(text.Value.Length), false, false, false);
+                for (int index = 0; index < text.Value.Length; index++)
+                {
+                    StringValue key = new(index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    result.DefineDataProperty(key, new StringValue(text.Value[index].ToString()), false, true, false);
+                }
+            }
+            return result;
+        }
+
         /// <summary>
         /// A primitive for <paramref name="value"/>: the value itself if it's already one; otherwise what the object's
         /// <c>[Symbol.toPrimitive](hint)</c> method gives, or else its <c>valueOf()</c> or <c>toString()</c>, whichever
@@ -38,8 +66,11 @@ namespace Mellow.EcmaScript.Operators
                     return new StringValue(wrapper.Instance.ToString() ?? "");
             }
 
-            if (value is ObjectValue or FunctionValue or ProxyValue && value[SymbolValue.ToPrimitive] is IFunction exotic)
+            IValue exoticMethod = value[SymbolValue.ToPrimitive];
+            if (!Operations.IsNullish(exoticMethod))
             {
+                if (exoticMethod is not IFunction exotic)
+                    throw new ScriptException(new ErrorValue("TypeError", "Symbol.toPrimitive must be callable"));
                 IValue result = exotic.Call(value, new IValue[] { new StringValue(hint.ToString().ToLowerInvariant()) });
                 return PropertyAccess.IsObject(result)
                     ? throw new ScriptException(new ErrorValue("TypeError", "Cannot convert object to primitive value"))
@@ -63,7 +94,8 @@ namespace Mellow.EcmaScript.Operators
         private static IValue Method(IValue value, string name)
         {
             IValue method = value[new StringValue(name)];
-            return method is IFunction ? method : Realm.Current.ObjectPrototype.Get(new StringValue(name), value);
+            return method is IFunction || Realm.Current.IsStandards && value is (ObjectValue or FunctionValue or ProxyValue)
+                ? method : Realm.Current.ObjectPrototype.Get(new StringValue(name), value);
         }
     }
 }

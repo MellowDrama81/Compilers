@@ -22,10 +22,11 @@ namespace Mellow.EcmaScript.Builtins
         /// <summary>
         /// <c>Date()</c> is now; <c>Date(milliseconds)</c>, <c>Date(text)</c> or <c>Date(otherDate)</c> a given time;
         /// <c>Date(year, monthIndex, day?, hours?, minutes?, seconds?, ms?)</c> a local date (years 0-99 mean 1900-1999).
-        /// Calling <c>Date</c> creates a date, with or without <c>new</c>; in JavaScript, calling it without <c>new</c>
-        /// returns a string instead.
+        /// In standards mode, calling <c>Date</c> as a function returns the current time as a string.
         /// </summary>
-        internal static NativeFunction Constructor { get; } = new NativeFunction("Date", (thisValue, args) =>
+        internal static NativeFunction Constructor { get; } = new DateConstructor();
+
+        private static DateValue CreateDate(IReadOnlyList<IValue> args)
         {
             if (args.Count == 0) return DateValue.Now();
             if (args.Count == 1)
@@ -38,13 +39,32 @@ namespace Mellow.EcmaScript.Builtins
                 };
             }
             return new DateValue(DateValue.FromLocal(FromComponents(args)));
-        },
-        new[]
+        }
+
+        private sealed class DateConstructor : NativeFunction, IConstructor
         {
-            Member("now", args => new IntegerValue(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())),
-            Member("parse", args => TimeResult(DateValue.Parse(Arguments.Text(args, 0, "")))),
-            Member("UTC", args => TimeResult(DateValue.TimeClip(FromComponents(args)))),
-        }) { InstanceTest = value => value is DateValue };
+            public DateConstructor() : base("Date", (_, args) =>
+                Realm.Current.IsStandards ? new StringValue(DateValue.Now().ToString()) : CreateDate(args),
+                new[]
+                {
+                    Member("now", args => new IntegerValue(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())),
+                    Member("parse", args => TimeResult(DateValue.Parse(Arguments.Text(args, 0, "")))),
+                    Member("UTC", args => TimeResult(DateValue.TimeClip(FromComponents(args)))),
+                })
+            {
+                PrototypeObject = () => Realm.Current.DatePrototype;
+                InstanceTest = value => value is DateValue;
+                Arity = 7;
+            }
+
+            public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
+            {
+                DateValue result = CreateDate(arguments);
+                if (Realm.Current.IsStandards && newTarget[new StringValue("prototype")] is IValue prototype &&
+                    PropertyAccess.IsObject(prototype)) result.OwnPropertyStore.Prototype = prototype;
+                return result;
+            }
+        }
 
         private static IEnumerable<NativeFunction> BuildMethods()
         {

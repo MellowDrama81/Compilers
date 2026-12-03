@@ -2,9 +2,9 @@
 
 ## Where to resume
 
-Start **Phase 2 — runtime foundations**. The target is ECMAScript 2026, ECMA-262 17th edition, for Script and Module code, with the corresponding ECMA-402 13th edition requirements for `Intl`. Preserve the existing embedding API while adding standards-mode execution. Keep Mellow.EcmaScript free of third-party libraries. Mellow.Compilers owns generic tokenization and parsing, and Mellow.EcmaScript supplies ECMAScript grammar and language semantics. [Test262 scope and runner](Mellow.EcmaScript.Test262/README.md) · [Mellow.Compilers](Mellow.Compilers/README.md)
+Continue **Phase 2 — runtime foundations**. The target is ECMAScript 2026, ECMA-262 17th edition, for Script and Module code, with the corresponding ECMA-402 13th edition requirements for `Intl`. Preserve the existing embedding API while adding standards-mode execution. Keep Mellow.EcmaScript free of third-party libraries. Mellow.Compilers owns generic tokenization and parsing, and Mellow.EcmaScript supplies ECMAScript grammar and language semantics. [Test262 scope and runner](Mellow.EcmaScript.Test262/README.md) · [Mellow.Compilers](Mellow.Compilers/README.md)
 
-The latest verified work includes the uncommitted root-based parser and grammar refactors. The checkpoint on `main` is `9ba840d` (`Checkpoint ECMAScript parser and interpreter source`). Carry the current worktree changes forward when resuming.
+Commit `c22ed27` contains the project rename and the shared parser work. The runtime checkpoint builds on that parser and adds the standards execution path.
 
 ## Completed phases
 
@@ -13,7 +13,7 @@ The latest verified work includes the uncommitted root-based parser and grammar 
 | **0 — Conformance baseline** | Test262 is pinned to `6eec1ac9ee144dafd8f344d73a21f36bfc9f6755`. The original baseline and audit rerun each classified 1,863 variants spanning 244 in-scope groups and 178 feature tags. The audit selected one different variant, and three shared variants timed out on rerun. Use the original report as the historical comparison and the audit report for the latest measurement. [Baseline](artifacts/test262-phase0/summary.json) · [Audit rerun](artifacts/test262-phase0-audit/summary.json) |
 | **1 — Standards parser and early errors** | The full syntax gate classified 102,578 variants. All 83,946 in-scope variants passed, including 8,075 expected parse errors. The other 18,632 were staging or post-edition exclusions. The refactor passed 3,130 unit tests across Mellow.Compilers and Mellow.EcmaScript. A later audit reran the 233 native frontend tests successfully. [Syntax gate](artifacts/test262-shared-grammar/summary.json) · [Frontend tests](Mellow.EcmaScript.Tests/NativeSyntaxTests.cs) |
 
-Use `Parser.Parse<ScriptRoot>`, `Parser.Parse<ModuleRoot>`, or `Parser.Parse<EvalRoot>` for syntax trees and source spans. `EcmaScriptParser` also provides these goals and a dynamic-function API that parses parameter and body fragments separately. Current execution enters through the existing interpreter and module loader. Phase 2 connects the standards syntax trees to execution. [Root grammars](Mellow.EcmaScript/EcmaRoots.cs) · [Parser API](Mellow.EcmaScript/EcmaScriptParser.cs) · [Interpreter](Mellow.EcmaScript/Interpreter.cs) · [Module loader](Mellow.EcmaScript/Modules.cs)
+Use `Parser.Parse<ScriptRoot>`, `Parser.Parse<ModuleRoot>`, or `Parser.Parse<EvalRoot>` for syntax trees and source spans. `EcmaScriptParser` also provides these goals and a dynamic-function API that parses parameter and body fragments separately. `EcmaScriptRuntime.Execute(ScriptRoot)` runs standards Script code in a persistent realm. The compatibility API continues through `Interpreter` and `ModuleLoader`. [Root grammars](Mellow.EcmaScript/EcmaRoots.cs) · [Parser API](Mellow.EcmaScript/EcmaScriptParser.cs) · [Standards runtime](Mellow.EcmaScript/EcmaScriptRuntime.cs)
 
 ## Phase 2 — Runtime foundations
 
@@ -23,6 +23,16 @@ Use `Parser.Parse<ScriptRoot>`, `Parser.Parse<ModuleRoot>`, or `Parser.Parse<Eva
 4. **Centralize values, references, completions, and object operations.** Share coercion, property keys, descriptors, prototype lookup, property ordering, sparse array behavior, and proxy invariants across the evaluator and built-ins. Reuse the existing operations where they match the specification. [Object operations](Mellow.EcmaScript/Values/ObjectOperations.cs)
 
 **Exit gate.** Run focused execution suites for global code, declarations, scope, functions, coercion, objects, arrays, reflection, and proxies. Check observable values, error types, and error phases. Keep the full syntax gate and the existing embedding tests green.
+
+The standards path evaluates functions, control flow, destructuring, classes and private members, direct and indirect eval, and dynamic function constructors. Its global environment persists across Script roots. Annex B block functions create and update outer bindings in sloppy Script, function and eval code. Generator and async function declarations share the ordinary declaration and parameter initialization machinery. Sparse arrays support indexes across the full array-length range. Reflection, array mutators and proxy traps share property operations, including descriptors for fixed-length typed arrays and errors. Review the remaining runtime failures against the Phase 2 exit gate. Module evaluation and the full resumable execution protocols have separate Phase 3 gates. [ECMAScript Annex B](https://tc39.es/ecma262/2026/multipage/additional-ecmascript-features-for-web-browsers.html#sec-web-legacy-compatibility-semantics-for-block-level-function-declarations)
+
+- The focused standards-runtime sample classified 283 variants. It passed 160, reported 88 runtime failures and two harness failures, and excluded 33. The unsampled global-code, identifier-resolution, arguments-object and eval-code run passed 603 of 984 attempted variants, with 27 additional exclusions. [Runtime sample](artifacts/test262-phase2-runtime-current/summary.json) · [Environment run](artifacts/test262-phase2-environments-current/summary.json)
+- The Annex B declaration run passed all 786 attempted variants and excluded 23. The array length and mutator run passed 527 of 537 attempted variants and excluded six. The ten failures use resizable ArrayBuffers. [Annex B declarations](artifacts/test262-phase2-annex-function-declarations/summary.json) · [Array length and mutators](artifacts/test262-phase2-array-prototype/summary.json)
+- The broader global code, functions, arguments and eval run passed 1,828 of 1,878 attempted variants and excluded 45 before adding the shared restricted function accessors. Review the individual results when distinguishing a Phase 2 declaration failure from a Phase 3 execution failure. [Global and function cases](artifacts/test262-phase2-function-declarations/summary.json)
+- All 1,119 variants in the focused arithmetic, comparison and update-operator run passed. These include coercion timing, numeric conversion and strict writes through object environments. [Operator coercion](artifacts/test262-phase2-coercion-reviewed/summary.json)
+- The Object, Reflect and Proxy baseline passed 5,703 of 5,808 attempted variants and excluded 73. It predates the fixed-length typed array and error descriptor changes, generator declaration support, and RegExp `Symbol.replace`. [Object, Reflect and Proxy](artifacts/test262-phase2-object-reviewed/summary.json)
+- The full constructor syntax run passed 83,885 variants, excluded 18,632, and timed out on 61. All 61 passed on retry with a 70-second deadline. [Full syntax run](artifacts/test262-phase2-full-syntax/summary.json) · [Syntax retry](artifacts/test262-phase2-syntax-retry/summary.json)
+- The .NET suites passed 3,048 ECMAScript tests and 159 compiler tests.
 
 ## Phase 3 — Execution protocols
 
@@ -59,4 +69,8 @@ python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $work
 python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-handover-syntax --constructor-syntax --jobs 12 --timeout 70
 ```
 
-For Phase 2 execution checks, use `--select` to target the affected Test262 groups and route them through the standards evaluator as it lands. The existing runtime baseline continues to measure the compatibility interpreter. Keep the runner's expected error-type and error-phase checks when adding the standards path.
+For Phase 2 execution checks, run the standards evaluator with `--standards-runtime` and use `--select` for the affected groups. The runner checks both the expected error type and the phase. The sample below is diagnostic. Omit the sample limit for a complete run of the selected groups.
+
+```powershell
+python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-phase2-runtime --standards-runtime --select '^test/(language/(global-code|block-scope|identifier-resolution|function-code|arguments-object|eval-code|statements/(let|const|variable|function)|types)|built-ins/(Object|Reflect|Array|Proxy|Function)/)' --sample-per-group 3 --jobs 4
+```

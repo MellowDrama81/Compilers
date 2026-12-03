@@ -167,7 +167,12 @@ namespace Mellow.EcmaScript.Builtins
                     if (map is not null) items = items.Select((item, index) => map.Call(UndefinedValue.Instance, new[] { item, new IntegerValue(index) })).ToList();
                     return FromItems(kind, items);
                 })),
-            }) { InstanceTest = value => value is TypedArrayValue typed && typed.Kind == kind };
+            })
+            {
+                InstanceTest = value => value is TypedArrayValue typed && typed.Kind == kind,
+                PrototypeObject = () => Realm.Current.TypedArrayPrototype(kind),
+                Arity = 3,
+            };
 
         private static IValue Create(TypedArrayKind kind, IReadOnlyList<IValue> args)
         {
@@ -355,6 +360,7 @@ namespace Mellow.EcmaScript.Builtins
     /// </summary>
     public sealed class TypedArrayValue : IIterable
     {
+        private ObjectValue? properties;
         internal TypedArrayValue(TypedArrayKind kind, int length)
             : this(kind, new ArrayBufferValue(new byte[length * BinaryData.Size(kind)]), 0, length) { }
 
@@ -364,6 +370,7 @@ namespace Mellow.EcmaScript.Builtins
             Buffer = buffer;
             ByteOffset = byteOffset;
             Length = length;
+            if (Realm.Current.IsStandards) properties = new ObjectValue(Realm.Current.TypedArrayPrototype(kind));
         }
 
         public TypedArrayKind Kind { get; }
@@ -371,6 +378,28 @@ namespace Mellow.EcmaScript.Builtins
         public int ByteOffset { get; }
         public int Length { get; }
         public int ElementSize => BinaryData.Size(Kind);
+
+        internal bool IsExotic => properties is not null || Realm.Current.IsStandards;
+        internal ObjectValue OwnPropertyStore => properties ??= new ObjectValue(Realm.Current.TypedArrayPrototype(Kind));
+
+        internal static void InitializePrototype(ObjectValue prototype)
+        {
+            foreach (string name in TypedArrayMethods.Names)
+                prototype.DefineOwn(new StringValue(name), TypedArrayMethods.Get(name), enumerable: false);
+            AddGetter("length", array => new IntegerValue(array.Length));
+            AddGetter("byteLength", array => new IntegerValue(array.Length * array.ElementSize));
+            AddGetter("byteOffset", array => new IntegerValue(array.ByteOffset));
+            AddGetter("buffer", array => array.Buffer);
+            prototype.DefineAccessor(SymbolValue.ToStringTag, new NativeFunction("get [Symbol.toStringTag]", (receiver, _) =>
+                receiver is TypedArrayValue array ? new StringValue(BinaryData.Name(array.Kind)) : UndefinedValue.Instance),
+                null, enumerable: false);
+            prototype.DefineOwn(SymbolValue.Iterator, Iteration.IteratorMethod, enumerable: false);
+
+            void AddGetter(string name, Func<TypedArrayValue, IValue> read) =>
+                prototype.DefineAccessor(new StringValue(name), new NativeFunction($"get {name}", (receiver, _) =>
+                    receiver is TypedArrayValue array ? read(array) : throw BinaryData.TypeError($"Invalid {name} receiver")),
+                    null, enumerable: false);
+        }
 
         public IValue GetElement(int index) => BinaryData.Read(Kind, Buffer.Data, ByteOffset + index * ElementSize, BitConverter.IsLittleEndian);
 
@@ -398,10 +427,62 @@ namespace Mellow.EcmaScript.Builtins
             _ => null,
         };
 
+        private static double? CanonicalIndex(IValue key)
+        {
+            if (key is not StringValue text) return Index(key);
+            if (text.Value == "-0") return -0.0;
+            double number = Operations.StringToNumber(text.Value);
+            return Operations.AsString(Operations.FromDouble(number)) == text.Value ? number : null;
+        }
+
+        private bool IsElement(double index) =>
+            index >= 0 && index < Length && index == Math.Truncate(index) && !(index == 0 && double.IsNegative(index));
+
+        internal PropertyDescriptor? GetOwnDescriptor(IValue key) => CanonicalIndex(key) is double index
+            ? IsElement(index) ? new PropertyDescriptor(true, true, GetElement((int)index), true) : null
+            : OwnPropertyStore.GetOwnDescriptor(key);
+
+        internal bool HasProperty(IValue key) => CanonicalIndex(key) is double index ? IsElement(index)
+            : OwnPropertyStore.HasOwn(key) || PropertyAccess.IsObject(OwnPropertyStore.Prototype) &&
+                Operations.In(key, OwnPropertyStore.Prototype);
+
+        internal IEnumerable<IValue> OwnKeys(bool includeHidden)
+        {
+            for (int index = 0; index < Length; index++)
+                yield return new StringValue(index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            foreach (IValue key in Reflection.OwnKeys(OwnPropertyStore, includeHidden)) yield return key;
+        }
+
+        internal IValue Get(IValue key, IValue receiver) => CanonicalIndex(key) is double index
+            ? IsElement(index) ? GetElement((int)index) : UndefinedValue.Instance
+            : OwnPropertyStore.Get(key, receiver);
+
+        internal bool TrySet(IValue key, IValue value, IValue receiver)
+        {
+            if (CanonicalIndex(key) is not double index) return OwnPropertyStore.TrySet(key, value, receiver);
+            bool isElement = IsElement(index);
+            if (!ReferenceEquals(receiver, this)) return !isElement || ObjectOperations.SetReceiverData(receiver, key, value);
+            SetElement(isElement ? (int)index : -1, value);
+            return true;
+        }
+
+        internal bool TryDelete(IValue key) => CanonicalIndex(key) is double index
+            ? !IsElement(index) : OwnPropertyStore.TryDelete(key);
+
+        internal bool TryDefine(IValue key, PropertyDescriptor descriptor)
+        {
+            if (CanonicalIndex(key) is not double index) return OwnPropertyStore.TryDefineProperty(key, descriptor);
+            if (!IsElement(index) || descriptor.IsAccessor || descriptor.Configurable == false ||
+                descriptor.Enumerable == false || descriptor.Writable == false) return false;
+            if (descriptor.Value is not null) SetElement((int)index, descriptor.Value);
+            return true;
+        }
+
         public IValue this[IValue key]
         {
             get
             {
+                if (IsExotic) return Get(key, this);
                 if (Index(key) is double index)
                     return index >= 0 && index < Length && index == Math.Floor(index) ? GetElement((int)index) : UndefinedValue.Instance;
                 return key switch
@@ -420,6 +501,11 @@ namespace Mellow.EcmaScript.Builtins
             }
             set
             {
+                if (IsExotic)
+                {
+                    if (!TrySet(key, value, this)) throw BinaryData.TypeError($"Cannot assign typed array property '{key}'");
+                    return;
+                }
                 if (Index(key) is double index)
                 {
                     if (index == Math.Floor(index) && index >= 0 && index < Length) SetElement((int)index, value);

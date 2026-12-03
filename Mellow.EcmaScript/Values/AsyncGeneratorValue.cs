@@ -24,7 +24,10 @@ namespace Mellow.EcmaScript.Values
         private static readonly NativeFunction throwMethod = Method("throw", ResumeKind.Throw);
 
         private readonly IEnumerator<Suspension> steps;
-        private readonly Context scope;
+        private readonly Context? scope;
+        private readonly Slot<IValue>? completion;
+        private readonly Realm? realm;
+        private readonly FunctionValue? function;
         private readonly Queue<Request> requests = new Queue<Request>();
         private State state = State.NotStarted;
         private Suspension? paused;
@@ -34,24 +37,46 @@ namespace Mellow.EcmaScript.Values
 
         internal AsyncGeneratorValue(FunctionValue function, Context scope)
         {
-            Function = function;
+            this.function = function;
             this.scope = scope;
             steps = Resumable.Body(function.Body, scope).GetEnumerator();
         }
 
+        internal AsyncGeneratorValue(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm, IValue prototype)
+        {
+            this.realm = realm;
+            this.completion = completion;
+            steps = body.GetEnumerator();
+            OwnPropertyStore = new ObjectValue(prototype);
+        }
+
+        internal ObjectValue? OwnPropertyStore { get; }
+
+        internal static void InitializePrototype(ObjectValue prototype)
+        {
+            foreach (NativeFunction method in new[] { next, returnMethod, throwMethod })
+                prototype.DefineOwn(new StringValue(method.Name), method, enumerable: false);
+            prototype.DefineOwn(SymbolValue.AsyncIterator, Iteration.ReturnThis, enumerable: false);
+            prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue("AsyncGenerator"), false, false, true);
+        }
+
         /// <summary>The async generator function that made it.</summary>
-        public FunctionValue Function { get; }
+        public FunctionValue Function => function ?? throw new InvalidOperationException("This async generator was created by the standards runtime.");
 
         public IValue this[IValue key]
         {
-            get => key is StringValue name ? name.Value switch
+            get => OwnPropertyStore is ObjectValue store ? store.Get(key, this) : key is StringValue name ? name.Value switch
             {
                 "next" => next,
                 "return" => returnMethod,
                 "throw" => throwMethod,
                 _ => UndefinedValue.Instance,
             } : key == SymbolValue.AsyncIterator ? Iteration.ReturnThis : key == SymbolValue.ToStringTag ? new StringValue("AsyncGenerator") : UndefinedValue.Instance;
-            set => throw new Exception("An async generator's properties can't be set");
+            set
+            {
+                if (OwnPropertyStore?.TrySet(key, value, this) != true)
+                    throw new ScriptException(new ErrorValue("TypeError", "An async generator's property could not be set"));
+            }
         }
 
         private PromiseValue Enqueue(ResumeKind kind, IValue value)
@@ -65,6 +90,7 @@ namespace Mellow.EcmaScript.Values
         /// <summary>Works on the request at the front of the queue, if there is one and nothing is in progress.</summary>
         private void Serve()
         {
+            using IDisposable? realmScope = realm?.Enter();
             while (!busy && requests.Count > 0)
             {
                 Request request = requests.Peek();
@@ -103,6 +129,7 @@ namespace Mellow.EcmaScript.Values
         /// <summary>Runs the body until it yields, returns, throws, or awaits something that hasn't settled.</summary>
         private void Step()
         {
+            using IDisposable? realmScope = realm?.Enter();
             bool more;
             try
             {
@@ -127,14 +154,14 @@ namespace Mellow.EcmaScript.Values
             if (!more)
             {
                 Finish();
-                if (scope.Jump != Jump.None)
+                if (scope is { Jump: not Jump.None })
                 {
                     busy = false;
                     SettleRejected(new ErrorValue("Error", scope.UnhandledJumpMessage()));
                     Serve();
                     return;
                 }
-                Complete(scope.Return ?? UndefinedValue.Instance);
+                Complete(completion?.Value ?? scope?.Return ?? UndefinedValue.Instance);
                 return;
             }
 
@@ -183,7 +210,8 @@ namespace Mellow.EcmaScript.Values
         private static NativeFunction Method(string name, ResumeKind kind) =>
             new NativeFunction(name, (thisValue, args) => thisValue is AsyncGeneratorValue generator
                 ? generator.Enqueue(kind, Arguments.Get(args, 0))
-                : PromiseValue.Rejected(new ErrorValue("TypeError", $"{name} called on something that isn't an async generator")));
+                : PromiseValue.Rejected(new ErrorValue("TypeError", $"{name} called on something that isn't an async generator")))
+            { Arity = 1 };
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
 

@@ -16,9 +16,18 @@ namespace Mellow.EcmaScript.Values
             int radix = Arguments.Integer(args, 0, 10);
             if (radix < 2 || radix > 36) throw new ScriptException(new ErrorValue("RangeError", "toString() radix must be between 2 and 36"));
             return new StringValue(ToText(value, radix));
-        });
+        }) { Arity = 1 };
 
         private static readonly NativeFunction valueOfMethod = new NativeFunction("valueOf", (thisValue, args) => new BigIntValue(Of(thisValue, "valueOf")));
+
+        internal static void InitializePrototype(ObjectValue prototype)
+        {
+            prototype.DefineOwn(new StringValue("constructor"), Builtins.BigIntConstructor.Instance, enumerable: false);
+            prototype.DefineOwn(new StringValue("toString"), toStringMethod, enumerable: false);
+            prototype.DefineOwn(new StringValue("toLocaleString"), toStringMethod, enumerable: false);
+            prototype.DefineOwn(new StringValue("valueOf"), valueOfMethod, enumerable: false);
+            prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue("BigInt"), false, false, true);
+        }
 
         public BigIntValue(BigInteger value)
         {
@@ -29,7 +38,7 @@ namespace Mellow.EcmaScript.Values
 
         public IValue this[IValue key]
         {
-            get => key is StringValue name ? name.Value switch
+            get => Realm.Current.IsStandards ? Realm.Current.BigIntPrototype.Get(key, this) : key is StringValue name ? name.Value switch
             {
                 "toString" or "toLocaleString" => toStringMethod,
                 "valueOf" => valueOfMethod,
@@ -51,7 +60,7 @@ namespace Mellow.EcmaScript.Values
         public override string ToString() => Digits + "n";
 
         private static BigInteger Of(IValue value, string method) =>
-            value is BigIntValue big ? big.Value : throw new ScriptException(new ErrorValue("TypeError", $"{method} called on something that isn't a BigInt"));
+            PrimitiveObject.Unwrap(value) is BigIntValue big ? big.Value : throw new ScriptException(new ErrorValue("TypeError", $"{method} called on something that isn't a BigInt"));
 
         internal static string ToText(BigInteger value, int radix)
         {

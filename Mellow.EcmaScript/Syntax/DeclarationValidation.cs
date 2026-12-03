@@ -85,7 +85,7 @@ internal static class DeclarationValidation
                 throw new EarlySyntaxError("Conflicting declaration", name.Start, name.End);
     }
 
-    private static IEnumerable<Token> VarNames(object statement)
+    internal static IEnumerable<Token> VarNames(object statement)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         return statement switch

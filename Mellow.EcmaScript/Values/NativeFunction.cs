@@ -17,6 +17,28 @@ namespace Mellow.EcmaScript.Values
         }
 
         public string Name { get; }
+        internal int Arity { get; init; }
+
+        internal ObjectValue CreateProperties(Realm realm)
+        {
+            ObjectValue result = new(realm.FunctionPrototype);
+            result.DefineDataProperty(new StringValue("length"), new IntegerValue(Arity), false, false, true);
+            result.DefineDataProperty(new StringValue("name"), new StringValue(Name), false, false, true);
+            if (PrototypeObject is not null)
+                result.DefineDataProperty(new StringValue("prototype"), PrototypeObject(), false, false, false);
+            if (Name == "Array" && PrototypeObject is not null)
+                result.DefineAccessor(SymbolValue.Species, arraySpecies, null, enumerable: false);
+            if (members is not null)
+                foreach ((string name, IValue value) in members)
+                {
+                    bool constant = name == "prototype" || value is not IFunction &&
+                        (name.Length != 0 && char.IsAsciiLetterUpper(name[0]) || value is SymbolValue);
+                    result.DefineDataProperty(new StringValue(name), value, !constant, false, !constant);
+                }
+            return result;
+        }
+
+        private static readonly NativeFunction arraySpecies = new("get [Symbol.species]", (receiver, _) => receiver);
 
         /// <summary>
         /// What <c>value instanceof</c> this function tests, for a built-in constructor such as <c>Map</c>. Without one,
@@ -34,6 +56,7 @@ namespace Mellow.EcmaScript.Values
         {
             get
             {
+                if (Realm.Current.IsStandards) return Realm.Current.NativeProperties(this).Get(key, this);
                 if (members is not null && key is StringValue name && members.TryGetValue(name.Value, out IValue? member)) return member;
                 return key switch
                 {
@@ -43,7 +66,16 @@ namespace Mellow.EcmaScript.Values
                     _ => Realm.Current.FunctionPrototype.Get(key, this),
                 };
             }
-            set => throw new Exception("Functions have no settable properties");
+            set
+            {
+                if (Realm.Current.IsStandards)
+                {
+                    if (!Realm.Current.NativeProperties(this).TrySet(key, value, this))
+                        throw new ScriptException(new ErrorValue("TypeError", $"Cannot assign property '{key}'"));
+                    return;
+                }
+                throw new Exception("Functions have no settable properties");
+            }
         }
 
         public IValue Call(IValue thisValue, IEnumerable<IValue> arguments) =>
@@ -57,6 +89,25 @@ namespace Mellow.EcmaScript.Values
     /// <summary>Helpers for reading arguments to native functions.</summary>
     internal static class Arguments
     {
+        public static IValue[] FromArrayLike(IValue value)
+        {
+            if (!PropertyAccess.IsObject(value))
+                throw new ScriptException(new ErrorValue("TypeError", "Expected an array-like object"));
+            double length = value[new StringValue("length")].AsDouble();
+            if (length > int.MaxValue)
+                throw new ScriptException(new ErrorValue("RangeError", "The array-like length is too large"));
+            if (double.IsNaN(length) || length <= 0) return [];
+            IValue[] result = new IValue[(int)length];
+            for (int index = 0; index < result.Length; index++)
+            {
+                IValue key = Realm.Current.IsStandards
+                    ? new StringValue(index.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    : new IntegerValue(index);
+                result[index] = PropertyAccess.Get(value, key, value);
+            }
+            return result;
+        }
+
         public static IValue Get(IReadOnlyList<IValue> arguments, int index) =>
             index < arguments.Count ? arguments[index] : UndefinedValue.Instance;
 

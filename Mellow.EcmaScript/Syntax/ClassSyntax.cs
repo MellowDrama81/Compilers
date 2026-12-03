@@ -10,10 +10,12 @@ internal sealed class ClassDeclarationSyntax : IScriptStatementSyntax, IModuleDe
         [GrammarContext(Enable = (int)GrammarFlags.Strict)] ClassTailSyntax definition)
     {
         SyntaxDirectives.RequireStrictBinding(name);
+        Start = keyword.Start;
         Name = name;
         Definition = definition;
     }
 
+    public int Start { get; }
     public Token Name { get; }
     public IEnumerable<Token> BoundNames => [Name];
     public ClassTailSyntax Definition { get; }

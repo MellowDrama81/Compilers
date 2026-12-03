@@ -52,12 +52,14 @@ internal sealed class FunctionDeclarationSyntax : IScriptStatementSyntax, IModul
         [GrammarContext(Enable = (int)GrammarFlags.NewTarget, Disable = (int)(GrammarFlags.FunctionOperators | GrammarFlags.FunctionReferences))]
         FunctionBodySyntax body)
     {
+        Start = keyword.Start;
         Name = name;
         Parameters = parameters;
         FunctionBody = body;
         SyntaxDirectives.ValidateFunction(keyword, name, parameters, body.Statements);
     }
 
+    public int Start { get; }
     public Token Name { get; }
     public IEnumerable<Token> BoundNames => [Name];
     public FormalParametersSyntax Parameters { get; }

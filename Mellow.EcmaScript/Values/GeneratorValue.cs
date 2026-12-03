@@ -25,38 +25,64 @@ namespace Mellow.EcmaScript.Values
         private static readonly NativeFunction throwMethod = Method("throw", (generator, args) => generator.Resume(ResumeKind.Throw, Arguments.Get(args, 0)));
 
         private readonly IEnumerator<Suspension> steps;
-        private readonly Context scope;
+        private readonly Context? scope;
+        private readonly Slot<IValue>? completion;
+        private readonly Realm? realm;
+        private readonly FunctionValue? function;
         private State state = State.NotStarted;
         private Suspension? paused;
 
         internal GeneratorValue(FunctionValue function, Context scope)
         {
-            Function = function;
+            this.function = function;
             this.scope = scope;
             steps = Resumable.Body(function.Body, scope).GetEnumerator();
         }
 
+        internal GeneratorValue(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm, IValue prototype)
+        {
+            this.realm = realm;
+            this.completion = completion;
+            steps = body.GetEnumerator();
+            OwnPropertyStore = new ObjectValue(prototype);
+        }
+
+        internal ObjectValue? OwnPropertyStore { get; }
+
+        internal static void InitializePrototype(ObjectValue prototype)
+        {
+            foreach (NativeFunction method in new[] { next, returnMethod, throwMethod })
+                prototype.DefineOwn(new StringValue(method.Name), method, enumerable: false);
+            prototype.DefineOwn(SymbolValue.Iterator, Iteration.ReturnThis, enumerable: false);
+            prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue("Generator"), false, false, true);
+        }
+
         /// <summary>The generator function that made it.</summary>
-        public FunctionValue Function { get; }
+        public FunctionValue Function => function ?? throw new InvalidOperationException("This generator was created by the standards runtime.");
 
         /// <summary>Whether the body has returned or thrown, so <c>next()</c> only gives <c>{done: true}</c>.</summary>
         public bool IsFinished => state == State.Finished;
 
         public IValue this[IValue key]
         {
-            get => key is StringValue name ? name.Value switch
+            get => OwnPropertyStore is ObjectValue store ? store.Get(key, this) : key is StringValue name ? name.Value switch
             {
                 "next" => next,
                 "return" => returnMethod,
                 "throw" => throwMethod,
                 _ => Builtins.IteratorHelpers.Method(name.Value),
             } : key == SymbolValue.Iterator ? Iteration.ReturnThis : key == SymbolValue.ToStringTag ? new StringValue("Generator") : UndefinedValue.Instance;
-            set => throw new Exception("A generator's properties can't be set");
+            set
+            {
+                if (OwnPropertyStore?.TrySet(key, value, this) != true)
+                    throw new ScriptException(new ErrorValue("TypeError", "A generator's property could not be set"));
+            }
         }
 
         /// <summary>Continues the body, giving what it yields or returns, and whether it has finished.</summary>
         internal (IValue Value, bool Done) Resume(ResumeKind kind, IValue value)
         {
+            using IDisposable? realmScope = realm?.Enter();
             switch (state)
             {
                 case State.Running:
@@ -101,8 +127,8 @@ namespace Mellow.EcmaScript.Values
             if (!more)
             {
                 Finish();
-                if (scope.Jump != Jump.None) throw new Exception(scope.UnhandledJumpMessage());
-                return (scope.Return ?? UndefinedValue.Instance, true);
+                if (scope is { Jump: not Jump.None }) throw new Exception(scope.UnhandledJumpMessage());
+                return (completion?.Value ?? scope?.Return ?? UndefinedValue.Instance, true);
             }
 
             paused = steps.Current;
@@ -157,7 +183,7 @@ namespace Mellow.EcmaScript.Values
                     ?? throw new ScriptException(new ErrorValue("TypeError", $"{name} called on something that isn't a generator"));
                 (IValue value, bool done) = implementation(generator, args);
                 return Result(value, done);
-            });
+            }) { Arity = 1 };
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
 

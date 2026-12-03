@@ -65,8 +65,12 @@ namespace Mellow.EcmaScript.Coroutines
         {
             Slot<IValue> source = new Slot<IValue>(UndefinedValue.Instance);
             foreach (Suspension step in Evaluate(delegation.Value, context, source)) yield return step;
+            foreach (Suspension step in DelegateYield(source.Value, delegation.Value, result)) yield return step;
+        }
 
-            if (source.Value is GeneratorValue inner)
+        internal static IEnumerable<Suspension> DelegateYield(IValue source, object expression, Slot<IValue> result)
+        {
+            if (source is GeneratorValue inner)
             {
                 ResumeKind kind = ResumeKind.Next;
                 IValue sent = UndefinedValue.Instance;
@@ -88,7 +92,7 @@ namespace Mellow.EcmaScript.Coroutines
                 }
             }
 
-            using IEnumerator<IValue> items = Iteration.Values(source.Value, delegation.Value, "delegated to with yield*").GetEnumerator();
+            using IEnumerator<IValue> items = Iteration.Values(source, expression, "delegated to with yield*").GetEnumerator();
             while (items.MoveNext())
             {
                 Suspension suspension = new Suspension(SuspensionKind.Yield, items.Current);

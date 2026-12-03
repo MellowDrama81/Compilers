@@ -13,26 +13,40 @@ namespace Mellow.EcmaScript.Builtins
         public ErrorConstructor(string name) : this(name, new ObjectValue(UndefinedValue.Instance)) { }
 
         private ErrorConstructor(string name, ObjectValue prototype)
-            : base(name, (thisValue, args) => Create(name, args), new[] { new KeyValuePair<string, IValue>("prototype", prototype) })
+            : base(name, (thisValue, args) => Create(name, args))
         {
             prototype.DefineOwn(new StringValue("constructor"), this, enumerable: false);
+            PrototypeObject = () => Realm.Current.IsStandards ? Realm.Current.ErrorPrototype(Name) : prototype;
             InstanceTest = value => value is ErrorValue error && (name == "Error" || error.Type == name);
+            Arity = 1;
         }
 
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
         {
             ErrorValue error = Create(Name, arguments);
-            if (!ReferenceEquals(newTarget, this)) error.Prototype = FunctionValue.PrototypeFor(newTarget);
+            if (!ReferenceEquals(newTarget, this))
+            {
+                if (Realm.Current.IsStandards)
+                {
+                    IValue prototype = newTarget[new StringValue("prototype")];
+                    if (PropertyAccess.IsObject(prototype)) error.OwnPropertyStore.Prototype = prototype;
+                }
+                else error.Prototype = FunctionValue.PrototypeFor(newTarget);
+            }
             return error;
         }
 
         private static ErrorValue Create(string name, IReadOnlyList<IValue> args)
         {
             IValue message = Arguments.Get(args, 0);
-            IValue cause = Arguments.Get(args, 1) is ObjectValue options && options.HasOwn(new StringValue("cause"))
-                ? options[new StringValue("cause")]
-                : UndefinedValue.Instance;
-            return new ErrorValue(name, message is UndefinedValue ? null : message.AsString(), cause is UndefinedValue ? null : cause);
+            string? text = message is UndefinedValue ? null : message.AsString();
+            IValue options = Arguments.Get(args, 1);
+            StringValue key = new("cause");
+            bool hasCause = Realm.Current.IsStandards ? PropertyAccess.IsObject(options) && Operations.In(key, options)
+                : options is ObjectValue obj && obj.HasOwn(key);
+            IValue? cause = hasCause ? PropertyAccess.Get(options, key, options) : null;
+            if (!Realm.Current.IsStandards && cause is UndefinedValue) cause = null;
+            return new ErrorValue(name, text, cause);
         }
     }
 }

@@ -6,16 +6,16 @@ using Mellow.EcmaScript.Builtins;
 using Mellow.EcmaScript.Syntax;
 using Mellow.EcmaScript.Values;
 
-if (args.Length != 1)
+if (args.Length is < 1 or > 2 || args.Length == 2 && args[1] != "--standards-runtime")
 {
-    Console.Error.WriteLine("Usage: Mellow.EcmaScript.Test262 <Test262 checkout>");
+    Console.Error.WriteLine("Usage: Mellow.EcmaScript.Test262 <Test262 checkout> [--standards-runtime]");
     return 2;
 }
 
 JsonSerializerOptions json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 void Write(Observation observation) => Console.WriteLine(JsonSerializer.Serialize(observation, json));
 
-TestHost host = new TestHost(Path.GetFullPath(args[0]), Write);
+TestHost host = new TestHost(Path.GetFullPath(args[0]), Write, standardsRuntime: args.Length == 2);
 while (Console.ReadLine() is string line)
 {
     Request request = JsonSerializer.Deserialize<Request>(line, json)
@@ -29,9 +29,10 @@ internal sealed record Request(string File, string Source, string Mode, string[]
 
 internal sealed record Observation(string Stage, string? Error = null, string? Detail = null);
 
-internal sealed class TestHost(string suite, Action<Observation> progress)
+internal sealed class TestHost(string suite, Action<Observation> progress, bool standardsRuntime)
 {
     private readonly Dictionary<string, (Block? Program, Observation? Failure)> harness = new();
+    private readonly Dictionary<string, ScriptRoot> standardsHarness = new();
 
     public Observation Run(Request request)
     {
@@ -49,6 +50,8 @@ internal sealed class TestHost(string suite, Action<Observation> progress)
                 return Describe("parse", exception);
             }
         }
+
+        if (standardsRuntime) return RunStandards(request, source);
 
         using IDisposable realm = Realm.Begin();
         using IDisposable loop = EventLoop.Begin();
@@ -126,6 +129,71 @@ internal sealed class TestHost(string suite, Action<Observation> progress)
         finally
         {
             CallStack.TrimTo(stackDepth);
+        }
+    }
+
+    private Observation RunStandards(Request request, string source)
+    {
+        string stage = "parse";
+        try
+        {
+            ScriptRoot? script = null;
+            if (request.Mode == "module") EcmaScriptParser.ParseModule(source, request.File);
+            else script = Parser.Parse<ScriptRoot>(source, new ParseOptions(request.File));
+            if (request.SyntaxOnly || request.Mode == "harness-parse") return new Observation("complete");
+            if (request.HarnessBlocker is not null)
+                return new Observation("harness-blocked", Detail: request.HarnessBlocker);
+
+            stage = "harness";
+            using IDisposable eval = Interpreter.AllowEval();
+            EcmaScriptRuntime runtime = new();
+            string? completion = null;
+            ObjectValue global = runtime.GlobalObject;
+            global.DefineOwn(new StringValue("print"), new NativeFunction("print", (_, arguments) =>
+            {
+                if (arguments.FirstOrDefault() is StringValue value &&
+                    (value.Value == "Test262:AsyncTestComplete" || value.Value.StartsWith("Test262:AsyncTestFailure:", StringComparison.Ordinal)))
+                    completion = completion is null ? value.Value : "Test262:AsyncTestFailure: duplicate completion";
+                return UndefinedValue.Instance;
+            }), enumerable: false);
+            ObjectValue api = new(global.Prototype);
+            api.DefineOwn(new StringValue("global"), global);
+            api.DefineOwn(new StringValue("gc"), new NativeFunction("gc", (_, _) =>
+            {
+                GC.Collect();
+                return UndefinedValue.Instance;
+            }));
+            global.DefineOwn(new StringValue("$262"), api, enumerable: false);
+
+            foreach (string file in request.Includes)
+            {
+                progress(new Observation("start-include", Detail: file));
+                try
+                {
+                    if (!standardsHarness.TryGetValue(file, out ScriptRoot? include))
+                    {
+                        include = Parser.Parse<ScriptRoot>(ReadSource(SuitePath("harness/" + file)), new ParseOptions(file));
+                        standardsHarness.Add(file, include);
+                    }
+                    runtime.Execute(include);
+                }
+                catch (Exception exception)
+                {
+                    return Describe(stage, exception, file);
+                }
+            }
+
+            stage = "runtime";
+            progress(new Observation("start-runtime"));
+            if (script is null) throw new NotSupportedException("Standards Module execution is not implemented.");
+            runtime.Execute(script);
+            return request.Async && completion != "Test262:AsyncTestComplete"
+                ? new Observation("async", Detail: completion ?? "The job queue drained before $DONE signalled completion")
+                : new Observation("complete");
+        }
+        catch (Exception exception)
+        {
+            return Describe(stage, exception);
         }
     }
 

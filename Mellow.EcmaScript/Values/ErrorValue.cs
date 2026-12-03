@@ -1,3 +1,5 @@
+using Mellow.EcmaScript.Operators;
+
 namespace Mellow.EcmaScript.Values
 {
     /// <summary>
@@ -15,6 +17,7 @@ namespace Mellow.EcmaScript.Values
             new StringValue((thisValue as ErrorValue ?? throw new Exception("toString called on something that isn't an error")).ToString()));
 
         private readonly OrderedDictionary<IValue, IValue> properties = new OrderedDictionary<IValue, IValue>();
+        private ObjectValue? standardProperties;
 
         public ErrorValue(string name, string? message, IValue? cause = null, Exception? hostException = null)
         {
@@ -24,6 +27,44 @@ namespace Mellow.EcmaScript.Values
             Cause = cause;
             HostException = hostException;
             frames = CallStack.Capture();
+            if (Realm.Current.IsStandards) _ = OwnPropertyStore;
+        }
+
+        internal bool IsStandard => standardProperties is not null || Realm.Current.IsStandards;
+
+        internal ObjectValue OwnPropertyStore
+        {
+            get
+            {
+                if (standardProperties is not null) return standardProperties;
+                IValue prototype = Prototype is UndefinedValue ? Realm.Current.ErrorPrototype(Type) : Prototype;
+                standardProperties = new ObjectValue(prototype);
+                if (Builtins.Globals.Get(Type) is not Builtins.ErrorConstructor)
+                    standardProperties.DefineOwn(new StringValue("name"), new StringValue(Name), enumerable: false);
+                if (Message is not null) standardProperties.DefineOwn(new StringValue("message"), new StringValue(Message), enumerable: false);
+                if (Cause is not null) standardProperties.DefineOwn(new StringValue("cause"), Cause, enumerable: false);
+                standardProperties.DefineOwn(new StringValue("stack"), new StringValue(Stack), enumerable: false);
+                foreach ((IValue key, IValue value) in properties) standardProperties.DefineOwn(key, value);
+                return standardProperties;
+            }
+        }
+
+        internal static void InitializePrototype(ObjectValue prototype, string name, IFunction constructor)
+        {
+            prototype.DefineOwn(new StringValue("constructor"), constructor, enumerable: false);
+            prototype.DefineOwn(new StringValue("name"), new StringValue(name), enumerable: false);
+            prototype.DefineOwn(new StringValue("message"), new StringValue(""), enumerable: false);
+            if (name == "Error")
+                prototype.DefineOwn(new StringValue("toString"), new NativeFunction("toString", (receiver, _) =>
+                {
+                    if (!PropertyAccess.IsObject(receiver))
+                        throw new ScriptException(new ErrorValue("TypeError", "Error.toString requires an object"));
+                    string ErrorText(string field, string fallback) =>
+                        receiver[new StringValue(field)] is IValue value and not UndefinedValue ? value.AsString() : fallback;
+                    string errorName = ErrorText("name", "Error");
+                    string message = ErrorText("message", "");
+                    return new StringValue(errorName.Length == 0 ? message : message.Length == 0 ? errorName : $"{errorName}: {message}");
+                }), enumerable: false);
         }
 
         /// <summary>The calls in progress when it was created, for <see cref="Stack"/>.</summary>
@@ -63,7 +104,7 @@ namespace Mellow.EcmaScript.Values
         /// <summary>Properties added to the error (not <c>name</c>, <c>message</c> or <c>cause</c>), in the order they were added.</summary>
         internal IEnumerable<KeyValuePair<IValue, IValue>> OwnProperties => properties;
 
-        internal bool HasOwn(IValue key) => key switch
+        internal bool HasOwn(IValue key) => IsStandard ? OwnPropertyStore.HasOwn(key) : key switch
         {
             StringValue { Value: "message" } => Message is not null,
             StringValue { Value: "cause" } => Cause is not null,
@@ -74,6 +115,7 @@ namespace Mellow.EcmaScript.Values
         {
             get
             {
+                if (IsStandard) return OwnPropertyStore.Get(key, this);
                 switch (key)
                 {
                     case StringValue { Value: "name" }: return new StringValue(Name);
@@ -91,6 +133,12 @@ namespace Mellow.EcmaScript.Values
             }
             set
             {
+                if (IsStandard)
+                {
+                    if (!OwnPropertyStore.TrySet(key, value, this))
+                        throw new ScriptException(new ErrorValue("TypeError", $"Cannot assign error property '{key}'"));
+                    return;
+                }
                 switch (key)
                 {
                     case StringValue { Value: "name" }: Name = value.ToString() ?? ""; return;

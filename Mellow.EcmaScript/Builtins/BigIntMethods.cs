@@ -18,7 +18,9 @@ namespace Mellow.EcmaScript.Builtins
 
         private BigIntConstructor() : base("BigInt", (thisValue, args) => new BigIntValue(Convert(Arguments.Get(args, 0))), Members())
         {
-            InstanceTest = value => false;
+            InstanceTest = value => value is PrimitiveObject { Value: BigIntValue };
+            PrototypeObject = () => Realm.Current.BigIntPrototype;
+            Arity = 1;
         }
 
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget) =>
@@ -74,7 +76,7 @@ namespace Mellow.EcmaScript.Builtins
         /// <summary>Text as a BigInt, as JavaScript's StringToBigInt reads it, or null if it isn't one.</summary>
         internal static BigInteger? Parse(string text)
         {
-            text = text.Trim();
+            text = Operations.TrimNumericText(text);
             if (text.Length == 0) return BigInteger.Zero;
             if (text.Length > 2 && text[0] == '0' && "xXoObB".IndexOf(text[1]) >= 0)
             {
@@ -132,13 +134,18 @@ namespace Mellow.EcmaScript.Builtins
         /// </summary>
         public static int? Compare(IValue left, IValue right)
         {
-            if (left is not BigIntValue && right is not BigIntValue) return null;
-            double? a = Numeric(left), b = Numeric(right);
             if (left is BigIntValue x && right is BigIntValue y) return x.Value.CompareTo(y.Value);
-            if (left is BigIntValue big && Exact(right) is BigInteger exactRight) return big.Value.CompareTo(exactRight);
-            if (right is BigIntValue other && Exact(left) is BigInteger exactLeft) return exactLeft.CompareTo(other.Value);
-            if (a is null || b is null || double.IsNaN(a.Value) || double.IsNaN(b.Value)) return null;
-            return a.Value.CompareTo(b.Value);
+            if (left is BigIntValue big) return CompareNumber(big.Value, right.AsDouble());
+            return right is BigIntValue other ? -CompareNumber(other.Value, left.AsDouble()) : null;
+        }
+
+        private static int? CompareNumber(BigInteger value, double number)
+        {
+            if (double.IsNaN(number)) return null;
+            if (double.IsPositiveInfinity(number)) return -1;
+            if (double.IsNegativeInfinity(number)) return 1;
+            int comparison = value.CompareTo(new BigInteger(number));
+            return comparison != 0 ? comparison : Math.Truncate(number).CompareTo(number);
         }
 
         /// <summary><c>==</c> between a BigInt and something else: equal if they're the same whole number.</summary>
@@ -160,16 +167,6 @@ namespace Mellow.EcmaScript.Builtins
             _ => null,
         };
 
-        private static double? Numeric(IValue value) => value switch
-        {
-            BigIntValue big => (double)big.Value,
-            IntegerValue integer => integer.Value,
-            NumberValue number => number.Value,
-            StringValue text => Operations.StringToNumber(text.Value),
-            BooleanValue boolean => boolean.Value ? 1 : 0,
-            NullValue => 0,
-            _ => double.NaN,
-        };
     }
 
     /// <summary>A BigInt literal: <c>123n</c>, <c>1_000n</c>.</summary>

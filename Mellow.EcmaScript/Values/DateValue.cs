@@ -17,11 +17,15 @@ namespace Mellow.EcmaScript.Values
 
         /// <summary>The largest time value a date can hold, ±100,000,000 days from 1970, as in JavaScript.</summary>
         public const double MaxTime = 8.64e15;
+        private ObjectValue? properties;
 
         public DateValue(double time)
         {
             Time = TimeClip(time);
+            if (Realm.Current.IsStandards) properties = new ObjectValue(Realm.Current.DatePrototype);
         }
+
+        internal ObjectValue OwnPropertyStore => properties ??= new ObjectValue(Realm.Current.DatePrototype);
 
         /// <summary>Milliseconds since 1970-01-01T00:00:00Z, or NaN for an invalid date.</summary>
         public double Time { get; set; }
@@ -35,8 +39,15 @@ namespace Mellow.EcmaScript.Values
 
         public IValue this[IValue key]
         {
-            get => key is StringValue name ? Builtins.DateMethods.Get(name.Value) : UndefinedValue.Instance;
-            set => throw new Exception("Dates have no settable properties; use the set methods");
+            get => properties is not null || Realm.Current.IsStandards ? OwnPropertyStore.Get(key, this)
+                : key is StringValue name ? Builtins.DateMethods.Get(name.Value) : UndefinedValue.Instance;
+            set
+            {
+                if (properties is null && !Realm.Current.IsStandards)
+                    throw new Exception("Dates have no settable properties; use the set methods");
+                if (!OwnPropertyStore.TrySet(key, value, this))
+                    throw new ScriptException(new ErrorValue("TypeError", $"Cannot set date property '{key}'"));
+            }
         }
 
         // As in JavaScript, == compares dates by identity; compare getTime() to compare their values.

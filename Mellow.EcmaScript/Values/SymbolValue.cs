@@ -13,7 +13,23 @@
     public sealed class SymbolValue : IValue
     {
         private static readonly NativeFunction toStringMethod = new NativeFunction("toString", (thisValue, args) =>
-            new StringValue((thisValue as SymbolValue ?? throw new ScriptException(new ErrorValue("TypeError", "toString called on something that isn't a symbol"))).ToString()));
+            new StringValue(RequireSymbol(thisValue).ToString()));
+
+        private static SymbolValue RequireSymbol(IValue value) => PrimitiveObject.Unwrap(value) as SymbolValue ??
+            throw new ScriptException(new ErrorValue("TypeError", "Symbol method called on a value without a symbol"));
+
+        internal static void InitializePrototype(ObjectValue prototype)
+        {
+            prototype.DefineOwn(new StringValue("constructor"), Builtins.SymbolConstructor.Instance, enumerable: false);
+            prototype.DefineOwn(new StringValue("toString"), toStringMethod, enumerable: false);
+            prototype.DefineOwn(new StringValue("valueOf"), new NativeFunction("valueOf", (receiver, _) => RequireSymbol(receiver)), enumerable: false);
+            prototype.DefineAccessor(new StringValue("description"), new NativeFunction("get description", (receiver, _) =>
+                RequireSymbol(receiver).Description is string description ? new StringValue(description) : UndefinedValue.Instance),
+                null, enumerable: false);
+            prototype.DefineDataProperty(ToPrimitive, new NativeFunction("[Symbol.toPrimitive]", (receiver, _) => RequireSymbol(receiver))
+                { Arity = 1 }, false, false, true);
+            prototype.DefineDataProperty(ToStringTag, new StringValue("Symbol"), false, false, true);
+        }
 
         public SymbolValue(string? description)
         {
@@ -34,6 +50,10 @@
 
         /// <summary><c>Symbol.hasInstance</c>: the key of the method <c>instanceof</c> calls on its right-hand side.</summary>
         public static SymbolValue HasInstance { get; } = new SymbolValue("Symbol.hasInstance");
+        public static SymbolValue Species { get; } = new SymbolValue("Symbol.species");
+        public static SymbolValue Replace { get; } = new SymbolValue("Symbol.replace");
+
+        public static SymbolValue Unscopables { get; } = new SymbolValue("Symbol.unscopables");
 
         /// <summary>The description it was made with, or <c>null</c>.</summary>
         public string? Description { get; }
@@ -43,7 +63,7 @@
 
         public IValue this[IValue key]
         {
-            get => key is StringValue name ? name.Value switch
+            get => Realm.Current.IsStandards ? Realm.Current.SymbolPrototype.Get(key, this) : key is StringValue name ? name.Value switch
             {
                 "description" => Description is null ? UndefinedValue.Instance : new StringValue(Description),
                 "toString" => toStringMethod,

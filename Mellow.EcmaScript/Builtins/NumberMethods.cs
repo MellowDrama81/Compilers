@@ -40,7 +40,8 @@ namespace Mellow.EcmaScript.Builtins
 
         private static NativeFunction Method(string name, Func<IValue, IReadOnlyList<IValue>, IValue> implementation) =>
             new NativeFunction(name, (thisValue, args) =>
-                implementation(thisValue is IntegerValue or NumberValue ? thisValue : throw new Exception($"{name} called on something that isn't a number"), args));
+                implementation(PrimitiveObject.Unwrap(thisValue) is IValue number and (IntegerValue or NumberValue)
+                    ? number : throw new Exception($"{name} called on something that isn't a number"), args));
 
         private static string ToRadix(long value, int radix)
         {

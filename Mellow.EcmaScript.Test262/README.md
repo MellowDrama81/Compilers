@@ -48,6 +48,10 @@ The `--constructor-syntax` option runs the ECMAScript syntax gate through `EcmaS
 python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker Mellow.EcmaScript.Test262/bin/Release/net9.0/Mellow.EcmaScript.Test262.dll --output artifacts/test262-constructor-syntax --constructor-syntax --jobs 6 --timeout 35
 ```
 
+## Standards Script execution
+
+Use `--standards-runtime` with `--select` to run focused tests through `EcmaScriptRuntime`. Each variant has a fresh realm. Test262 harness scripts and the parsed test Script run in that same realm. The runner records the observed phase and error type, and returns a nonzero exit code if an in-scope variant fails. The [Phase 2 handover](../handover.md#reproduce-the-checks) lists the focused runtime groups and sample command.
+
 ## Recorded Phase 0 baseline
 
 The pinned inventory contains **53,404 source files** and **102,578 variants** before profile exclusions. The in-profile inventory maps **1,310 clause annotations** and **178 feature tags** across **244 directory groups**. The recorded sample represents all 244 groups and all 178 tags, including cases that require unavailable host hooks.

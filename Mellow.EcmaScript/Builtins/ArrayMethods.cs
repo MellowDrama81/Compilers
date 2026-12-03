@@ -12,35 +12,35 @@ namespace Mellow.EcmaScript.Builtins
         private static readonly Dictionary<string, NativeFunction> methods = new[]
         {
             // Mutators
-            Method("push", (list, args) =>
+            ArrayMethod("push", 1, (list, args) =>
             {
                 list.CheckChange(adds: args.Count > 0, removes: false, writes: false);
                 list.Items.AddRange(args);
                 return new IntegerValue(list.Items.Count);
-            }),
-            Method("pop", (list, args) =>
+            }, Push),
+            ArrayMethod("pop", 0, (list, args) =>
             {
                 if (list.Items.Count == 0) return UndefinedValue.Instance;
                 list.CheckChange(adds: false, removes: true, writes: false);
-                IValue last = list.Items[^1];
+                IValue last = list[list.Items.Count - 1];
                 list.Items.RemoveAt(list.Items.Count - 1);
                 return last;
-            }),
-            Method("shift", (list, args) =>
+            }, (array, _) => Pop(array)),
+            ArrayMethod("shift", 0, (list, args) =>
             {
                 if (list.Items.Count == 0) return UndefinedValue.Instance;
                 list.CheckChange(adds: false, removes: true, writes: true);
-                IValue first = list.Items[0];
+                IValue first = list[0];
                 list.Items.RemoveAt(0);
                 return first;
-            }),
-            Method("unshift", (list, args) =>
+            }, (array, _) => Shift(array)),
+            ArrayMethod("unshift", 1, (list, args) =>
             {
                 list.CheckChange(adds: args.Count > 0, removes: false, writes: args.Count > 0);
                 list.Items.InsertRange(0, args);
                 return new IntegerValue(list.Items.Count);
-            }),
-            Method("splice", (list, args) =>
+            }, Unshift),
+            ArrayMethod("splice", 2, (list, args) =>
             {
                 int start = Arguments.Position(args, 0, list.Items.Count, 0);
                 int deleteCount = Arguments.IsMissing(args, 1)
@@ -52,21 +52,21 @@ namespace Mellow.EcmaScript.Builtins
                 list.Items.RemoveRange(start, deleteCount);
                 list.Items.InsertRange(start, args.Skip(2));
                 return new ListValue(removed);
-            }),
-            Method("reverse", (list, args) =>
+            }, Splice),
+            ArrayMethod("reverse", 0, (list, args) =>
             {
                 list.CheckChange(adds: false, removes: false, writes: list.Items.Count > 1);
                 list.Items.Reverse();
                 return list;
-            }),
-            Method("sort", (list, args) =>
+            }, (array, _) => Reverse(array)),
+            ArrayMethod("sort", 1, (list, args) =>
             {
-                list.CheckChange(adds: false, removes: false, writes: list.Items.Count > 1);
                 // As in JavaScript, with no comparer items are compared as text (so [10, 9, 1] sorts to [1, 10, 9]), and
                 // undefined items go last without being compared.
                 Comparison<IValue> compare = Arguments.IsMissing(args, 0)
                     ? (left, right) => string.CompareOrdinal(left.AsString(), right.AsString())
                     : CompareWith(Arguments.Function(args, 0, "sort"));
+                list.CheckChange(adds: false, removes: false, writes: list.Items.Count > 1);
                 // OrderBy is stable, like JavaScript's sort.
                 IValue[] sorted = list.Items.Where(item => item is not UndefinedValue)
                     .OrderBy(item => item, Comparer<IValue>.Create(compare))
@@ -74,7 +74,7 @@ namespace Mellow.EcmaScript.Builtins
                 list.Items.Clear();
                 list.Items.AddRange(sorted);
                 return list;
-            }),
+            }, (array, args) => Sort(array, Arguments.Get(args, 0))),
 
             // Accessors
             Method("slice", (list, args) =>
@@ -96,7 +96,7 @@ namespace Mellow.EcmaScript.Builtins
             // indexOf and lastIndexOf compare strictly (===), and includes treats NaN as equal to itself, as in JavaScript.
             Method("indexOf", (list, args) => new IntegerValue(list.Items.FindIndex(item => Operations.StrictlyEquals(item, Arguments.Get(args, 0))))),
             Method("lastIndexOf", (list, args) => new IntegerValue(list.Items.FindLastIndex(item => Operations.StrictlyEquals(item, Arguments.Get(args, 0))))),
-            Method("includes", (list, args) => BooleanValue.From(list.Items.Any(item => Operations.SameValueZero(item, Arguments.Get(args, 0))))),
+            Method("includes", (list, args) => BooleanValue.From(list.Iterate().Any(item => Operations.SameValueZero(item, Arguments.Get(args, 0))))),
             Method("join", (list, args) =>
             {
                 string separator = Arguments.Text(args, 0, ",");
@@ -105,7 +105,7 @@ namespace Mellow.EcmaScript.Builtins
                 if (!joining.Add(list)) return new StringValue("");
                 try
                 {
-                    return new StringValue(string.Join(separator, list.Items.ToArray().Select(JoinText)));
+                    return new StringValue(string.Join(separator, list.Iterate().ToArray().Select(JoinText)));
                 }
                 finally
                 {
@@ -117,54 +117,65 @@ namespace Mellow.EcmaScript.Builtins
             Method("forEach", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "forEach");
-                ForEach(list, callback, Arguments.Get(args, 1), (item, result) => true);
+                ForEach(list, callback, Arguments.Get(args, 1), (index, item, result) => true);
                 return UndefinedValue.Instance;
             }),
             Method("map", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "map");
-                List<IValue> result = new List<IValue>();
-                ForEach(list, callback, Arguments.Get(args, 1), (item, mapped) => { result.Add(mapped); return true; });
+                List<IValue> result = Enumerable.Repeat(ListValue.Hole, list.Length).ToList();
+                ForEach(list, callback, Arguments.Get(args, 1), (index, item, mapped) => { result[index] = mapped; return true; });
                 return new ListValue(result);
             }),
             Method("filter", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "filter");
                 List<IValue> result = new List<IValue>();
-                ForEach(list, callback, Arguments.Get(args, 1), (item, keep) => { if (keep.AsBool()) result.Add(item); return true; });
+                ForEach(list, callback, Arguments.Get(args, 1), (index, item, keep) => { if (keep.AsBool()) result.Add(item); return true; });
                 return new ListValue(result);
             }),
             Method("find", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "find");
                 IValue found = UndefinedValue.Instance;
-                ForEach(list, callback, Arguments.Get(args, 1), (item, match) => { if (match.AsBool()) { found = item; return false; } return true; });
+                ForEach(list, callback, Arguments.Get(args, 1), (index, item, match) =>
+                {
+                    if (!match.AsBool()) return true;
+                    found = item;
+                    return false;
+                }, visitHoles: true);
                 return found;
             }),
             Method("findIndex", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "findIndex");
-                int index = 0, found = -1;
-                ForEach(list, callback, Arguments.Get(args, 1), (item, match) => { if (match.AsBool()) { found = index; return false; } index++; return true; });
+                int found = -1;
+                ForEach(list, callback, Arguments.Get(args, 1), (index, item, match) =>
+                {
+                    if (!match.AsBool()) return true;
+                    found = index;
+                    return false;
+                }, visitHoles: true);
                 return new IntegerValue(found);
             }),
             Method("some", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "some");
                 bool any = false;
-                ForEach(list, callback, Arguments.Get(args, 1), (item, match) => { any = match.AsBool(); return !any; });
+                ForEach(list, callback, Arguments.Get(args, 1), (index, item, match) => { any = match.AsBool(); return !any; });
                 return BooleanValue.From(any);
             }),
             Method("every", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "every");
                 bool all = true;
-                ForEach(list, callback, Arguments.Get(args, 1), (item, match) => { all = match.AsBool(); return all; });
+                ForEach(list, callback, Arguments.Get(args, 1), (index, item, match) => { all = match.AsBool(); return all; });
                 return BooleanValue.From(all);
             }),
             Method("reduce", (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "reduce");
+                int length = list.Length;
                 int start = 0;
                 IValue accumulator;
                 if (args.Count > 1)
@@ -173,12 +184,13 @@ namespace Mellow.EcmaScript.Builtins
                 }
                 else
                 {
-                    if (list.Items.Count == 0) throw new Exception("reduce of an empty list with no initial value");
-                    accumulator = list.Items[0];
-                    start = 1;
+                    while (start < length && !list.HasProperty(start)) start++;
+                    if (start == length) throw new ScriptException(new ErrorValue("TypeError", "reduce of an empty list with no initial value"));
+                    accumulator = list[start++];
                 }
-                for (int i = start; i < list.Items.Count; i++)
-                    accumulator = callback.Call(UndefinedValue.Instance, new[] { accumulator, list.Items[i], new IntegerValue(i), list });
+                for (int i = start; i < length; i++)
+                    if (list.HasProperty(i))
+                        accumulator = callback.Call(UndefinedValue.Instance, new[] { accumulator, list[i], new IntegerValue(i), list });
                 return accumulator;
             }),
         }.Concat(AddedMethods()).ToDictionary(method => method.Name);
@@ -196,13 +208,17 @@ namespace Mellow.EcmaScript.Builtins
         /// Calls <paramref name="callback"/> with (element, index, list), and <paramref name="thisArg"/> as <c>this</c>, for each element, over a snapshot of the
         /// list, passing each result to <paramref name="handle"/>. Stops when <paramref name="handle"/> returns false.
         /// </summary>
-        private static void ForEach(ListValue list, IFunction callback, IValue thisArg, Func<IValue, IValue, bool> handle)
+        private static void ForEach(ListValue list, IFunction callback, IValue thisArg,
+            Func<int, IValue, IValue, bool> handle, bool visitHoles = false)
         {
-            IValue[] items = list.Items.ToArray();
-            for (int i = 0; i < items.Length; i++)
+            IValue[]? snapshot = Realm.Current.IsStandards ? null : list.Items.ToArray();
+            int length = list.Length;
+            for (int i = 0; i < length; i++)
             {
-                IValue result = callback.Call(thisArg, new[] { items[i], new IntegerValue(i), list });
-                if (!handle(items[i], result)) return;
+                if (snapshot is null && !visitHoles && !list.HasProperty(i)) continue;
+                IValue item = snapshot is null ? list[i] : snapshot[i];
+                IValue result = callback.Call(thisArg, new[] { item, new IntegerValue(i), list });
+                if (!handle(i, item, result)) return;
             }
         }
 

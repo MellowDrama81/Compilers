@@ -3,18 +3,43 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Mellow.EcmaScript.Operators;
 
 namespace Mellow.EcmaScript.Values
 {
-    public class ListValue : IIterable
+    public partial class ListValue : IIterable
     {
+        internal static IValue Hole { get; } = new ArrayHole();
+
         /// <summary>
         /// The elements, read live by index as in JavaScript: elements added during a <c>for…of</c> are visited, and
         /// removing elements ends the loop sooner.
         /// </summary>
         public IEnumerable<IValue> Iterate()
         {
-            for (int index = 0; index < values.Count; index++) yield return values[index];
+            if (IsExotic)
+            {
+                for (uint index = 0; index < ArrayLength; index++) yield return Get(IndexKey(index), this);
+                yield break;
+            }
+            for (int index = 0; index < values.Count; index++) yield return this[index];
+        }
+
+        private bool HasDenseIndex(long index) => index >= 0 && index < values.Count && !ReferenceEquals(values[(int)index], Hole);
+        internal bool HasIndex(long index) => HasDenseIndex(index) ||
+            index >= 0 && index < uint.MaxValue && elements?.ContainsKey((uint)index) == true;
+
+        internal IEnumerable<int> OwnIndices => Enumerable.Range(0, values.Count).Where(index => HasDenseIndex(index));
+
+        internal bool HasProperty(int index) => HasIndex(index) || PropertyAccess.IsObject(ArrayPrototype) && Operations.In(
+            new StringValue(index.ToString(System.Globalization.CultureInfo.InvariantCulture)), ArrayPrototype);
+
+        internal bool DeleteIndex(long index)
+        {
+            if (!HasIndex(index)) return true;
+            if (Integrity >= ListIntegrity.Sealed) return false;
+            values[(int)index] = Hole;
+            return true;
         }
 
         private readonly List<IValue> values = new List<IValue>();
@@ -44,8 +69,9 @@ namespace Mellow.EcmaScript.Values
         }
 
         /// <summary><c>Object.getOwnPropertyDescriptor</c> for an index or <c>length</c>.</summary>
-        internal IValue DescribeProperty(IValue key)
+        internal PropertyDescriptor? GetOwnDescriptor(IValue key)
         {
+            if (IsExotic) return ArrayDescriptor(key);
             IValue value;
             bool isLength = key is StringValue { Value: "length" };
             if (isLength) value = new IntegerValue(values.Count);
@@ -58,31 +84,36 @@ namespace Mellow.EcmaScript.Values
                         && parsed.ToString(System.Globalization.CultureInfo.InvariantCulture) == text.Value => parsed,
                     _ => null,
                 };
-                if (index is not long i || i < 0 || i >= values.Count) return UndefinedValue.Instance;
+                if (index is not long i || !HasIndex(i)) return null;
                 value = values[(int)i];
             }
-            ObjectValue descriptor = Realm.NewObject();
-            descriptor[new StringValue("value")] = value;
-            descriptor[new StringValue("writable")] = BooleanValue.From(Integrity != ListIntegrity.Frozen);
-            descriptor[new StringValue("enumerable")] = BooleanValue.From(!isLength);
-            descriptor[new StringValue("configurable")] = BooleanValue.From(!isLength && Integrity < ListIntegrity.Sealed);
-            return descriptor;
+            return new PropertyDescriptor(!isLength, !isLength && Integrity < ListIntegrity.Sealed,
+                value, Integrity != ListIntegrity.Frozen);
         }
 
         public ListValue() 
         {
             values = new List<IValue>();
+            if (Realm.Current.IsStandards) originalPrototype = Realm.Current.ArrayIntrinsicPrototype;
         }
 
-        public ListValue(IEnumerable<IValue> values)
+        public ListValue(IEnumerable<IValue> values) : this()
         {
             this.values = values.ToList();
+        }
+
+        internal ListValue(ObjectValue properties, ObjectValue arrayPrototype)
+        {
+            namedProperties = properties;
+            originalPrototype = arrayPrototype;
         }
 
         public IValue this[IValue key] 
         { 
             get
             {                
+                if (IsExotic) return Get(key, this);
+                key = PropertyAccess.IndexedKey(this, key);
                 if(key is StringValue stringKey)
                 {
                     switch (stringKey.Value)
@@ -112,6 +143,12 @@ namespace Mellow.EcmaScript.Values
             
             set
             {
+                if (IsExotic)
+                {
+                    if (!TrySet(key, value, this)) throw WriteError(key);
+                    return;
+                }
+                key = PropertyAccess.IndexedKey(this, key);
                 if (key is StringValue stringKey)
                 {
                     switch (stringKey.Value)
@@ -137,16 +174,24 @@ namespace Mellow.EcmaScript.Values
         {
             get
             {
-                if (index >= 0 && index < values.Count)
+                if (IsExotic) return Get(new IntegerValue(index), this);
+                if (HasIndex(index))
                     return values[index];
 
-                return UndefinedValue.Instance;
+                IValue key = new StringValue(index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                return Realm.Current.ArrayPrototype.Get(key, this);
             }
 
             set
             {
+                if (IsExotic)
+                {
+                    IValue key = new IntegerValue(index);
+                    if (!TrySet(key, value, this)) throw WriteError(key);
+                    return;
+                }
                 if (index < 0) throw new ArgumentOutOfRangeException("index");
-                CheckChange(adds: index >= values.Count, removes: false, writes: true);
+                CheckChange(adds: !HasIndex(index), removes: false, writes: true);
                 if (index >= values.Count) Length = index + 1;
                 values[index] = value;
             }
@@ -156,13 +201,20 @@ namespace Mellow.EcmaScript.Values
         {
             get
             {
-                return new IntegerValue(Length);
+                return new IntegerValue(IsExotic ? ArrayLength : Length);
             }
 
             set
             {
-                if (value is not IntegerValue integerValue) throw new Exception("length must be an integer");
-                Length = (int)integerValue.Value;
+                if (IsExotic)
+                {
+                    if (!TrySet(lengthKey, value, this)) throw WriteError(lengthKey);
+                }
+                else
+                {
+                    if (value is not IntegerValue integerValue) throw new Exception("length must be an integer");
+                    Length = (int)integerValue.Value;
+                }
             }
         }
 
@@ -170,23 +222,36 @@ namespace Mellow.EcmaScript.Values
         {
             get
             {
-                return values.Count;
+                return IsExotic ? (int)Math.Min(ArrayLength, int.MaxValue) : values.Count;
             }
 
             set
             {
                 if (value < 0) throw new Exception();
+                if (IsExotic)
+                {
+                    LengthValue = new IntegerValue(value);
+                    return;
+                }
                 CheckChange(adds: value > values.Count, removes: value < values.Count, writes: false);
 
                 if (value < values.Count) values.RemoveRange(value, values.Count - value);
-                else if (value > values.Count) values.AddRange(Enumerable.Repeat(NullValue.Instance, value - values.Count));
+                else if (value > values.Count) values.AddRange(Enumerable.Repeat(
+                    Realm.Current.IsStandards ? Hole : NullValue.Instance, value - values.Count));
             }
         }
 
         public bool Equals(IValue? other) => other == this;
 
         public override string ToString() =>
-            ValueFormatter.FormatContainer(this, "[", "]", "[...]", values.Select(ValueFormatter.FormatNested));
+            ValueFormatter.FormatContainer(this, "[", "]", "[...]", values.Select(value => ReferenceEquals(value, Hole) ? "" : ValueFormatter.FormatNested(value)));
+
+        private sealed class ArrayHole : IValue
+        {
+            public IValue this[IValue key] { get => UndefinedValue.Instance; set { } }
+            public bool Equals(IValue? other) => ReferenceEquals(this, other);
+            public override string ToString() => "";
+        }
     }
 
     /// <summary>How far a list has been locked: see <see cref="ListValue.CheckChange"/>.</summary>

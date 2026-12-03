@@ -6,6 +6,8 @@ namespace Mellow.EcmaScript.Builtins
     /// <summary>The methods of typed arrays (see <see cref="TypedArrayValue"/>), which work as the array methods of the same names do.</summary>
     internal static class TypedArrayMethods
     {
+        internal static IEnumerable<string> Names => methods.Keys;
+
         private static readonly Dictionary<string, NativeFunction> methods = new[]
         {
             Method("at", (array, args) =>

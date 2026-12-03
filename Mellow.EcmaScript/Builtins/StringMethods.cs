@@ -108,7 +108,16 @@ namespace Mellow.EcmaScript.Builtins
             Method("replace", (text, args) =>
             {
                 IValue replacement = Arguments.Get(args, 1);
-                if (Arguments.Get(args, 0) is RegexValue regex)
+                IValue search = Arguments.Get(args, 0);
+                if (Realm.Current.IsStandards && !Operations.IsNullish(search))
+                {
+                    IValue method = search[SymbolValue.Replace];
+                    if (method is IFunction replace)
+                        return replace.Call(search, [new StringValue(text), replacement]);
+                    if (!Operations.IsNullish(method))
+                        throw new ScriptException(new ErrorValue("TypeError", "Symbol.replace is not callable"));
+                }
+                if (search is RegexValue regex && !Realm.Current.IsStandards)
                     return new StringValue(ReplaceByRegex(text, regex, replacement, all: regex.Global));
                 return new StringValue(ReplaceText(text, Search(args), replacement, all: false));
             }),
@@ -133,7 +142,8 @@ namespace Mellow.EcmaScript.Builtins
 
         private static NativeFunction Method(string name, Func<string, IReadOnlyList<IValue>, IValue> implementation) =>
             new NativeFunction(name, (thisValue, args) =>
-                implementation((thisValue as StringValue)?.Value ?? throw new Exception($"{name} called on something that isn't a string"), args));
+                implementation((PrimitiveObject.Unwrap(thisValue) as StringValue)?.Value
+                    ?? throw new Exception($"{name} called on something that isn't a string"), args));
 
         private static string Search(IReadOnlyList<IValue> args) => Arguments.Text(args, 0, "undefined");
 
@@ -144,7 +154,7 @@ namespace Mellow.EcmaScript.Builtins
             _ => new RegexValue(value.AsString(), defaultFlags),
         };
 
-        private static string ReplaceByRegex(string text, RegexValue regex, IValue replacement, bool all)
+        internal static string ReplaceByRegex(string text, RegexValue regex, IValue replacement, bool all)
         {
             if (!all)
             {

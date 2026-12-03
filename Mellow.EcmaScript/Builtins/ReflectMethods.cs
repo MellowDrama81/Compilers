@@ -10,12 +10,17 @@ namespace Mellow.EcmaScript.Builtins
     {
         public static NamespaceValue Reflect { get; } = new NamespaceValue("Reflect", new[]
         {
-            Member("get", args => Arguments.Get(args, 2) is UndefinedValue
-                ? Object(args, "get")[Arguments.Get(args, 1)]
-                : PropertyAccess.Get(Object(args, "get"), Arguments.Get(args, 1), Arguments.Get(args, 2))),
+            Member("get", args =>
+            {
+                IValue target = Object(args, "get");
+                IValue key = Key(args);
+                return PropertyAccess.Get(target, key, args.Count < 3 ? target : args[2]);
+            }),
             Member("set", args =>
             {
                 IValue target = Object(args, "set");
+                if (Realm.Current.IsStandards)
+                    return BooleanValue.From(ObjectOperations.Set(target, Key(args), Arguments.Get(args, 2), args.Count < 4 ? target : args[3]));
                 try
                 {
                     target[Arguments.Get(args, 1)] = Arguments.Get(args, 2);
@@ -27,12 +32,19 @@ namespace Mellow.EcmaScript.Builtins
                     return BooleanValue.False;
                 }
             }),
-            Member("has", args => BooleanValue.From(Operations.In(Arguments.Get(args, 1), Object(args, "has")))),
+            Member("has", args =>
+            {
+                IValue target = Object(args, "has");
+                return BooleanValue.From(Operations.In(Key(args), target));
+            }),
             Member("deleteProperty", args =>
             {
+                IValue target = Object(args, "deleteProperty");
+                if (Realm.Current.IsStandards)
+                    return BooleanValue.From(ObjectOperations.Delete(target, Key(args)));
                 try
                 {
-                    return BooleanValue.From(Operations.Delete(Object(args, "deleteProperty"), Arguments.Get(args, 1)));
+                    return BooleanValue.From(Operations.Delete(target, Arguments.Get(args, 1)));
                 }
                 catch (ScriptException exception) when (exception.Value is ErrorValue { Name: "TypeError" })
                 {
@@ -49,14 +61,16 @@ namespace Mellow.EcmaScript.Builtins
             {
                 IValue target = Object(args, "setPrototypeOf");
                 IValue prototype = Arguments.Get(args, 1);
-                if (prototype is not (ObjectValue or NullValue or ProxyValue))
+                if (prototype is not NullValue && !PropertyAccess.IsObject(prototype))
                     throw new ScriptException(new ErrorValue("TypeError", $"Object prototype may only be an Object or null: {ValueFormatter.FormatNested(prototype)}"));
                 return BooleanValue.From(ObjectOperations.SetPrototype(target, prototype, throwing: false));
             }),
             Member("defineProperty", args =>
             {
                 IValue target = Object(args, "defineProperty");
-                if (target is not ProxyValue && ObjectOperations.Store(target) is null) return BooleanValue.False;
+                if (target is not (ProxyValue or ListValue { IsExotic: true }) && ObjectOperations.Store(target) is null) return BooleanValue.False;
+                if (Realm.Current.IsStandards)
+                    return BooleanValue.From(ObjectOperations.Define(target, Key(args), Arguments.Get(args, 2), throwing: false));
                 try
                 {
                     return BooleanValue.From(ObjectOperations.Define(target, Arguments.Get(args, 1), Arguments.Get(args, 2)));
@@ -66,17 +80,25 @@ namespace Mellow.EcmaScript.Builtins
                     return BooleanValue.False;
                 }
             }),
-            Member("getOwnPropertyDescriptor", args => ObjectOperations.Describe(Object(args, "getOwnPropertyDescriptor"), Arguments.Get(args, 1))),
+            Member("getOwnPropertyDescriptor", args => ObjectOperations.Describe(Object(args, "getOwnPropertyDescriptor"), Key(args))),
             Member("isExtensible", args => BooleanValue.From(ObjectOperations.IsExtensible(Object(args, "isExtensible")))),
             Member("preventExtensions", args => BooleanValue.From(ObjectOperations.PreventExtensions(Object(args, "preventExtensions")))),
             Member("apply", args =>
             {
                 IFunction function = Arguments.Get(args, 0) as IFunction
                     ?? throw new ScriptException(new ErrorValue("TypeError", "Reflect.apply expects a function"));
+                if (Realm.Current.IsStandards)
+                    return function.Call(Arguments.Get(args, 1), Arguments.FromArrayLike(Arguments.Get(args, 2)));
                 return function.Call(Arguments.Get(args, 1), Iteration.Values(Arguments.Get(args, 2), "Reflect.apply's arguments", "used as arguments").ToArray());
             }),
             Member("construct", args =>
             {
+                if (Realm.Current.IsStandards)
+                {
+                    IFunction target = CallOperations.RequireConstructor(Arguments.Get(args, 0));
+                    IFunction effectiveNewTarget = args.Count < 3 ? target : CallOperations.RequireConstructor(args[2]);
+                    return CallOperations.Construct(target, Arguments.FromArrayLike(Arguments.Get(args, 1)), effectiveNewTarget);
+                }
                 IValue[] arguments = Iteration.Values(Arguments.Get(args, 1), "Reflect.construct's arguments", "used as arguments").ToArray();
                 IFunction newTarget = Arguments.IsMissing(args, 2) ? Arguments.Get(args, 0) as IFunction ?? NotConstructor(args) : Arguments.Get(args, 2) as IFunction ?? NotConstructor(args);
                 return Arguments.Get(args, 0) switch
@@ -87,6 +109,10 @@ namespace Mellow.EcmaScript.Builtins
                 };
             }),
         });
+
+        private static IValue Key(IReadOnlyList<IValue> args) => Realm.Current.IsStandards
+            ? ObjectOperations.ToPropertyKey(Arguments.Get(args, 1))
+            : Arguments.Get(args, 1);
 
         /// <summary>
         /// <c>new Proxy(target, handler)</c>, and <c>Proxy.revocable(target, handler)</c>, which gives
@@ -104,12 +130,14 @@ namespace Mellow.EcmaScript.Builtins
                         ProxyValue proxy = Create(args);
                         ObjectValue result = Realm.NewObject();
                         result[new StringValue("proxy")] = proxy;
-                        result[new StringValue("revoke")] = new NativeFunction("revoke", (thisValue, revokeArgs) => { proxy.Revoke(); return UndefinedValue.Instance; });
+                        result[new StringValue("revoke")] = new NativeFunction(Realm.Current.IsStandards ? "" : "revoke",
+                            (_, _) => { proxy.Revoke(); return UndefinedValue.Instance; });
                         return result;
                     }),
                 })
             {
                 InstanceTest = value => false;
+                Arity = 2;
             }
 
             public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget) => Create(arguments);
@@ -117,7 +145,8 @@ namespace Mellow.EcmaScript.Builtins
             private static ProxyValue Create(IReadOnlyList<IValue> args)
             {
                 IValue target = Arguments.Get(args, 0);
-                if (!PropertyAccess.IsObject(target) || Arguments.Get(args, 1) is not ObjectValue handler)
+                IValue handler = Arguments.Get(args, 1);
+                if (!PropertyAccess.IsObject(target) || !PropertyAccess.IsObject(handler))
                     throw new ScriptException(new ErrorValue("TypeError", "Cannot create proxy with a non-object as target or handler"));
                 return target is IFunction function ? new FunctionProxyValue(function, handler) : new ProxyValue(target, handler);
             }
@@ -135,6 +164,14 @@ namespace Mellow.EcmaScript.Builtins
             throw new ScriptException(new ErrorValue("TypeError", $"{ValueFormatter.FormatNested(Arguments.Get(args, 0))} is not a constructor"));
 
         private static KeyValuePair<string, IValue> Member(string name, Func<IReadOnlyList<IValue>, IValue> implementation) =>
-            new KeyValuePair<string, IValue>(name, new NativeFunction(name, (thisValue, args) => implementation(args)));
+            new(name, new NativeFunction(name, (_, args) => implementation(args))
+            {
+                Arity = name switch
+                {
+                    "apply" or "defineProperty" or "set" => 3,
+                    "construct" or "deleteProperty" or "get" or "getOwnPropertyDescriptor" or "has" or "revocable" or "setPrototypeOf" => 2,
+                    _ => 1,
+                },
+            });
     }
 }

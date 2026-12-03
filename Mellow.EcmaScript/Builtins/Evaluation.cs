@@ -20,7 +20,7 @@ namespace Mellow.EcmaScript.Builtins
             return new Scope(() => allowed.Value = previous);
         }
 
-        private static void Check(string what)
+        internal static void Check(string what)
         {
             if (!allowed.Value)
                 throw new ScriptException(new ErrorValue("EvalError", $"{what} is turned off; the host can turn it on with Interpreter.AllowEval()"));

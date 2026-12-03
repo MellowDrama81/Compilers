@@ -360,8 +360,12 @@ def main():
                         help="Check Mellow's native parser against positive syntax and parse-time negative Test262 cases")
     parser.add_argument("--constructor-syntax", action="store_true",
                         help="Check the in-development ECMAScript constructor grammar without evaluation")
+    parser.add_argument("--standards-runtime", action="store_true",
+                        help="Execute parsed ECMAScript Script roots in a new realm for each Test262 case")
     options = parser.parse_args()
     syntax_only = options.syntax_only or options.constructor_syntax
+    if options.standards_runtime and syntax_only:
+        parser.error("--standards-runtime runs execution cases and cannot be combined with syntax-only checks")
     if (options.jobs < 1 or not isfinite(options.timeout) or options.timeout <= 0
             or min(options.max_files, options.sample_per_group) < 0):
         parser.error("jobs and timeout must be positive, and sample and file limits cannot be negative")
@@ -394,6 +398,8 @@ def main():
         parser.error("No in-profile Test262 cases matched the sample")
     batches = [cases[index::options.jobs] for index in range(options.jobs)]
     command = ["dotnet", str(worker), str(suite)]
+    if options.standards_runtime:
+        command.append("--standards-runtime")
     print(f"{population} variants discovered, {len(cases)} selected", flush=True)
     harness_timeout = max(30, options.timeout)
     preflight = {} if syntax_only else preflight_harness(cases, suite, command, harness_timeout, min(4, options.jobs))
@@ -442,12 +448,14 @@ def main():
                    population=population, samplePerGroup=options.sample_per_group, syntaxOnly=syntax_only)
     if syntax_only:
         summary["parser"] = "Mellow.EcmaScript.EcmaScriptParser" if options.constructor_syntax else "Mellow.EcmaScript.Interpreter.Parse"
+    if options.standards_runtime:
+        summary["runtime"] = "Mellow.EcmaScript.EcmaScriptRuntime"
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     inventory_path.replace(output / "inventory.json")
     results_path.replace(output / "results.jsonl")
     summary_path.replace(output / "summary.json")
     print(json.dumps(totals, sort_keys=True))
-    return int(syntax_only and processed != totals["pass"] + totals["excluded"])
+    return int((syntax_only or options.standards_runtime) and processed != totals["pass"] + totals["excluded"])
 
 
 if __name__ == "__main__":

@@ -20,6 +20,11 @@ namespace Mellow.EcmaScript.Values
         private static Realm? current;
 
         private static readonly Lazy<Realm> shared = new Lazy<Realm>(() => new Realm());
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<NativeFunction, ObjectValue> nativeProperties = new();
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<NamespaceValue, ObjectValue> namespaceProperties = new();
+        private readonly Dictionary<TypedArrayKind, ObjectValue> typedArrayPrototypes = [];
+        private ObjectValue? typedArrayPrototype;
+        private readonly Dictionary<string, ObjectValue> errorPrototypes = new(StringComparer.Ordinal);
 
         /// <summary>The realm of the program running on this thread, or the shared one.</summary>
         public static Realm Current => current ?? shared.Value;
@@ -28,27 +33,51 @@ namespace Mellow.EcmaScript.Values
         internal static IDisposable Begin()
         {
             if (current is not null) return NoScope.Instance;
-            current = new Realm();
-            return new Scope();
+            return new Realm().Enter();
         }
 
-        private Realm()
+        internal static Realm Create() => new Realm(standards: true);
+
+        internal IDisposable Enter()
         {
-            ObjectPrototype = new ObjectValue(UndefinedValue.Instance);
-            FunctionPrototype = new ObjectValue(ObjectPrototype);
+            if (ReferenceEquals(current, this)) return NoScope.Instance;
+            Realm? previous = current;
+            current = this;
+            return new Scope(previous);
+        }
+
+        private Realm(bool standards = false)
+        {
+            IsStandards = standards;
+            ObjectPrototype = new ObjectValue(UndefinedValue.Instance) { HasImmutablePrototype = standards };
+            FunctionPrototype = standards ? new FunctionPrototypeObject(ObjectPrototype) : new ObjectValue(ObjectPrototype);
             ArrayPrototype = new ObjectValue(ObjectPrototype);
             StringPrototype = new ObjectValue(ObjectPrototype);
             NumberPrototype = new ObjectValue(ObjectPrototype);
             BooleanPrototype = new ObjectValue(ObjectPrototype);
+            SymbolPrototype = new ObjectValue(ObjectPrototype);
+            BigIntPrototype = new ObjectValue(ObjectPrototype);
+            DatePrototype = new ObjectValue(ObjectPrototype);
+            RegExpPrototype = new ObjectValue(ObjectPrototype);
 
             Fill(ObjectPrototype, PrototypeMethods.Object, "Object");
             Fill(FunctionPrototype, PrototypeMethods.Function, "Function");
             Fill(ArrayPrototype, ArrayMethods.Names.Select(name => (NativeFunction)ArrayMethods.Get(name)), "Array");
-            ArrayPrototype.DefineOwn(SymbolValue.Iterator, Iteration.IteratorMethod, enumerable: false);
+            ArrayPrototype.DefineOwn(SymbolValue.Iterator,
+                standards ? ArrayMethods.Get("values") : Iteration.IteratorMethod, enumerable: false);
+            ArrayIntrinsicPrototype = standards ? new ListValue(ArrayPrototype, ObjectPrototype) : ArrayPrototype;
             Fill(StringPrototype, StringMethods.Names.Select(name => (NativeFunction)StringMethods.Get(name)), "String");
             StringPrototype.DefineOwn(SymbolValue.Iterator, Iteration.IteratorMethod, enumerable: false);
             Fill(NumberPrototype, NumberMethods.Names.Select(name => (NativeFunction)NumberMethods.Get(name)), "Number");
             Fill(BooleanPrototype, PrototypeMethods.Boolean, "Boolean");
+            if (standards)
+            {
+                SymbolValue.InitializePrototype(SymbolPrototype);
+                BigIntValue.InitializePrototype(BigIntPrototype);
+                Fill(DatePrototype, DateMethods.Names.Select(name => (NativeFunction)DateMethods.Get(name)), "Date");
+                Fill(RegExpPrototype, RegexMethods.Names.Select(name => (NativeFunction)RegexMethods.Get(name)), "RegExp");
+                RegexMethods.InitializePrototype(RegExpPrototype);
+            }
             Global = new GlobalObject(this);
         }
 
@@ -57,10 +86,54 @@ namespace Mellow.EcmaScript.Values
 
         public ObjectValue ObjectPrototype { get; }
         public ObjectValue FunctionPrototype { get; }
+        internal NativeFunction ThrowTypeError { get; } = new("", (_, _) =>
+            throw new ScriptException(new ErrorValue("TypeError", "Access to this property is restricted")));
         public ObjectValue ArrayPrototype { get; }
+        internal IValue ArrayIntrinsicPrototype { get; }
+
+        internal ObjectValue NativeProperties(NativeFunction function) =>
+            nativeProperties.GetValue(function, native => native.CreateProperties(this));
+        internal ObjectValue NamespaceProperties(NamespaceValue value) =>
+            namespaceProperties.GetValue(value, space => space.CreateProperties(this));
         public ObjectValue StringPrototype { get; }
         public ObjectValue NumberPrototype { get; }
         public ObjectValue BooleanPrototype { get; }
+        internal ObjectValue SymbolPrototype { get; }
+        internal ObjectValue BigIntPrototype { get; }
+        internal ObjectValue DatePrototype { get; }
+        internal ObjectValue RegExpPrototype { get; }
+
+        internal ObjectValue TypedArrayPrototype(TypedArrayKind kind)
+        {
+            if (typedArrayPrototypes.TryGetValue(kind, out ObjectValue? prototype)) return prototype;
+            if (typedArrayPrototype is null)
+            {
+                typedArrayPrototype = new ObjectValue(ObjectPrototype);
+                TypedArrayValue.InitializePrototype(typedArrayPrototype);
+            }
+            prototype = new ObjectValue(typedArrayPrototype);
+            prototype.DefineOwn(new StringValue("constructor"), BinaryData.ConstructorFor(kind), enumerable: false);
+            prototype.DefineDataProperty(new StringValue("BYTES_PER_ELEMENT"), new IntegerValue(BinaryData.Size(kind)), false, false, false);
+            typedArrayPrototypes.Add(kind, prototype);
+            return prototype;
+        }
+
+        internal ObjectValue ErrorPrototype(string name)
+        {
+            if (errorPrototypes.TryGetValue(name, out ObjectValue? prototype)) return prototype;
+            if (Globals.Get(name) is not ErrorConstructor constructor) return ErrorPrototype("Error");
+            prototype = new ObjectValue(name == "Error" ? ObjectPrototype : ErrorPrototype("Error"));
+            ErrorValue.InitializePrototype(prototype, name, constructor);
+            errorPrototypes.Add(name, prototype);
+            return prototype;
+        }
+
+        internal bool IsStandards { get; }
+
+        private sealed class FunctionPrototypeObject(IValue prototype) : ObjectValue(prototype), IFunction
+        {
+            public IValue Call(IValue thisValue, IEnumerable<IValue> arguments) => UndefinedValue.Instance;
+        }
 
         /// <summary>A new object with <c>Object.prototype</c> as its prototype, as an object literal makes.</summary>
         public static ObjectValue NewObject() => new ObjectValue(Current.ObjectPrototype);
@@ -73,7 +146,7 @@ namespace Mellow.EcmaScript.Values
                 prototype.DefineOwn(new StringValue("constructor"), global, enumerable: false);
         }
 
-        private sealed class Scope : IDisposable
+        private sealed class Scope(Realm? previous) : IDisposable
         {
             private bool disposed;
 
@@ -81,7 +154,7 @@ namespace Mellow.EcmaScript.Values
             {
                 if (disposed) return;
                 disposed = true;
-                current = null;
+                current = previous;
             }
         }
 

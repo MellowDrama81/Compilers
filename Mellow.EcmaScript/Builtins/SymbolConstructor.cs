@@ -18,7 +18,8 @@ namespace Mellow.EcmaScript.Builtins
         private SymbolConstructor()
             : base("Symbol", (thisValue, args) => new SymbolValue(Arguments.IsMissing(args, 0) ? null : Arguments.Get(args, 0).AsText()), Members())
         {
-            InstanceTest = value => false;
+            InstanceTest = value => value is PrimitiveObject { Value: SymbolValue };
+            PrototypeObject = () => Realm.Current.SymbolPrototype;
         }
 
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget) =>
@@ -30,6 +31,9 @@ namespace Mellow.EcmaScript.Builtins
             new KeyValuePair<string, IValue>("toPrimitive", SymbolValue.ToPrimitive),
             new KeyValuePair<string, IValue>("toStringTag", SymbolValue.ToStringTag),
             new KeyValuePair<string, IValue>("hasInstance", SymbolValue.HasInstance),
+            new KeyValuePair<string, IValue>("species", SymbolValue.Species),
+            new KeyValuePair<string, IValue>("replace", SymbolValue.Replace),
+            new KeyValuePair<string, IValue>("unscopables", SymbolValue.Unscopables),
             new KeyValuePair<string, IValue>("asyncIterator", SymbolValue.AsyncIterator),
             new KeyValuePair<string, IValue>("for", new NativeFunction("for", (thisValue, args) =>
             {

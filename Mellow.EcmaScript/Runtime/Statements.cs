@@ -1,0 +1,359 @@
+using Mellow.EcmaScript.Operators;
+using Mellow.EcmaScript.Runtime;
+using Mellow.EcmaScript.Syntax;
+using Mellow.EcmaScript.Values;
+
+namespace Mellow.EcmaScript;
+
+public sealed partial class EcmaScriptRuntime
+{
+    private enum CompletionKind { Normal, Return, Break, Continue }
+
+    private readonly record struct Completion(CompletionKind Kind, IValue? Value = null, string? Label = null)
+    {
+        public Completion WithPreviousValue(IValue? previous) => Value is null ? this with { Value = previous } : this;
+    }
+
+    private Completion ExecuteList(IEnumerable<object> statements, Frame frame)
+    {
+        Completion result = default;
+        foreach (object statement in statements)
+        {
+            result = ExecuteStatement(statement, frame).WithPreviousValue(result.Value);
+            if (result.Kind != CompletionKind.Normal) break;
+        }
+        return result;
+    }
+
+    private Completion ExecuteStatement(object statement, Frame frame)
+    {
+        StackGuard.Check();
+        return EmbeddedStatement.Unwrap(statement) switch
+        {
+            EmptyStatementSyntax or DebuggerStatementSyntax or SpecialFunctionSyntax => default,
+            FunctionDeclarationSyntax declaration => ExecuteFunctionDeclaration(declaration, frame),
+            ExpressionStatementSyntax expression => new(CompletionKind.Normal, Evaluate(expression.Expression, frame)),
+            ClassDeclarationSyntax declaration => ExecuteClassDeclaration(declaration, frame),
+            VariableDeclarationSyntax declaration => ExecuteDeclaration(declaration.Keyword, declaration.Declarations, frame),
+            ReturnStatementSyntax result => new(CompletionKind.Return,
+                result.Expression is null ? UndefinedValue.Instance : Evaluate(result.Expression, frame)),
+            ThrowStatementSyntax abrupt => throw new ScriptException(Evaluate(abrupt.Expression, frame)),
+            JumpStatementSyntax jump => new(jump.Keyword.Value == "break" ? CompletionKind.Break : CompletionKind.Continue,
+                Label: jump.Label?.Value),
+            LabelledSyntax labelled => ExecuteLabelled(labelled, frame),
+            IControlSyntax control => ExecuteControl(control, frame),
+            _ => throw Unsupported(statement),
+        };
+    }
+
+    private Completion ExecuteControl(IControlSyntax control, Frame frame, IReadOnlySet<string>? labels = null)
+    {
+        // The two statement goals share the evaluation rules for the same control syntax.
+        return Control<IScriptStatementSyntax>(control, frame, labels) ??
+            Control<IStatementSyntax>(control, frame, labels) ?? throw Unsupported(control);
+    }
+
+    private Completion? Control<T>(IControlSyntax control, Frame frame, IReadOnlySet<string>? labels) where T : class
+    {
+        switch (control)
+        {
+            case BlockSyntax<T> block:
+                return ExecuteBlock(block.Statements.ToArray(), frame);
+            case IfSyntax<T> branch:
+                object? selected = Evaluate(branch.Test, frame).AsBool() ? branch.Consequent : branch.Alternate;
+                Completion completion = selected is FunctionDeclarationSyntax function ? ExecuteBlock([function], frame)
+                    : selected is null ? default : ExecuteStatement(selected, frame);
+                return completion.WithPreviousValue(UndefinedValue.Instance);
+            case TrySyntax<T> attempt:
+                return ExecuteTry(attempt, frame).WithPreviousValue(UndefinedValue.Instance);
+            case WithSyntax<T> with:
+                IValue target = Conversions.ToObject(Evaluate(with.Target, frame));
+                return ExecuteStatement(with.Body, frame with { Lexical = new ObjectEnvironment(frame.Lexical, target, true) })
+                    .WithPreviousValue(UndefinedValue.Instance);
+            case WhileSyntax<T> loop:
+                return ExecuteWhile(loop, frame, labels);
+            case ForSyntax<T> loop:
+                return ExecuteFor(loop, frame, labels);
+            case ForEachSyntax<T> loop when loop.AwaitKeyword is null:
+                return ExecuteForEach(loop, frame, labels);
+            case SwitchSyntax<T> branch:
+                return ExecuteSwitch(branch, frame);
+            default:
+                return null;
+        }
+    }
+
+    private Completion ExecuteBlock(object[] statements, Frame frame)
+    {
+        Frame nested = frame with { Lexical = new EnvironmentRecord(frame.Lexical) };
+        InstantiateLexical(statements, nested, block: true);
+        return ExecuteList(statements, nested);
+    }
+
+    private Completion ExecuteTry<T>(TrySyntax<T> attempt, Frame frame) where T : class
+    {
+        Completion result = default;
+        ScriptException? error = null;
+        try
+        {
+            try
+            {
+                result = ExecuteBlock(attempt.Body.Statements.ToArray(), frame);
+            }
+            catch (ScriptException thrown) when (attempt.Handler is not null)
+            {
+                Frame handler = frame with { Lexical = new EnvironmentRecord(frame.Lexical) { IsCatchEnvironment = true } };
+                if (attempt.Handler.Binding is BindingSyntax binding)
+                {
+                    foreach (Token name in binding.Identifiers) handler.Lexical.CreateLexical(name.Value!, mutable: true);
+                    Bind(binding.Pattern, thrown.Value, handler, handler.Lexical);
+                }
+                result = ExecuteBlock(attempt.Handler.Body.Statements.ToArray(), handler);
+            }
+        }
+        catch (ScriptException thrown)
+        {
+            error = thrown;
+        }
+        if (attempt.Finalizer is not null)
+        {
+            Completion final = ExecuteBlock(attempt.Finalizer.Statements.ToArray(), frame);
+            if (final.Kind != CompletionKind.Normal) return final;
+        }
+        if (error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+        return result;
+    }
+
+    private Completion ExecuteLabelled(LabelledSyntax outer, Frame frame)
+    {
+        HashSet<string> labels = new(StringComparer.Ordinal) { outer.Label.Value! };
+        object statement = EmbeddedStatement.Unwrap(outer.Statement);
+        while (statement is LabelledSyntax label)
+        {
+            labels.Add(label.Label.Value!);
+            statement = EmbeddedStatement.Unwrap(label.Statement);
+        }
+        Completion result = statement is IIterationSyntax loop ? ExecuteControl(loop, frame, labels) : ExecuteStatement(statement, frame);
+        return result.Kind == CompletionKind.Break && result.Label is not null && labels.Contains(result.Label)
+            ? new Completion(CompletionKind.Normal, result.Value) : result;
+    }
+
+    private static bool Continues(Completion completion, IReadOnlySet<string>? labels) =>
+        completion.Kind == CompletionKind.Normal || completion.Kind == CompletionKind.Continue &&
+        (completion.Label is null || labels?.Contains(completion.Label) == true);
+
+    private static Completion ConsumeBreak(Completion completion) =>
+        completion is { Kind: CompletionKind.Break, Label: null } ? new(CompletionKind.Normal, completion.Value) : completion;
+
+    private Completion ExecuteWhile<T>(WhileSyntax<T> loop, Frame frame, IReadOnlySet<string>? labels) where T : class
+    {
+        IValue value = UndefinedValue.Instance;
+        bool first = true;
+        while ((first && loop.TestAfterBody) || Evaluate(loop.Test, frame).AsBool())
+        {
+            first = false;
+            Completion completion = ExecuteStatement(loop.Body, frame).WithPreviousValue(value);
+            if (!Continues(completion, labels)) return ConsumeBreak(completion);
+            value = completion.Value!;
+        }
+        return new(CompletionKind.Normal, value);
+    }
+
+    private Completion ExecuteFor<T>(ForSyntax<T> loop, Frame frame, IReadOnlySet<string>? labels) where T : class
+    {
+        string[] perIteration = [];
+        if (loop.Initializer.Declaration is DeclarationHeadSyntax declaration)
+        {
+            if (declaration.Keyword.Value != "var")
+            {
+                frame = frame with { Lexical = new EnvironmentRecord(frame.Lexical) };
+                string[] names = declaration.Declarations.SelectMany(item => item.Binding.Identifiers).Select(name => name.Value!).ToArray();
+                bool mutable = declaration.Keyword.Value == "let";
+                foreach (string name in names) frame.Lexical.CreateLexical(name, mutable);
+                if (mutable) perIteration = names;
+            }
+            ExecuteDeclaration(declaration.Keyword, declaration.Declarations, frame);
+        }
+        else if (loop.Initializer.Expression is not null) Evaluate(loop.Initializer.Expression, frame);
+        frame = NextIteration(frame, perIteration);
+        IValue value = UndefinedValue.Instance;
+        while (loop.Test is null || Evaluate(loop.Test, frame).AsBool())
+        {
+            Completion completion = ExecuteStatement(loop.Body, frame).WithPreviousValue(value);
+            if (!Continues(completion, labels)) return ConsumeBreak(completion);
+            value = completion.Value!;
+            frame = NextIteration(frame, perIteration);
+            if (loop.Afterthought is not null) Evaluate(loop.Afterthought, frame);
+        }
+        return new(CompletionKind.Normal, value);
+    }
+
+    private static Frame NextIteration(Frame previous, string[] names)
+    {
+        if (names.Length == 0) return previous;
+        EnvironmentRecord next = new(previous.Lexical.Outer);
+        foreach (string name in names) next.CreateVar(name, previous.Lexical.Get(name));
+        return previous with { Lexical = next };
+    }
+
+    private Completion ExecuteForEach<T>(ForEachSyntax<T> loop, Frame frame, IReadOnlySet<string>? labels) where T : class
+    {
+        ForBindingSyntax? binding = loop.Binding;
+        bool lexical = binding is not null && binding.Keyword.Value != "var";
+        Frame LocalFrame()
+        {
+            EnvironmentRecord scope = new(frame.Lexical);
+            foreach (Token name in binding!.Binding.Identifiers)
+                scope.CreateLexical(name.Value!, mutable: binding.Keyword.Value == "let");
+            return frame with { Lexical = scope };
+        }
+
+        if (loop.Initializer is not null)
+            Bind(binding!.Binding.Pattern, Evaluate(loop.Initializer, frame), frame, null);
+
+        IValue source = Evaluate(loop.Sequence, lexical ? LocalFrame() : frame);
+        IEnumerable<IValue> items = loop.Operator.Value == "in"
+            ? Iteration.Keys(source) : Iteration.Values(source, "for...of", "iteration");
+        IValue value = UndefinedValue.Instance;
+        foreach (IValue item in items)
+        {
+            Frame iteration = lexical ? LocalFrame() : frame;
+            Bind(binding?.Binding.Pattern ?? loop.Target!, item, iteration, lexical ? iteration.Lexical : null);
+            Completion completion = ExecuteStatement(loop.Body, iteration).WithPreviousValue(value);
+            if (!Continues(completion, labels)) return ConsumeBreak(completion);
+            value = completion.Value!;
+        }
+        return new(CompletionKind.Normal, value);
+    }
+
+    private Completion ExecuteSwitch<T>(SwitchSyntax<T> branch, Frame frame) where T : class
+    {
+        IValue discriminant = Evaluate(branch.Value, frame);
+        frame = frame with { Lexical = new EnvironmentRecord(frame.Lexical) };
+        InstantiateLexical(branch.Clauses.SelectMany(clause => clause.Statements.ToArray()).Cast<object>().ToArray(), frame, block: true);
+        int first = -1;
+        int fallback = -1;
+        for (int index = 0; index < branch.Clauses.Count; index++)
+        {
+            IExpressionSyntax? test = branch.Clauses[index].Test;
+            if (test is null) fallback = index;
+            else if (Operations.StrictlyEquals(discriminant, Evaluate(test, frame)))
+            {
+                first = index;
+                break;
+            }
+        }
+        if (first < 0) first = fallback;
+        if (first < 0) return new(CompletionKind.Normal, UndefinedValue.Instance);
+        return ConsumeBreak(ExecuteList(branch.Clauses.Skip(first).SelectMany(clause => clause.Statements.ToArray()), frame)
+            .WithPreviousValue(UndefinedValue.Instance));
+    }
+
+    private Completion ExecuteDeclaration(Token keyword, IEnumerable<DeclaratorSyntax> declarations, Frame frame)
+    {
+        bool variable = keyword.Value == "var";
+        foreach (DeclaratorSyntax declaration in declarations)
+        {
+            if (declaration.Initializer is null && variable) continue;
+            IValue value = declaration.Initializer is null ? UndefinedValue.Instance
+                : EvaluateNamed(declaration.Initializer, frame, (declaration.Binding.Pattern as IdentifierSyntax)?.Token.Value);
+            Bind(declaration.Binding.Pattern, value, frame, variable ? null : frame.Lexical);
+        }
+        return default;
+    }
+
+    private static IEnumerable<(string Name, bool Mutable)> LexicalNames(IEnumerable<object> statements)
+    {
+        foreach (object statement in statements)
+        {
+            switch (EmbeddedStatement.Unwrap(statement))
+            {
+                case VariableDeclarationSyntax declaration when declaration.Keyword.Value != "var":
+                    foreach (Token name in declaration.BoundNames) yield return (name.Value!, declaration.Keyword.Value == "let");
+                    break;
+                case ClassDeclarationSyntax declaration:
+                    yield return (declaration.Name.Value!, true);
+                    break;
+            }
+        }
+    }
+
+    private void InstantiateLexical(object[] statements, Frame frame, bool block)
+    {
+        foreach ((string name, bool mutable) in LexicalNames(statements)) frame.Lexical.CreateLexical(name, mutable);
+        if (!block) return;
+        foreach (FunctionDefinition function in HoistedDeclarations(statements))
+        {
+            string name = function.Name.Value!;
+            if (!frame.Lexical.HasOwnBinding(name)) frame.Lexical.CreateLexical(name, mutable: true);
+            frame.Lexical.Initialize(name, CreateFunction(function, frame));
+        }
+    }
+
+    private static IEnumerable<FunctionDeclarationSyntax> HoistedFunctions(IEnumerable<object> statements)
+        => DeclarationItems(statements).OfType<FunctionDeclarationSyntax>();
+
+    private static IEnumerable<object> DeclarationItems(IEnumerable<object> statements)
+    {
+        foreach (object item in statements)
+        {
+            object declaration = EmbeddedStatement.Unwrap(item);
+            while (declaration is LabelledSyntax labelled) declaration = EmbeddedStatement.Unwrap(labelled.Statement);
+            yield return declaration;
+        }
+    }
+
+    private readonly record struct FunctionDefinition(Token Name, FormalParametersSyntax Parameters,
+        FunctionBodySyntax Body, int Start, FunctionFlavor Flavor);
+
+    private static IEnumerable<FunctionDefinition> HoistedDeclarations(IEnumerable<object> statements)
+    {
+        foreach (object item in DeclarationItems(statements))
+            switch (item)
+            {
+                case FunctionDeclarationSyntax ordinary:
+                    yield return new(ordinary.Name, ordinary.Parameters, ordinary.FunctionBody, ordinary.Start, FunctionFlavor.Ordinary);
+                    break;
+                case SpecialFunctionSyntax { Name: Token name } special:
+                    yield return new(name, special.Parameters, special.FunctionBody, special.Start, special.Flavor);
+                    break;
+            }
+    }
+
+    private Frame InstantiateBody(object[] statements, Frame frame, bool evalDeclarations = false,
+        IReadOnlyCollection<string>? parameterNames = null)
+    {
+        FunctionDefinition[] functions = HoistedDeclarations(statements).Reverse()
+            .DistinctBy(function => function.Name.Value!).Reverse().ToArray();
+        HashSet<string> functionNames = functions.Select(function => function.Name.Value!).ToHashSet(StringComparer.Ordinal);
+        string[] variables = statements.SelectMany(DeclarationValidation.VarNames).Select(token => token.Value!)
+            .Distinct(StringComparer.Ordinal).Where(name => !functionNames.Contains(name)).ToArray();
+
+        if (frame.Variable is GlobalEnvironment globals)
+        {
+            if (ReferenceEquals(frame.Lexical, globals))
+                foreach ((string name, _) in LexicalNames(statements)) globals.ValidateLexical(name);
+            foreach (FunctionDefinition function in functions.Reverse()) globals.ValidateVar(function.Name.Value!, function: true);
+            foreach (string name in variables) globals.ValidateVar(name, function: false);
+        }
+
+        frame = InstantiateLegacyBlockFunctions(statements, frame, evalDeclarations, parameterNames, functionNames.Concat(variables));
+        InstantiateLexical(statements, frame, block: false);
+        foreach (FunctionDefinition function in functions)
+        {
+            string name = function.Name.Value!;
+            IFunction value = CreateFunction(function, frame);
+            if (frame.Variable is GlobalEnvironment environment) environment.CreateFunction(name, value, evalDeclarations);
+            else
+            {
+                frame.Variable.CreateVar(name, value, evalDeclarations);
+                frame.Variable.Set(name, value, strict: true);
+            }
+        }
+        foreach (string name in variables) frame.Variable.CreateVar(name, UndefinedValue.Instance, evalDeclarations);
+        return frame;
+    }
+
+    private static NotSupportedException Unsupported(object syntax) =>
+        new($"ECMAScript evaluation for {syntax.GetType().Name} is not implemented.");
+}

@@ -22,6 +22,9 @@ namespace Mellow.EcmaScript.Values
         private static readonly ConcurrentDictionary<(string Source, string Flags), Compiled> cache = new();
 
         private readonly Compiled compiled;
+        private static readonly StringValue lastIndexKey = new("lastIndex");
+        private int lastIndex;
+        private ObjectValue? properties;
 
         public RegexValue(string source, string flags)
         {
@@ -29,13 +32,39 @@ namespace Mellow.EcmaScript.Values
             Flags = flags;
             ValidateFlags(source, flags);
             compiled = cache.GetOrAdd((source, flags), key => Compile(key.Source, key.Flags));
+            if (Realm.Current.IsStandards) _ = OwnPropertyStore;
         }
 
         public string Source { get; }
         public string Flags { get; }
         public bool Global => Flags.Contains('g');
         public bool Sticky => Flags.Contains('y');
-        public int LastIndex { get; set; }
+        public int LastIndex
+        {
+            get
+            {
+                if (properties is null) return lastIndex;
+                double index = properties.Get(lastIndexKey, this).AsDouble();
+                return double.IsNaN(index) ? 0 : (int)Math.Clamp(Math.Truncate(index), 0, int.MaxValue);
+            }
+            set
+            {
+                if (properties is null) lastIndex = value;
+                else if (!properties.TrySet(lastIndexKey, new IntegerValue(value), this))
+                    throw new ScriptException(new ErrorValue("TypeError", "Cannot assign regular expression lastIndex"));
+            }
+        }
+
+        internal ObjectValue OwnPropertyStore
+        {
+            get
+            {
+                if (properties is not null) return properties;
+                properties = new ObjectValue(Realm.Current.RegExpPrototype);
+                properties.DefineDataProperty(lastIndexKey, new IntegerValue(lastIndex), true, false, false);
+                return properties;
+            }
+        }
 
         internal Regex Regex => compiled.Regex;
 
@@ -47,6 +76,7 @@ namespace Mellow.EcmaScript.Values
         {
             get
             {
+                if (properties is not null || Realm.Current.IsStandards) return OwnPropertyStore.Get(key, this);
                 if (key is not StringValue name) return UndefinedValue.Instance;
                 return name.Value switch
                 {
@@ -64,6 +94,12 @@ namespace Mellow.EcmaScript.Values
             }
             set
             {
+                if (properties is not null || Realm.Current.IsStandards)
+                {
+                    if (!OwnPropertyStore.TrySet(key, value, this))
+                        throw new ScriptException(new ErrorValue("TypeError", $"Cannot set regular expression property '{key}'"));
+                    return;
+                }
                 if (key is StringValue { Value: "lastIndex" })
                     LastIndex = (int)Math.Clamp(value.AsLong(), 0, int.MaxValue);
                 else

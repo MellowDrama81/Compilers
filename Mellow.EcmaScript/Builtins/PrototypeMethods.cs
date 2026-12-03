@@ -9,41 +9,59 @@ namespace Mellow.EcmaScript.Builtins
         /// <summary>What every object has: <c>hasOwnProperty</c>, <c>isPrototypeOf</c>, <c>propertyIsEnumerable</c>, <c>toString</c>, <c>toLocaleString</c> and <c>valueOf</c>.</summary>
         public static IReadOnlyList<NativeFunction> Object { get; } = new[]
         {
-            new NativeFunction("hasOwnProperty", (thisValue, args) => BooleanValue.From(HasOwn(thisValue, Arguments.Get(args, 0)))),
+            new NativeFunction("hasOwnProperty", (thisValue, args) =>
+            {
+                IValue key = Arguments.Get(args, 0);
+                if (Realm.Current.IsStandards)
+                {
+                    key = ObjectOperations.ToPropertyKey(key);
+                    thisValue = Conversions.ToObject(thisValue);
+                }
+                return BooleanValue.From(HasOwn(thisValue, key));
+            }) { Arity = 1 },
             new NativeFunction("isPrototypeOf", (thisValue, args) =>
             {
-                for (IValue current = PropertyAccess.PrototypeOf(Arguments.Get(args, 0)); current is ObjectValue owner; current = owner.Prototype)
-                    if (ReferenceEquals(owner, thisValue)) return BooleanValue.True;
+                IValue target = Arguments.Get(args, 0);
+                if (!PropertyAccess.IsObject(target)) return BooleanValue.False;
+                if (Realm.Current.IsStandards) thisValue = Conversions.ToObject(thisValue);
+                for (IValue current = PropertyAccess.PrototypeOf(target); PropertyAccess.IsObject(current); current = PropertyAccess.PrototypeOf(current))
+                    if (ReferenceEquals(current, thisValue)) return BooleanValue.True;
                 return BooleanValue.False;
-            }),
+            }) { Arity = 1 },
             new NativeFunction("propertyIsEnumerable", (thisValue, args) =>
             {
                 IValue key = Arguments.Get(args, 0);
+                if (Realm.Current.IsStandards)
+                {
+                    key = ObjectOperations.ToPropertyKey(key);
+                    return BooleanValue.From(ObjectOperations.GetOwnDescriptor(Conversions.ToObject(thisValue), key)?.Enumerable == true);
+                }
                 return BooleanValue.From(thisValue switch
                 {
                     ObjectValue obj => obj.AllOwnKeys.Any(own => own.Enumerable && own.Key.Equals(key)),
+                    ListValue { IsExotic: true } list => list.GetOwnDescriptor(key)?.Enumerable == true,
                     _ => HasOwn(thisValue, key) && !(key is StringValue { Value: "length" }),
                 });
-            }),
+            }) { Arity = 1 },
             new NativeFunction("toString", (thisValue, args) => new StringValue($"[object {Tag(thisValue)}]")),
             new NativeFunction("toLocaleString", (thisValue, args) =>
                 thisValue[new StringValue("toString")] is IFunction toString ? toString.Call(thisValue, Array.Empty<IValue>()) : new StringValue($"[object {Tag(thisValue)}]")),
-            new NativeFunction("valueOf", (thisValue, args) => thisValue),
+            new NativeFunction("valueOf", (thisValue, args) => Realm.Current.IsStandards ? Conversions.ToObject(thisValue) : thisValue),
         };
 
         /// <summary><c>call</c>, <c>apply</c>, <c>bind</c> and <c>toString</c>, which every function has.</summary>
         public static IReadOnlyList<NativeFunction> Function { get; } = new[]
         {
-            new NativeFunction("call", (thisValue, args) => Callable(thisValue, "call").Call(Arguments.Get(args, 0), args.Skip(1).ToArray())),
-            new NativeFunction("apply", (thisValue, args) => Callable(thisValue, "apply").Call(Arguments.Get(args, 0), ArgumentList(Arguments.Get(args, 1)))),
-            new NativeFunction("bind", (thisValue, args) => new BoundFunction(Callable(thisValue, "bind"), Arguments.Get(args, 0), args.Skip(1).ToArray())),
+            new NativeFunction("call", (thisValue, args) => Callable(thisValue, "call").Call(Arguments.Get(args, 0), args.Skip(1).ToArray())) { Arity = 1 },
+            new NativeFunction("apply", (thisValue, args) => Callable(thisValue, "apply").Call(Arguments.Get(args, 0), ArgumentList(Arguments.Get(args, 1)))) { Arity = 2 },
+            new NativeFunction("bind", (thisValue, args) => new BoundFunction(Callable(thisValue, "bind"), Arguments.Get(args, 0), args.Skip(1).ToArray())) { Arity = 1 },
             new NativeFunction("toString", (thisValue, args) => new StringValue(Callable(thisValue, "toString").ToString() ?? "")),
         };
 
         public static IReadOnlyList<NativeFunction> Boolean { get; } = new[]
         {
-            new NativeFunction("toString", (thisValue, args) => new StringValue(thisValue.AsBool() ? "true" : "false")),
-            new NativeFunction("valueOf", (thisValue, args) => thisValue),
+            new NativeFunction("toString", (thisValue, args) => new StringValue(PrimitiveObject.Unwrap(thisValue).AsBool() ? "true" : "false")),
+            new NativeFunction("valueOf", (thisValue, args) => PrimitiveObject.Unwrap(thisValue)),
         };
 
         private static IFunction Callable(IValue value, string method) =>
@@ -53,6 +71,7 @@ namespace Mellow.EcmaScript.Builtins
         private static IValue[] ArgumentList(IValue list) => list switch
         {
             NullValue or UndefinedValue => Array.Empty<IValue>(),
+            _ when Realm.Current.IsStandards => Arguments.FromArrayLike(list),
             _ when Iteration.IsIterable(list) => Iteration.Values(list, "apply's arguments").ToArray(),
             _ when PropertyAccess.IsObject(list) => Enumerable.Range(0, (int)Math.Max(0, Math.Min(list[new StringValue("length")].AsLong(), int.MaxValue)))
                 .Select(index => list[new IntegerValue(index)]).ToArray(),
@@ -64,8 +83,9 @@ namespace Mellow.EcmaScript.Builtins
         {
             ObjectValue obj => obj.HasOwn(key),
             FunctionValue function => function.OwnPropertyStore.HasOwn(key),
+            _ when Realm.Current.IsStandards && value is not ErrorValue => ObjectOperations.GetOwnDescriptor(value, key) is not null,
             ErrorValue error => error.HasOwn(key),
-            ListValue list => key is StringValue { Value: "length" } || Index(key) is long index && index >= 0 && index < list.Items.Count,
+            ListValue list => list.GetOwnDescriptor(key) is not null,
             StringValue text => key is StringValue { Value: "length" } || Index(key) is long index && index >= 0 && index < text.Value.Length,
             ProxyValue proxy => proxy.OwnKeys().Any(own => own.Equals(key) || own.AsString() == key.AsString()),
             ModuleNamespaceValue module => module.OwnProperties.Any(property => property.Key.Equals(key)),
@@ -86,6 +106,8 @@ namespace Mellow.EcmaScript.Builtins
         private static string BuiltInTag(IValue value) => value switch
         {
             NullValue => "Null",
+            ArgumentsObject => "Arguments",
+            PrimitiveObject wrapper => BuiltInTag(wrapper.Value),
             UndefinedValue => "Undefined",
             ListValue => "Array",
             IFunction => "Function",
@@ -123,11 +145,27 @@ namespace Mellow.EcmaScript.Builtins
             Target = target;
             BoundThis = boundThis;
             BoundArguments = boundArguments;
+            if (Realm.Current.IsStandards)
+            {
+                ObjectValue properties = new(PropertyAccess.PrototypeOf(target));
+                StringValue lengthKey = new("length");
+                double length = 0;
+                if (ObjectOperations.GetOwnDescriptor(target, lengthKey) is not null &&
+                    target[lengthKey] is IValue value and (IntegerValue or NumberValue))
+                {
+                    double count = value.AsDouble();
+                    if (!double.IsNaN(count)) length = Math.Max(0, Math.Truncate(count) - boundArguments.Count);
+                }
+                properties.DefineDataProperty(lengthKey, Operations.FromDouble(length), false, false, true);
+                properties.DefineDataProperty(new StringValue("name"), new StringValue(Name), false, false, true);
+                OwnPropertyStore = properties;
+            }
         }
 
         public IFunction Target { get; }
         public IValue BoundThis { get; }
         public IReadOnlyList<IValue> BoundArguments { get; }
+        internal ObjectValue? OwnPropertyStore { get; }
 
         public string Name => "bound " + (Target[new StringValue("name")] is StringValue name ? name.Value : "");
 
@@ -136,6 +174,9 @@ namespace Mellow.EcmaScript.Builtins
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
         {
             IValue[] all = BoundArguments.Concat(arguments).ToArray();
+            if (Realm.Current.IsStandards)
+                return CallOperations.Construct(CallOperations.RequireConstructor(Target), all,
+                    ReferenceEquals(newTarget, this) ? Target : newTarget);
             return Target switch
             {
                 IConstructor constructor => constructor.Construct(all, ReferenceEquals(newTarget, this) ? constructor : newTarget),
@@ -145,13 +186,17 @@ namespace Mellow.EcmaScript.Builtins
 
         public IValue this[IValue key]
         {
-            get => key switch
+            get => OwnPropertyStore is ObjectValue store ? store.Get(key, this) : key switch
             {
                 StringValue { Value: "name" } => new StringValue(Name),
                 StringValue { Value: "length" } => new IntegerValue(Math.Max(0, (Target[new StringValue("length")] is IntegerValue length ? length.Value : 0) - BoundArguments.Count)),
                 _ => Realm.Current.FunctionPrototype.Get(key, this),
             };
-            set => throw new ScriptException(new ErrorValue("TypeError", "A bound function's properties can't be set"));
+            set
+            {
+                if (OwnPropertyStore?.TrySet(key, value, this) != true)
+                    throw new ScriptException(new ErrorValue("TypeError", "A bound function's properties can't be set"));
+            }
         }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);

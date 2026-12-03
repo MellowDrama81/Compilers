@@ -16,7 +16,7 @@ namespace Mellow.EcmaScript.Builtins
             {
                 long index = Arguments.IsMissing(args, 0) ? 0 : Arguments.Get(args, 0).AsLong();
                 if (index < 0) index += list.Items.Count;
-                return index >= 0 && index < list.Items.Count ? list.Items[(int)index] : UndefinedValue.Instance;
+                return index >= 0 && index < list.Length ? list[(int)index] : UndefinedValue.Instance;
             }),
             Method("flat", (list, args) =>
             {
@@ -29,9 +29,9 @@ namespace Mellow.EcmaScript.Builtins
             {
                 IFunction callback = Arguments.Function(args, 0, "flatMap");
                 List<IValue> result = new List<IValue>();
-                ForEach(list, callback, Arguments.Get(args, 1), (item, mapped) =>
+                ForEach(list, callback, Arguments.Get(args, 1), (index, item, mapped) =>
                 {
-                    if (mapped is ListValue inner) result.AddRange(inner.Items);
+                    if (mapped is ListValue inner) Flatten(inner.Items, 0, result);
                     else result.Add(mapped);
                     return true;
                 });
@@ -41,7 +41,7 @@ namespace Mellow.EcmaScript.Builtins
             {
                 IFunction callback = Arguments.Function(args, 0, "findLast");
                 int index = FindLast(list, callback, Arguments.Get(args, 1));
-                return index < 0 ? UndefinedValue.Instance : list.Items[index];
+                return index < 0 ? UndefinedValue.Instance : list[index];
             }),
             Method("findLastIndex", (list, args) => new IntegerValue(FindLast(list, Arguments.Function(args, 0, "findLastIndex"), Arguments.Get(args, 1)))),
             Method("fill", (list, args) =>
@@ -74,24 +74,26 @@ namespace Mellow.EcmaScript.Builtins
                 }
                 else
                 {
-                    if (list.Items.Count == 0) throw new ScriptException(new ErrorValue("TypeError", "reduceRight of an empty list with no initial value"));
-                    accumulator = list.Items[start--];
+                    while (start >= 0 && !list.HasProperty(start)) start--;
+                    if (start < 0) throw new ScriptException(new ErrorValue("TypeError", "reduceRight of an empty list with no initial value"));
+                    accumulator = list[start--];
                 }
                 for (int i = start; i >= 0; i--)
-                    accumulator = callback.Call(UndefinedValue.Instance, new[] { accumulator, list.Items[i], new IntegerValue(i), list });
+                    if (list.HasProperty(i))
+                        accumulator = callback.Call(UndefinedValue.Instance, new[] { accumulator, list[i], new IntegerValue(i), list });
                 return accumulator;
             }),
 
             // Copying versions of reverse, sort and splice, and with(i, value), which leave the list alone.
-            Method("toReversed", (list, args) => new ListValue(Enumerable.Reverse(list.Items).ToList())),
+            Method("toReversed", (list, args) => new ListValue(Enumerable.Reverse(list.Iterate()))),
             Method("toSorted", (list, args) =>
             {
-                ListValue copy = new ListValue(list.Items.ToList());
+                ListValue copy = new ListValue(list.Iterate());
                 return ((IFunction)Get("sort")).Call(copy, args);
             }),
             Method("toSpliced", (list, args) =>
             {
-                ListValue copy = new ListValue(list.Items.ToList());
+                ListValue copy = new ListValue(list.Iterate());
                 ((IFunction)Get("splice")).Call(copy, args);
                 return copy;
             }),
@@ -101,7 +103,7 @@ namespace Mellow.EcmaScript.Builtins
                 if (index < 0) index += list.Items.Count;
                 if (index < 0 || index >= list.Items.Count)
                     throw new ScriptException(new ErrorValue("RangeError", $"Invalid index : {Arguments.Get(args, 0).AsString()}"));
-                List<IValue> copy = list.Items.ToList();
+                List<IValue> copy = list.Iterate().ToList();
                 copy[(int)index] = Arguments.Get(args, 1);
                 return new ListValue(copy);
             }),
@@ -112,14 +114,26 @@ namespace Mellow.EcmaScript.Builtins
 
             // Iterators over the indexes, the items, and [index, item] pairs.
             Method("keys", (list, args) => new IteratorValue(Enumerable.Range(0, list.Items.Count).Select(i => (IValue)new IntegerValue(i)))),
-            Method("values", (list, args) => new IteratorValue(list.Iterate())),
+            new NativeFunction("values", (receiver, _) => new IteratorValue(ArrayValues(Conversions.ToObject(receiver)))),
             Method("entries", (list, args) => new IteratorValue(list.Iterate().Select((item, i) => (IValue)new ListValue(new[] { new IntegerValue(i), item })))),
         };
+
+        private static IEnumerable<IValue> ArrayValues(IValue receiver)
+        {
+            if (receiver is ListValue list)
+            {
+                foreach (IValue item in list.Iterate()) yield return item;
+                yield break;
+            }
+            for (int index = 0; index < receiver[new StringValue("length")].AsLong(); index++)
+                yield return receiver[new StringValue(index.ToString(CultureInfo.InvariantCulture))];
+        }
 
         private static void Flatten(IEnumerable<IValue> items, double depth, List<IValue> result)
         {
             foreach (IValue item in items)
             {
+                if (ReferenceEquals(item, ListValue.Hole)) continue;
                 if (item is ListValue inner && depth >= 1) Flatten(inner.Items, depth - 1, result);
                 else result.Add(item);
             }
@@ -127,9 +141,9 @@ namespace Mellow.EcmaScript.Builtins
 
         private static int FindLast(ListValue list, IFunction callback, IValue thisArg)
         {
-            IValue[] items = list.Items.ToArray();
-            for (int i = items.Length - 1; i >= 0; i--)
-                if (callback.Call(thisArg, new[] { items[i], new IntegerValue(i), list }).AsBool()) return i;
+            IValue[]? items = Realm.Current.IsStandards ? null : list.Items.ToArray();
+            for (int i = list.Length - 1; i >= 0; i--)
+                if (callback.Call(thisArg, new[] { items is null ? list[i] : items[i], new IntegerValue(i), list }).AsBool()) return i;
             return -1;
         }
     }
@@ -298,14 +312,15 @@ namespace Mellow.EcmaScript.Builtins
             if (args.Count == 1 && args[0] is IntegerValue or NumberValue)
             {
                 double length = args[0].AsDouble();
-                if (length < 0 || length != Math.Floor(length) || length > int.MaxValue)
+                if (length < 0 || length != Math.Floor(length) || length > (Realm.Current.IsStandards ? uint.MaxValue : int.MaxValue))
                     throw new ScriptException(new ErrorValue("RangeError", "Invalid array length"));
-                return new ListValue(Enumerable.Repeat<IValue>(UndefinedValue.Instance, (int)length).ToList());
+                return Realm.Current.IsStandards ? ListValue.CreateSparse((uint)length) :
+                    new ListValue(Enumerable.Repeat<IValue>(UndefinedValue.Instance, (int)length));
             }
             return new ListValue(args.ToList());
         }, new[]
         {
-            Member("isArray", args => BooleanValue.From(Arguments.Get(args, 0) is ListValue)),
+            Member("isArray", args => BooleanValue.From(IsArray(Arguments.Get(args, 0)))),
             Member("of", args => new ListValue(args.ToList())),
             Member("fromAsync", args => IteratorHelpers.FromAsync(args)),
             // Array.from(iterable or array-like, mapFn?): an array-like is anything with a length.
@@ -322,13 +337,20 @@ namespace Mellow.EcmaScript.Builtins
                     ? items.ToList()
                     : items.Select((item, index) => map.Call(UndefinedValue.Instance, new[] { item, new IntegerValue(index) })).ToList());
             }),
-        }) { InstanceTest = value => value is ListValue, PrototypeObject = () => Realm.Current.ArrayPrototype };
+        }) { InstanceTest = value => value is ListValue, PrototypeObject = () => Realm.Current.ArrayIntrinsicPrototype, Arity = 1 };
+
+        internal static bool IsArray(IValue value)
+        {
+            if (Realm.Current.IsStandards)
+                while (value is ProxyValue proxy) value = proxy.Target;
+            return value is ListValue;
+        }
 
         /// <summary><c>Boolean(value)</c>: whether the value is truthy. <c>Boolean.prototype</c> has <c>toString</c> and <c>valueOf</c>.</summary>
         private static NativeFunction CreateBoolean() => new NativeFunction("Boolean", (thisValue, args) => BooleanValue.From(Arguments.Get(args, 0).AsBool()))
         {
             PrototypeObject = () => Realm.Current.BooleanPrototype,
-            InstanceTest = value => false,
+            InstanceTest = value => value is PrimitiveObject { Value: BooleanValue },
         };
 
         /// <summary>
@@ -413,9 +435,9 @@ namespace Mellow.EcmaScript.Builtins
 
         private static IEnumerable<KeyValuePair<string, IValue>> AddedObject() => new[]
         {
-            Member("freeze", args => Lock(Arguments.Get(args, 0), ListIntegrity.Frozen)),
-            Member("seal", args => Lock(Arguments.Get(args, 0), ListIntegrity.Sealed)),
-            Member("preventExtensions", args =>
+            Member("freeze", 1, args => Lock(Arguments.Get(args, 0), ListIntegrity.Frozen)),
+            Member("seal", 1, args => Lock(Arguments.Get(args, 0), ListIntegrity.Sealed)),
+            Member("preventExtensions", 1, args =>
             {
                 IValue target = Arguments.Get(args, 0);
                 if (!ObjectOperations.PreventExtensions(target))
@@ -423,27 +445,39 @@ namespace Mellow.EcmaScript.Builtins
                 return target;
             }),
             // As in JavaScript, values that aren't objects count as frozen and sealed, and not extensible.
-            Member("isFrozen", args => BooleanValue.From(Arguments.Get(args, 0) switch
+            Member("isFrozen", 1, args => BooleanValue.From(Realm.Current.IsStandards
+                ? ObjectOperations.TestIntegrityLevel(Arguments.Get(args, 0), ListIntegrity.Frozen)
+                : Arguments.Get(args, 0) switch
             {
                 ListValue list => list.Integrity == ListIntegrity.Frozen,
                 IValue value => Store(value)?.IsFrozen ?? !IsObjectLike(value),
             })),
-            Member("isSealed", args => BooleanValue.From(Arguments.Get(args, 0) switch
+            Member("isSealed", 1, args => BooleanValue.From(Realm.Current.IsStandards
+                ? ObjectOperations.TestIntegrityLevel(Arguments.Get(args, 0), ListIntegrity.Sealed)
+                : Arguments.Get(args, 0) switch
             {
                 ListValue list => list.Integrity >= ListIntegrity.Sealed,
                 IValue value => Store(value)?.IsSealed ?? !IsObjectLike(value),
             })),
-            Member("isExtensible", args => BooleanValue.From(ObjectOperations.IsExtensible(Arguments.Get(args, 0)))),
-            Member("defineProperty", args =>
+            Member("isExtensible", 1, args => BooleanValue.From(ObjectOperations.IsExtensible(Arguments.Get(args, 0)))),
+            Member("defineProperty", 3, args =>
             {
                 IValue target = Arguments.Get(args, 0);
-                if (!ObjectOperations.Define(target, Arguments.Get(args, 1), Arguments.Get(args, 2)))
+                IValue key = Arguments.Get(args, 1);
+                if (Realm.Current.IsStandards)
+                {
+                    if (!PropertyAccess.IsObject(target))
+                        throw new ScriptException(new ErrorValue("TypeError", "Object.defineProperty called on non-object"));
+                    key = ObjectOperations.ToPropertyKey(key);
+                }
+                if (!ObjectOperations.Define(target, key, Arguments.Get(args, 2)))
                     throw new ScriptException(new ErrorValue("TypeError", $"'defineProperty' on proxy: trap returned falsish for property '{ValueFormatter.FormatKey(Arguments.Get(args, 1))}'"));
                 return target;
             }),
-            Member("defineProperties", args =>
+            Member("defineProperties", 2, args =>
             {
                 IValue target = Arguments.Get(args, 0);
+                if (Realm.Current.IsStandards) return ObjectOperations.DefineProperties(target, Arguments.Get(args, 1));
                 if (!IsObjectLike(target)) throw new ScriptException(new ErrorValue("TypeError", "Object.defineProperties called on non-object"));
                 if (Arguments.Get(args, 1) is ObjectValue descriptors)
                     foreach (KeyValuePair<IValue, IValue> property in descriptors.OwnProperties.ToArray())
@@ -451,15 +485,19 @@ namespace Mellow.EcmaScript.Builtins
                             throw new ScriptException(new ErrorValue("TypeError", $"'defineProperty' on proxy: trap returned falsish for property '{ValueFormatter.FormatKey(property.Key)}'"));
                 return target;
             }),
-            Member("getOwnPropertyDescriptor", args => ObjectOperations.Describe(Arguments.Get(args, 0), Arguments.Get(args, 1))),
-            Member("getOwnPropertyDescriptors", args =>
+            Member("getOwnPropertyDescriptor", 2, args => Realm.Current.IsStandards
+                ? ObjectOperations.Describe(Conversions.ToObject(Arguments.Get(args, 0)), ObjectOperations.ToPropertyKey(Arguments.Get(args, 1)))
+                : ObjectOperations.Describe(Arguments.Get(args, 0), Arguments.Get(args, 1))),
+            Member("getOwnPropertyDescriptors", 1, args =>
             {
                 ObjectValue result = Realm.NewObject();
                 IValue source = Arguments.Get(args, 0);
-                IEnumerable<IValue> keys = source switch
+                if (Realm.Current.IsStandards) source = Conversions.ToObject(source);
+                IEnumerable<IValue> keys = Realm.Current.IsStandards ? Reflection.OwnKeys(source, includeHidden: true) : source switch
                 {
-                    ProxyValue proxy => proxy.OwnKeys(),
-                    ListValue list => Enumerable.Range(0, list.Items.Count).Select(i => (IValue)new StringValue(i.ToString(CultureInfo.InvariantCulture))).Append(new StringValue("length")),
+                    ProxyValue proxy => proxy.OwnKeys(includeHidden: true),
+                    ListValue { IsExotic: true } list => list.ArrayOwnKeys(includeHidden: true),
+                    ListValue list => list.OwnIndices.Select(i => (IValue)new StringValue(i.ToString(CultureInfo.InvariantCulture))).Append(new StringValue("length")),
                     _ => Store(source)?.AllOwnKeys.Select(key => key.Key) ?? Enumerable.Empty<IValue>(),
                 };
                 foreach (IValue key in keys.ToArray())
@@ -467,26 +505,29 @@ namespace Mellow.EcmaScript.Builtins
                 return result;
             }),
             // Every own string key, enumerable or not.
-            Member("getOwnPropertyNames", args => new ListValue(Arguments.Get(args, 0) switch
+            Member("getOwnPropertyNames", 1, args => new ListValue(Realm.Current.IsStandards
+                ? Reflection.OwnKeys(Conversions.ToObject(Arguments.Get(args, 0)), includeHidden: true).Where(key => key is StringValue)
+                : Arguments.Get(args, 0) switch
             {
                 ObjectValue obj => obj.AllOwnKeys.Select(key => key.Key).Where(key => key is not SymbolValue).ToList(),
                 FunctionValue function => function.OwnPropertyStore.AllOwnKeys.Select(key => key.Key).Where(key => key is not SymbolValue).ToList(),
-                ListValue list => Enumerable.Range(0, list.Items.Count).Select(i => (IValue)new StringValue(i.ToString(CultureInfo.InvariantCulture)))
+                ListValue { IsExotic: true } list => list.ArrayOwnKeys(includeHidden: true).Where(key => key is StringValue).ToList(),
+                ListValue list => list.OwnIndices.Select(i => (IValue)new StringValue(i.ToString(CultureInfo.InvariantCulture)))
                     .Append(new StringValue("length")).ToList(),
                 _ => new List<IValue>(),
             })),
-            Member("is", args => BooleanValue.From(Operations.SameValue(Arguments.Get(args, 0), Arguments.Get(args, 1)))),
-            Member("setPrototypeOf", args =>
+            Member("is", 2, args => BooleanValue.From(Operations.SameValue(Arguments.Get(args, 0), Arguments.Get(args, 1)))),
+            Member("setPrototypeOf", 2, args =>
             {
                 IValue prototype = Arguments.Get(args, 1);
-                if (prototype is not (ObjectValue or NullValue or ProxyValue))
+                if (prototype is not NullValue && !PropertyAccess.IsObject(prototype))
                     throw new ScriptException(new ErrorValue("TypeError", $"Object prototype may only be an Object or null: {ValueFormatter.FormatNested(prototype)}"));
                 if (!ObjectOperations.SetPrototype(Arguments.Get(args, 0), prototype, throwing: true))
                     throw new ScriptException(new ErrorValue("TypeError", "'setPrototypeOf' on proxy: trap returned falsish"));
                 return Arguments.Get(args, 0);
             }),
             // Object.groupBy(items, callback): an object from each key the callback gives to a list of the items that gave it.
-            Member("groupBy", args =>
+            Member("groupBy", 2, args =>
             {
                 ObjectValue groups = new ObjectValue(UndefinedValue.Instance);
                 foreach ((IValue key, IValue item) in Group(args, "Object.groupBy"))
@@ -514,6 +555,11 @@ namespace Mellow.EcmaScript.Builtins
         /// <summary><c>Object.freeze</c> and <c>Object.seal</c>, for objects, functions' own properties and lists.</summary>
         private static IValue Lock(IValue value, ListIntegrity level)
         {
+            if (Realm.Current.IsStandards)
+            {
+                ObjectOperations.SetIntegrityLevel(value, level);
+                return value;
+            }
             if (value is ListValue list)
             {
                 if (list.Integrity < level) list.Integrity = level;

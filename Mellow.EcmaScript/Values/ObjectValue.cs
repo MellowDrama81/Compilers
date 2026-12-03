@@ -24,6 +24,7 @@ namespace Mellow.EcmaScript.Values
 
         /// <summary>Whether properties can be added; false once the object is frozen, sealed or made non-extensible.</summary>
         public bool IsExtensible { get; private set; } = true;
+        internal bool HasImmutablePrototype { get; init; }
 
         /// <summary>
         /// The object's own enumerable properties (not its prototype's), in the order they were added, with each getter's
@@ -33,12 +34,64 @@ namespace Mellow.EcmaScript.Values
             OwnKeys.ToArray().Select(key => new KeyValuePair<IValue, IValue>(key, Get(key, this)));
 
         /// <summary>The keys of the own enumerable properties, in order.</summary>
-        internal IEnumerable<IValue> OwnKeys => hidden is null ? properties.Keys : properties.Keys.Where(key => !hidden.Contains(key));
+        internal IEnumerable<IValue> OwnKeys => KeysInOrder.Where(key => hidden?.Contains(key) != true);
 
         /// <summary>Every own key, enumerable or not, with whether it's enumerable.</summary>
-        internal IEnumerable<(IValue Key, bool Enumerable)> AllOwnKeys => properties.Keys.Select(key => (key, hidden is null || !hidden.Contains(key)));
+        internal IEnumerable<(IValue Key, bool Enumerable)> AllOwnKeys => KeysInOrder.Select(key => (key, hidden?.Contains(key) != true));
+
+        private IEnumerable<IValue> KeysInOrder => !Realm.Current.IsStandards ? properties.Keys :
+            properties.Keys.Select(key => (Key: key, Index: ObjectOperations.ArrayIndex(key)))
+                .OrderBy(entry => entry.Index).ThenBy(entry => entry.Key is SymbolValue).Select(entry => entry.Key);
 
         internal bool HasOwn(IValue key) => properties.ContainsKey(key);
+
+        internal bool IsConfigurable(IValue key) => fixedKeys?.Contains(key) != true;
+
+        internal bool CanDeclareGlobalFunction(IValue key) =>
+            !properties.TryGetValue(key, out IValue? existing) ? IsExtensible
+            : IsConfigurable(key) || existing is not Accessor && readOnly?.Contains(key) != true && hidden?.Contains(key) != true;
+
+        internal void DefineDataProperty(IValue key, IValue value, bool writable, bool enumerable, bool configurable)
+        {
+            DefineOwn(key, value, enumerable);
+            if (writable) readOnly?.Remove(key);
+            else (readOnly ??= new HashSet<IValue>()).Add(key);
+            if (configurable) fixedKeys?.Remove(key);
+            else (fixedKeys ??= new HashSet<IValue>()).Add(key);
+        }
+
+        internal bool TrySet(IValue key, IValue value, IValue receiver)
+        {
+            if (!properties.TryGetValue(key, out IValue? existing) && PropertyAccess.IsObject(Prototype))
+                return ObjectOperations.Set(Prototype, key, value, receiver);
+            if (existing is Accessor accessor)
+            {
+                if (accessor.Setter is null) return false;
+                accessor.Setter.Call(receiver, new[] { value });
+                return true;
+            }
+            if (existing is not null && readOnly?.Contains(key) == true) return false;
+            ObjectValue? target = ObjectOperations.Store(receiver);
+            if (target is null || receiver is Builtins.TypedArrayValue { IsExotic: true })
+                return receiver is ProxyValue or ListValue { IsExotic: true } or Builtins.TypedArrayValue { IsExotic: true } &&
+                ObjectOperations.SetReceiverData(receiver, key, value);
+            if (target.properties.TryGetValue(key, out IValue? own))
+            {
+                if (own is Accessor || target.readOnly?.Contains(key) == true) return false;
+                target.WriteOwnData(key, value);
+                return true;
+            }
+            if (!target.IsExtensible) return false;
+            target.DefineOwn(key, value);
+            return true;
+        }
+
+        internal bool TryDelete(IValue key)
+        {
+            if (HasOwn(key) && !IsConfigurable(key)) return false;
+            DeleteOwn(key);
+            return true;
+        }
 
         /// <summary>Every own property as stored: a getter or setter is its <see cref="Accessor"/>, not read.</summary>
         internal IEnumerable<KeyValuePair<IValue, IValue>> RawOwnProperties => properties;
@@ -62,7 +115,7 @@ namespace Mellow.EcmaScript.Values
             for (ObjectValue current = this; ;)
             {
                 if (current.properties.TryGetValue(key, out IValue? value))
-                    return value is Accessor accessor ? accessor.Read(receiver) : value;
+                    return value is Accessor accessor ? accessor.Read(receiver) : current.ReadOwnData(key, value);
                 switch (current.Prototype)
                 {
                     case ObjectValue parent: current = parent; break;
@@ -98,7 +151,7 @@ namespace Mellow.EcmaScript.Values
         /// <c>delete obj[key]</c>: removes an own property, getter or setter, unless it's sealed or frozen (or defined with
         /// <c>configurable: false</c>), which is a <c>TypeError</c>.
         /// </summary>
-        public void DeleteOwn(IValue key)
+        public virtual void DeleteOwn(IValue key)
         {
             if (fixedKeys is not null && fixedKeys.Contains(key) && properties.ContainsKey(key)) throw CannotDelete(key);
             properties.Remove(key);
@@ -135,24 +188,20 @@ namespace Mellow.EcmaScript.Values
         /// <c>Object.getOwnPropertyDescriptor</c>: <c>{value, writable, enumerable, configurable}</c> for a data property,
         /// <c>{get, set, enumerable, configurable}</c> for an accessor, or <c>undefined</c> if there's no own property.
         /// </summary>
-        internal IValue DescribeProperty(IValue key)
+        internal PropertyDescriptor? GetOwnDescriptor(IValue key)
         {
-            if (!properties.TryGetValue(key, out IValue? value)) return UndefinedValue.Instance;
-            ObjectValue descriptor = Realm.NewObject();
-            if (value is Accessor accessor)
-            {
-                descriptor[new StringValue("get")] = (IValue?)accessor.Getter ?? UndefinedValue.Instance;
-                descriptor[new StringValue("set")] = (IValue?)accessor.Setter ?? UndefinedValue.Instance;
-            }
-            else
-            {
-                descriptor[new StringValue("value")] = value;
-                descriptor[new StringValue("writable")] = BooleanValue.From(readOnly?.Contains(key) != true);
-            }
-            descriptor[new StringValue("enumerable")] = BooleanValue.From(hidden?.Contains(key) != true);
-            descriptor[new StringValue("configurable")] = BooleanValue.From(fixedKeys?.Contains(key) != true);
-            return descriptor;
+            if (!properties.TryGetValue(key, out IValue? value)) return null;
+            bool enumerable = hidden?.Contains(key) != true;
+            bool configurable = IsConfigurable(key);
+            return value is Accessor accessor
+                ? new PropertyDescriptor(enumerable, configurable, Get: (IValue?)accessor.Getter ?? UndefinedValue.Instance,
+                    Set: (IValue?)accessor.Setter ?? UndefinedValue.Instance)
+                : new PropertyDescriptor(enumerable, configurable, ReadOwnData(key, value), readOnly?.Contains(key) != true);
         }
+
+        internal virtual IValue ReadOwnData(IValue key, IValue value) => value;
+
+        internal virtual void WriteOwnData(IValue key, IValue value) => properties[key] = value;
 
         /// <summary>
         /// <c>Object.defineProperty(obj, key, descriptor)</c>. For a new property, <c>writable</c>, <c>enumerable</c> and
@@ -160,54 +209,14 @@ namespace Mellow.EcmaScript.Values
         /// stays as it was. A property that isn't configurable can't be redefined, except to change the value of a
         /// writable one or make it read-only.
         /// </summary>
-        internal void DefineProperty(IValue key, IValue descriptor)
+        internal virtual bool TryDefineProperty(IValue key, PropertyDescriptor descriptor)
         {
-            if (descriptor is not ObjectValue spec)
-                throw new ScriptException(new ErrorValue("TypeError", $"Property description must be an object: {ValueFormatter.FormatNested(descriptor)}"));
-
-            bool Has(string name) => spec.HasOwn(new StringValue(name)) || spec[new StringValue(name)] is not UndefinedValue;
-            IValue Field(string name) => spec[new StringValue(name)];
-
-            bool isAccessor = Has("get") || Has("set");
-            if (isAccessor && (Has("value") || Has("writable")))
-                throw new ScriptException(new ErrorValue("TypeError", "A property descriptor can't have both a value or writable and a get or set"));
-
-            bool exists = properties.TryGetValue(key, out IValue? current);
-            if (!exists && !IsExtensible)
-                throw new ScriptException(new ErrorValue("TypeError", $"Cannot define property {ValueFormatter.FormatKey(key)}, object is not extensible"));
-
-            bool enumerable = Has("enumerable") ? Field("enumerable").AsBool() : exists && hidden?.Contains(key) != true;
-            bool configurable = Has("configurable") ? Field("configurable").AsBool() : exists && fixedKeys?.Contains(key) != true;
-            bool writable = Has("writable") ? Field("writable").AsBool() : exists && current is not Accessor && readOnly?.Contains(key) != true;
-
-            if (exists && fixedKeys?.Contains(key) == true)
-            {
-                bool wasReadOnly = readOnly?.Contains(key) == true;
-                bool changesValue = Has("value") && !Operators.Operations.SameValue(Field("value"), current!);
-                if (configurable || enumerable != (hidden?.Contains(key) != true) || isAccessor != (current is Accessor)
-                    || isAccessor || wasReadOnly && (writable || changesValue))
-                    throw new ScriptException(new ErrorValue("TypeError", $"Cannot redefine property: {ValueFormatter.FormatKey(key)}"));
-            }
-
-            if (isAccessor)
-            {
-                Accessor? existing = current as Accessor;
-                properties[key] = new Accessor(
-                    Has("get") ? Field("get") as IFunction : existing?.Getter,
-                    Has("set") ? Field("set") as IFunction : existing?.Setter);
-                readOnly?.Remove(key);
-            }
-            else
-            {
-                if (Has("value")) properties[key] = Field("value");
-                else if (current is Accessor) properties.Remove(key);
-                if (writable) readOnly?.Remove(key);
-                else (readOnly ??= new HashSet<IValue>()).Add(key);
-            }
-
-            SetEnumerable(key, enumerable);
-            if (configurable) fixedKeys?.Remove(key);
-            else (fixedKeys ??= new HashSet<IValue>()).Add(key);
+            PropertyDescriptor? current = GetOwnDescriptor(key);
+            if (!descriptor.IsCompatible(IsExtensible, current)) return false;
+            PropertyDescriptor applied = descriptor.Complete(current);
+            IValue value = applied.IsAccessor ? new Accessor(applied.Get as IFunction, applied.Set as IFunction) : applied.Value!;
+            DefineDataProperty(key, value, applied.Writable != false, applied.Enumerable == true, applied.Configurable == true);
+            return true;
         }
 
         private Accessor? FindAccessor(IValue key)
@@ -307,16 +316,42 @@ namespace Mellow.EcmaScript.Values
         {
             ObjectValue obj => obj.Get(key, receiver),
             FunctionValue function => function.Get(key, receiver),
-            _ => owner[key],
+            Builtins.BoundFunction { OwnPropertyStore: { } store } => store.Get(key, receiver),
+            GeneratorValue { OwnPropertyStore: { } store } => store.Get(key, receiver),
+            AsyncGeneratorValue { OwnPropertyStore: { } store } => store.Get(key, receiver),
+            NativeFunction native when Realm.Current.IsStandards => Realm.Current.NativeProperties(native).Get(key, receiver),
+            NamespaceValue ns when Realm.Current.IsStandards => Realm.Current.NamespaceProperties(ns).Get(key, receiver),
+            DateValue date when Realm.Current.IsStandards => date.OwnPropertyStore.Get(key, receiver),
+            RegexValue regex when Realm.Current.IsStandards => regex.OwnPropertyStore.Get(key, receiver),
+            ErrorValue { IsStandard: true } error => error.OwnPropertyStore.Get(key, receiver),
+            ProxyValue proxy => proxy.Get(key, receiver),
+            ListValue { IsExotic: true } list => list.Get(key, receiver),
+            Builtins.TypedArrayValue { IsExotic: true } typed => typed.Get(key, receiver),
+            _ => owner[IndexedKey(owner, key)],
         };
+
+        internal static IValue IndexedKey(IValue owner, IValue key) => owner is ListValue or StringValue or Builtins.TypedArrayValue &&
+            key is StringValue text && long.TryParse(text.Value, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out long index) &&
+            index.ToString(System.Globalization.CultureInfo.InvariantCulture) == text.Value
+                ? new IntegerValue(index) : key;
 
         /// <summary>The prototype of a value, as <c>Object.getPrototypeOf</c> and <c>instanceof</c> see it.</summary>
         public static IValue PrototypeOf(IValue value) => value switch
         {
             ObjectValue obj => obj.Prototype,
-            ErrorValue error => error.Prototype,
+            ErrorValue error => error.IsStandard ? error.OwnPropertyStore.Prototype : error.Prototype,
             FunctionValue function => function.StaticParent ?? NullValue.Instance,
+            Builtins.BoundFunction { OwnPropertyStore: { } store } => store.Prototype,
+            GeneratorValue { OwnPropertyStore: { } store } => store.Prototype,
+            AsyncGeneratorValue { OwnPropertyStore: { } store } => store.Prototype,
+            NativeFunction native when Realm.Current.IsStandards => Realm.Current.NativeProperties(native).Prototype,
+            NamespaceValue ns when Realm.Current.IsStandards => Realm.Current.NamespaceProperties(ns).Prototype,
+            DateValue date when Realm.Current.IsStandards => date.OwnPropertyStore.Prototype,
+            RegexValue regex when Realm.Current.IsStandards => regex.OwnPropertyStore.Prototype,
             ProxyValue proxy => proxy.Prototype,
+            ListValue { IsExotic: true } list => list.ArrayPrototype,
+            Builtins.TypedArrayValue { IsExotic: true } typed => typed.OwnPropertyStore.Prototype,
             _ => NullValue.Instance,
         };
 
