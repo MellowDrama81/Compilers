@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Collections.Concurrent;
 using Mellow.EcmaScript.Values;
 
 namespace Mellow.EcmaScript
@@ -24,7 +25,9 @@ namespace Mellow.EcmaScript
 
         private static readonly AsyncLocal<bool> timersEnabled = new AsyncLocal<bool>();
 
-        private readonly Queue<Action> jobs = new Queue<Action>();
+        private readonly ConcurrentQueue<Action> jobs = new();
+        private readonly object externalJobs = new();
+        private int pendingExternalJobs;
         private readonly List<PromiseValue> unhandled = new List<PromiseValue>();
         private readonly SortedDictionary<(long Due, long Id), Timer> timers = new SortedDictionary<(long, long), Timer>();
         private readonly Dictionary<long, (long Due, long Id)> timerKeys = new Dictionary<long, (long, long)>();
@@ -32,9 +35,15 @@ namespace Mellow.EcmaScript
         private long nextTimerId = 1;
         private readonly bool reportUnhandledRejections;
 
-        public EventLoop() : this(true) { }
+        public EventLoop() : this(true, true) { }
 
-        private EventLoop(bool reportUnhandledRejections) => this.reportUnhandledRejections = reportUnhandledRejections;
+        private EventLoop(bool reportUnhandledRejections, bool canBlock)
+        {
+            this.reportUnhandledRejections = reportUnhandledRejections;
+            CanBlock = canBlock;
+        }
+
+        internal bool CanBlock { get; }
 
         /// <summary>The loop the current program schedules its jobs on.</summary>
         internal static EventLoop Current => current ??= new EventLoop();
@@ -60,14 +69,49 @@ namespace Mellow.EcmaScript
         public static void RunPendingJobs() => Current.RunUntilIdle();
 
         /// <summary>Gives the code that follows its own loop, so its jobs can't mix with another program's.</summary>
-        internal static IDisposable Begin(bool reportUnhandledRejections = true)
+        internal static IDisposable Begin(bool reportUnhandledRejections = true, bool canBlock = true)
+        {
+            return new EventLoop(reportUnhandledRejections, canBlock).Enter();
+        }
+
+        internal IDisposable Enter()
         {
             EventLoop? previous = current;
-            current = new EventLoop(reportUnhandledRejections);
+            current = this;
             return new Scope(() => current = previous);
         }
 
         internal void Enqueue(Action job) => jobs.Enqueue(job);
+
+        internal void TrackExternalJob()
+        {
+            lock (externalJobs) pendingExternalJobs++;
+        }
+
+        internal void CompleteExternalJob(Action job)
+        {
+            lock (externalJobs)
+            {
+                Enqueue(job);
+                pendingExternalJobs--;
+                Monitor.PulseAll(externalJobs);
+            }
+        }
+
+        internal void RunUntilExternalJobsComplete(Func<bool> finished)
+        {
+            while (!finished())
+            {
+                RunUntilIdle(finished);
+                if (finished()) return;
+                lock (externalJobs)
+                {
+                    if (!jobs.IsEmpty) continue;
+                    if (pendingExternalJobs == 0) return;
+                    Monitor.Wait(externalJobs);
+                }
+            }
+        }
 
         internal void TrackRejection(PromiseValue promise) => unhandled.Add(promise);
 
@@ -93,14 +137,20 @@ namespace Mellow.EcmaScript
         }
 
         /// <summary>Runs promise jobs, then timers in order of when they're due (waiting for them), until there's nothing left.</summary>
-        internal void RunUntilIdle()
+        internal void RunUntilIdle(Func<bool>? finished = null)
         {
-            RunJobs();
-            while (timers.Count > 0)
+            while (true)
             {
+                RunJobs();
+                if (finished?.Invoke() == true || timers.Count == 0) return;
                 KeyValuePair<(long Due, long Id), Timer> next = timers.First();
                 long wait = next.Key.Due - clock.ElapsedMilliseconds;
-                if (wait > 0) Thread.Sleep(TimeSpan.FromMilliseconds(wait));
+                if (wait > 0)
+                {
+                    lock (externalJobs)
+                        if (jobs.IsEmpty) Monitor.Wait(externalJobs, (int)Math.Min(wait, int.MaxValue));
+                    continue;
+                }
 
                 timers.Remove(next.Key);
                 timerKeys.Remove(next.Key.Id);
@@ -108,7 +158,6 @@ namespace Mellow.EcmaScript
                 if (timer.Interval is long interval) Schedule(next.Key.Id, Math.Max(next.Key.Due + interval, clock.ElapsedMilliseconds), timer);
 
                 timer.Callback.Call(UndefinedValue.Instance, timer.Arguments);
-                RunJobs();
             }
         }
 

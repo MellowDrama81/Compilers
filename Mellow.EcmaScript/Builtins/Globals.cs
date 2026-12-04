@@ -174,6 +174,7 @@ namespace Mellow.EcmaScript.Builtins
             Member("trunc", args => Whole(Math.Truncate(Number(args, 0)))),
             // Halves round up, as in JavaScript: Math.round(-2.5) is -2.
             Member("round", args => Round(Number(args, 0))),
+            Member("f16round", 1, args => Whole((double)(Half)Operations.ToArithmetic(Arguments.Get(args, 0)).AsDouble())),
 
             Member("sqrt", args => new NumberValue(Math.Sqrt(Number(args, 0)))),
             Member("cbrt", args => new NumberValue(Math.Cbrt(Number(args, 0)))),

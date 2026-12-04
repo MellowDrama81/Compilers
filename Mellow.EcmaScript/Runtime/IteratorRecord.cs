@@ -30,6 +30,18 @@ internal sealed class IteratorRecord
 
     public static IteratorRecord Direct(IValue iterator) => new(iterator, asyncFromSync: false);
 
+    internal static IFunction? GetIteratorMethod(IValue iterable, bool asynchronous)
+    {
+        if (Operations.IsNullish(iterable))
+            throw EnvironmentRecord.Error("TypeError", "The value is not iterable");
+        IValue method = PropertyAccess.Get(iterable, asynchronous ? SymbolValue.AsyncIterator : SymbolValue.Iterator, iterable);
+        if (Operations.IsNullish(method)) return null;
+        return method as IFunction ?? throw EnvironmentRecord.Error("TypeError", "The iterator method is not callable");
+    }
+
+    internal static IteratorRecord FromMethod(IValue iterable, IFunction method, bool asyncFromSync = false) =>
+        new(method.Call(iterable, []), asyncFromSync);
+
     public static IteratorRecord Flatten(IValue source, bool allowString)
     {
         if (!PropertyAccess.IsObject(source) && !(allowString && source is StringValue or CharacterValue))

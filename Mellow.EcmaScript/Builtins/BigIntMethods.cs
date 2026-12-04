@@ -54,6 +54,7 @@ namespace Mellow.EcmaScript.Builtins
 
         internal static BigInteger Convert(IValue value)
         {
+            if (Realm.Current.IsStandards) value = Conversions.ToPrimitive(value, PrimitiveHint.Number);
             switch (value)
             {
                 case BigIntValue big:

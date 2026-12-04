@@ -25,7 +25,7 @@ while (Console.ReadLine() is string line)
 return 0;
 
 internal sealed record Request(string File, string Source, string Mode, string[] Includes, bool Async,
-    string? HarnessBlocker = null, bool SyntaxOnly = false, bool ConstructorSyntax = false);
+    string? HarnessBlocker = null, bool SyntaxOnly = false, bool ConstructorSyntax = false, bool CanBlock = true);
 
 internal sealed record Observation(string Stage, string? Error = null, string? Detail = null);
 
@@ -147,7 +147,9 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
 
             stage = "harness";
             using IDisposable eval = Interpreter.AllowEval();
-            using IDisposable loop = EventLoop.Begin(reportUnhandledRejections: false);
+            using IDisposable timers = EventLoop.UseTimers();
+            using IDisposable loop = EventLoop.Begin(reportUnhandledRejections: false, canBlock: request.CanBlock);
+            using TestAgents agents = new();
             EcmaScriptRuntime runtime = new();
             string? completion = null;
             ObjectValue global = runtime.GlobalObject;
@@ -158,7 +160,7 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
                     completion = completion is null ? value.Value : "Test262:AsyncTestFailure: duplicate completion";
                 return UndefinedValue.Instance;
             }), enumerable: false);
-            InstallStandardsHost(runtime);
+            InstallStandardsHost(runtime, agents);
 
             foreach (string file in request.Includes)
             {
@@ -202,10 +204,14 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
                 PromiseValue evaluation = modules.Evaluate(request.File);
                 evaluation.MarkHandled();
                 EventLoop.RunPendingJobs();
+                if (evaluation.IsPending)
+                    EventLoop.Current.RunUntilExternalJobsComplete(() => !evaluation.IsPending);
                 if (evaluation.IsRejected) throw new ScriptException(evaluation.Result);
                 if (evaluation.IsPending) return new Observation("async", Detail: "Module evaluation is still pending");
             }
-            EventLoop.RunPendingJobs();
+            if (request.Async) EventLoop.Current.RunUntilExternalJobsComplete(() => completion is not null);
+            else EventLoop.RunPendingJobs();
+            agents.CheckFailure();
             return request.Async && completion != "Test262:AsyncTestComplete"
                 ? new Observation("async", Detail: completion ?? "The job queue drained before $DONE signalled completion")
                 : new Observation("complete");
@@ -216,7 +222,7 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
         }
     }
 
-    private static ObjectValue InstallStandardsHost(EcmaScriptRuntime runtime)
+    private static ObjectValue InstallStandardsHost(EcmaScriptRuntime runtime, TestAgents agents)
     {
         ObjectValue global = runtime.GlobalObject;
         ObjectValue api = new(global.Prototype);
@@ -227,9 +233,17 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
             return UndefinedValue.Instance;
         }));
         api.DefineOwn(new StringValue("createRealm"), new NativeFunction("createRealm", (_, _) =>
-            InstallStandardsHost(new EcmaScriptRuntime())));
+            InstallStandardsHost(new EcmaScriptRuntime(), agents)));
         api.DefineOwn(new StringValue("evalScript"), new NativeFunction("evalScript", (_, arguments) =>
             runtime.EvaluateHostScript(Arguments.Get(arguments, 0))));
+        api.DefineOwn(new StringValue("detachArrayBuffer"), new NativeFunction("detachArrayBuffer", (_, arguments) =>
+        {
+            if (Arguments.Get(arguments, 0) is not ArrayBufferValue buffer)
+                throw new ScriptException(new ErrorValue("TypeError", "Expected an ArrayBuffer"));
+            buffer.Detach();
+            return UndefinedValue.Instance;
+        }));
+        api.DefineOwn(new StringValue("agent"), agents.CreateHost(global.Prototype));
         global.DefineOwn(new StringValue("$262"), api, enumerable: false);
         return api;
     }

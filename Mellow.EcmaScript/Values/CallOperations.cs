@@ -39,6 +39,16 @@ internal static class CallOperations
     public static IFunction RequireConstructor(IValue value) => IsConstructor(value) ? (IFunction)value
         : throw new ScriptException(new ErrorValue("TypeError", "The value is not a constructor"));
 
+    internal static IFunction SpeciesConstructor(IValue value, IFunction fallback)
+    {
+        IValue constructor = PropertyAccess.Get(value, new StringValue("constructor"), value);
+        if (constructor is UndefinedValue) return fallback;
+        if (!PropertyAccess.IsObject(constructor))
+            throw new ScriptException(new ErrorValue("TypeError", "The constructor must be an object"));
+        IValue species = PropertyAccess.Get(constructor, SymbolValue.Species, constructor);
+        return Operations.IsNullish(species) ? fallback : RequireConstructor(species);
+    }
+
     public static IValue Construct(IFunction constructor, IReadOnlyList<IValue> arguments, IFunction newTarget)
     {
         if (constructor is IConstructor constructible) return constructible.Construct(arguments, newTarget);

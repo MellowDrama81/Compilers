@@ -42,16 +42,6 @@ internal sealed record PromiseCapability(IValue Promise, IFunction Resolve, IFun
         return capability.Promise;
     }
 
-    public static IValue SpeciesConstructor(IValue promise, IFunction fallback)
-    {
-        IValue constructor = PropertyAccess.Get(promise, constructorKey, promise);
-        if (constructor is UndefinedValue) return fallback;
-        if (!PropertyAccess.IsObject(constructor))
-            throw EnvironmentRecord.Error("TypeError", "A promise's constructor must be an object");
-        IValue species = PropertyAccess.Get(constructor, SymbolValue.Species, constructor);
-        return species is NullValue or UndefinedValue ? fallback : CallOperations.RequireConstructor(species);
-    }
-
     public static IValue InvokeThen(IValue value, params IValue[] arguments)
     {
         IValue target = Conversions.ToObject(value);

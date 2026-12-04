@@ -52,6 +52,11 @@
         public static SymbolValue HasInstance { get; } = new SymbolValue("Symbol.hasInstance");
         public static SymbolValue Species { get; } = new SymbolValue("Symbol.species");
         public static SymbolValue Replace { get; } = new SymbolValue("Symbol.replace");
+        internal static SymbolValue Match { get; } = new("Symbol.match");
+        internal static SymbolValue MatchAll { get; } = new("Symbol.matchAll");
+        internal static SymbolValue Search { get; } = new("Symbol.search");
+        internal static SymbolValue Split { get; } = new("Symbol.split");
+        internal static SymbolValue IsConcatSpreadable { get; } = new("Symbol.isConcatSpreadable");
 
         public static SymbolValue Unscopables { get; } = new SymbolValue("Symbol.unscopables");
 
@@ -82,7 +87,7 @@
         public override string ToString() => $"Symbol({Description})";
     }
 
-    internal enum IteratorKind { Generic, Array, String, Map, Set }
+    internal enum IteratorKind { Generic, Array, String, Map, Set, RegExpString, Segment }
 
     /// <summary>
     /// An iterator over a built-in iterable, as <c>list[Symbol.iterator]()</c> gives: <c>next()</c> gives
@@ -103,6 +108,7 @@
         });
 
         private IEnumerator<IValue>? items;
+        private Func<IValue?>? step;
         private readonly IteratorKind kind;
 
         public IteratorValue(IEnumerable<IValue> items) : this(items, IteratorKind.Generic) { }
@@ -112,6 +118,13 @@
             this.items = items.GetEnumerator();
             this.kind = kind;
             if (Realm.Current.IsStandards) OwnPropertyStore = new ObjectValue(Realm.Current.BuiltInIteratorPrototype(kind));
+        }
+
+        internal IteratorValue(Func<IValue?> step, IteratorKind kind)
+        {
+            this.step = step;
+            this.kind = kind;
+            OwnPropertyStore = new ObjectValue(Realm.Current.BuiltInIteratorPrototype(kind));
         }
 
         internal ObjectValue? OwnPropertyStore { get; }
@@ -127,18 +140,25 @@
             }) { FunctionRealm = realm };
             prototype.DefineDataProperty(new StringValue("next"), advance, true, false, true);
             if (kind != IteratorKind.Generic)
-                prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue($"{kind} Iterator"), false, false, true);
+                prototype.DefineDataProperty(SymbolValue.ToStringTag,
+                    new StringValue(kind switch
+                    {
+                        IteratorKind.RegExpString => "RegExp String Iterator",
+                        IteratorKind.Segment => "Segmenter String Iterator",
+                        _ => $"{kind} Iterator",
+                    }), false, false, true);
         }
 
         private IValue Next()
         {
-            if (items is not null && items.MoveNext()) return GeneratorValue.Result(items.Current, false);
+            if (Advance() is IValue value) return GeneratorValue.Result(value, false);
             Close();
             return GeneratorValue.Result(UndefinedValue.Instance, true);
         }
 
         private void Close()
         {
+            step = null;
             items?.Dispose();
             items = null;
         }
@@ -160,9 +180,12 @@
 
         public IEnumerable<IValue> Iterate()
         {
-            while (items is not null && items.MoveNext()) yield return items.Current;
+            while (Advance() is IValue value) yield return value;
             Close();
         }
+
+        private IValue? Advance() => step is not null ? step() :
+            items is not null && items.MoveNext() ? items.Current : null;
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
 

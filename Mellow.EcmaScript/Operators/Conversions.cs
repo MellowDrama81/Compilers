@@ -60,7 +60,7 @@ namespace Mellow.EcmaScript.Operators
                 // A date is text, except for arithmetic, as in JavaScript.
                 case DateValue date:
                     return hint == PrimitiveHint.Number ? date.TimeValue : new StringValue(date.ToString());
-                case RegexValue regex:
+                case RegexValue regex when !Realm.Current.IsStandards:
                     return new StringValue(regex.ToString());
                 case External.ObjectWrapper wrapper:
                     return new StringValue(wrapper.Instance.ToString() ?? "");

@@ -330,6 +330,8 @@ namespace Mellow.EcmaScript.Values
             ProxyValue proxy => proxy.Get(key, receiver),
             ListValue { IsExotic: true } list => list.Get(key, receiver),
             Builtins.TypedArrayValue { IsExotic: true } typed => typed.Get(key, receiver),
+            Builtins.ArrayBufferValue { OwnPropertyStore: { } store } => store.Get(key, receiver),
+            Builtins.DataViewValue { OwnPropertyStore: { } store } => store.Get(key, receiver),
             BooleanValue when Realm.Current.IsStandards => Realm.Current.BooleanPrototype.Get(key, receiver),
             IntegerValue or NumberValue when Realm.Current.IsStandards => Realm.Current.NumberPrototype.Get(key, receiver),
             _ => owner[IndexedKey(owner, key)],
@@ -359,6 +361,8 @@ namespace Mellow.EcmaScript.Values
             ProxyValue proxy => proxy.Prototype,
             ListValue { IsExotic: true } list => list.ArrayPrototype,
             Builtins.TypedArrayValue { IsExotic: true } typed => typed.OwnPropertyStore.Prototype,
+            Builtins.ArrayBufferValue { OwnPropertyStore: { } store } => store.Prototype,
+            Builtins.DataViewValue { OwnPropertyStore: { } store } => store.Prototype,
             _ => NullValue.Instance,
         };
 

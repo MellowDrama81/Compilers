@@ -83,7 +83,7 @@ namespace Mellow.EcmaScript.Builtins
                 int end = Arguments.Position(args, 1, list.Items.Count, list.Items.Count);
                 return new ListValue(end > start ? list.Items.GetRange(start, end - start) : Enumerable.Empty<IValue>());
             }, Slice),
-            Method("concat", (list, args) =>
+            ArrayMethod("concat", 1, (list, args) =>
             {
                 List<IValue> result = new List<IValue>(list.Items);
                 foreach (IValue argument in args)
@@ -92,12 +92,15 @@ namespace Mellow.EcmaScript.Builtins
                     else result.Add(argument);
                 }
                 return new ListValue(result);
-            }),
+            }, Concat),
             // indexOf and lastIndexOf compare strictly (===), and includes treats NaN as equal to itself, as in JavaScript.
-            Method("indexOf", (list, args) => new IntegerValue(list.Items.FindIndex(item => Operations.StrictlyEquals(item, Arguments.Get(args, 0))))),
-            Method("lastIndexOf", (list, args) => new IntegerValue(list.Items.FindLastIndex(item => Operations.StrictlyEquals(item, Arguments.Get(args, 0))))),
-            Method("includes", (list, args) => BooleanValue.From(list.Iterate().Any(item => Operations.SameValueZero(item, Arguments.Get(args, 0))))),
-            Method("join", (list, args) =>
+            ArrayMethod("indexOf", 1, (list, args) => new IntegerValue(list.Items.FindIndex(item => Operations.StrictlyEquals(item, Arguments.Get(args, 0)))),
+                (array, args) => new IntegerValue(Search(array, args, backwards: false, includes: false))),
+            ArrayMethod("lastIndexOf", 1, (list, args) => new IntegerValue(list.Items.FindLastIndex(item => Operations.StrictlyEquals(item, Arguments.Get(args, 0)))),
+                (array, args) => new IntegerValue(Search(array, args, backwards: true, includes: false))),
+            ArrayMethod("includes", 1, (list, args) => BooleanValue.From(list.Iterate().Any(item => Operations.SameValueZero(item, Arguments.Get(args, 0)))),
+                (array, args) => BooleanValue.From(Search(array, args, backwards: false, includes: true) >= 0)),
+            ArrayMethod("join", 1, (list, args) =>
             {
                 string separator = Arguments.Text(args, 0, ",");
                 // A list being joined joins as nothing where it contains itself, as in JavaScript.
@@ -111,30 +114,30 @@ namespace Mellow.EcmaScript.Builtins
                 {
                     joining.Remove(list);
                 }
-            }),
+            }, Join),
 
             // Iteration. Callbacks receive (element, index, list), with the optional second argument as this.
-            Method("forEach", (list, args) =>
+            ArrayMethod("forEach", 1, (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "forEach");
                 ForEach(list, callback, Arguments.Get(args, 1), (index, item, result) => true);
                 return UndefinedValue.Instance;
-            }),
-            Method("map", (list, args) =>
+            }, (array, args) => VisitArray(array, args, "forEach")),
+            ArrayMethod("map", 1, (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "map");
                 List<IValue> result = Enumerable.Repeat(ListValue.Hole, list.Length).ToList();
                 ForEach(list, callback, Arguments.Get(args, 1), (index, item, mapped) => { result[index] = mapped; return true; });
                 return new ListValue(result);
-            }),
-            Method("filter", (list, args) =>
+            }, (array, args) => Transform(array, args, filter: false)),
+            ArrayMethod("filter", 1, (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "filter");
                 List<IValue> result = new List<IValue>();
                 ForEach(list, callback, Arguments.Get(args, 1), (index, item, keep) => { if (keep.AsBool()) result.Add(item); return true; });
                 return new ListValue(result);
-            }),
-            Method("find", (list, args) =>
+            }, (array, args) => Transform(array, args, filter: true)),
+            ArrayMethod("find", 1, (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "find");
                 IValue found = UndefinedValue.Instance;
@@ -145,8 +148,8 @@ namespace Mellow.EcmaScript.Builtins
                     return false;
                 }, visitHoles: true);
                 return found;
-            }),
-            Method("findIndex", (list, args) =>
+            }, (array, args) => VisitArray(array, args, "find")),
+            ArrayMethod("findIndex", 1, (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "findIndex");
                 int found = -1;
@@ -157,22 +160,22 @@ namespace Mellow.EcmaScript.Builtins
                     return false;
                 }, visitHoles: true);
                 return new IntegerValue(found);
-            }),
-            Method("some", (list, args) =>
+            }, (array, args) => VisitArray(array, args, "findIndex")),
+            ArrayMethod("some", 1, (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "some");
                 bool any = false;
                 ForEach(list, callback, Arguments.Get(args, 1), (index, item, match) => { any = match.AsBool(); return !any; });
                 return BooleanValue.From(any);
-            }),
-            Method("every", (list, args) =>
+            }, (array, args) => VisitArray(array, args, "some")),
+            ArrayMethod("every", 1, (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "every");
                 bool all = true;
                 ForEach(list, callback, Arguments.Get(args, 1), (index, item, match) => { all = match.AsBool(); return all; });
                 return BooleanValue.From(all);
-            }),
-            Method("reduce", (list, args) =>
+            }, (array, args) => VisitArray(array, args, "every")),
+            ArrayMethod("reduce", 1, (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "reduce");
                 int length = list.Length;
@@ -192,7 +195,7 @@ namespace Mellow.EcmaScript.Builtins
                     if (list.HasProperty(i))
                         accumulator = callback.Call(UndefinedValue.Instance, new[] { accumulator, list[i], new IntegerValue(i), list });
                 return accumulator;
-            }),
+            }, (array, args) => Reduce(array, args, backwards: false)),
         }.Concat(AddedMethods()).ToDictionary(method => method.Name);
 
         /// <summary>The built-in method called <paramref name="name"/>, or <c>undefined</c>.</summary>

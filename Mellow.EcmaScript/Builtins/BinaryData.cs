@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using Mellow.EcmaScript.Operators;
+using Mellow.EcmaScript.Runtime;
 using Mellow.EcmaScript.Values;
 
 namespace Mellow.EcmaScript.Builtins
@@ -8,7 +9,7 @@ namespace Mellow.EcmaScript.Builtins
     /// <summary>The element types a typed array or a <c>DataView</c> can read and write.</summary>
     public enum TypedArrayKind
     {
-        Int8, Uint8, Uint8Clamped, Int16, Uint16, Int32, Uint32, Float32, Float64, BigInt64, BigUint64,
+        Int8, Uint8, Uint8Clamped, Int16, Uint16, Int32, Uint32, Float32, Float64, BigInt64, BigUint64, Float16,
     }
 
     /// <summary>
@@ -22,7 +23,7 @@ namespace Mellow.EcmaScript.Builtins
         public static int Size(TypedArrayKind kind) => kind switch
         {
             TypedArrayKind.Int8 or TypedArrayKind.Uint8 or TypedArrayKind.Uint8Clamped => 1,
-            TypedArrayKind.Int16 or TypedArrayKind.Uint16 => 2,
+            TypedArrayKind.Int16 or TypedArrayKind.Uint16 or TypedArrayKind.Float16 => 2,
             TypedArrayKind.Int32 or TypedArrayKind.Uint32 or TypedArrayKind.Float32 => 4,
             _ => 8,
         };
@@ -47,6 +48,7 @@ namespace Mellow.EcmaScript.Builtins
                 TypedArrayKind.Uint16 => new IntegerValue(littleEndian ? BinaryPrimitives.ReadUInt16LittleEndian(bytes) : BinaryPrimitives.ReadUInt16BigEndian(bytes)),
                 TypedArrayKind.Int32 => new IntegerValue(littleEndian ? BinaryPrimitives.ReadInt32LittleEndian(bytes) : BinaryPrimitives.ReadInt32BigEndian(bytes)),
                 TypedArrayKind.Uint32 => new IntegerValue(littleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(bytes) : BinaryPrimitives.ReadUInt32BigEndian(bytes)),
+                TypedArrayKind.Float16 => Operations.FromDouble((double)(littleEndian ? BinaryPrimitives.ReadHalfLittleEndian(bytes) : BinaryPrimitives.ReadHalfBigEndian(bytes))),
                 TypedArrayKind.Float32 => Operations.FromDouble(littleEndian ? BinaryPrimitives.ReadSingleLittleEndian(bytes) : BinaryPrimitives.ReadSingleBigEndian(bytes)),
                 TypedArrayKind.Float64 => Operations.FromDouble(littleEndian ? BinaryPrimitives.ReadDoubleLittleEndian(bytes) : BinaryPrimitives.ReadDoubleBigEndian(bytes)),
                 TypedArrayKind.BigInt64 => new BigIntValue(littleEndian ? BinaryPrimitives.ReadInt64LittleEndian(bytes) : BinaryPrimitives.ReadInt64BigEndian(bytes)),
@@ -63,19 +65,14 @@ namespace Mellow.EcmaScript.Builtins
         {
             if (IsBigInt(kind))
             {
-                BigInteger big = value switch
-                {
-                    BigIntValue b => b.Value,
-                    BooleanValue boolean => boolean.Value ? BigInteger.One : BigInteger.Zero,
-                    _ => throw TypeError($"Cannot convert {ValueFormatter.FormatNested(value)} to a BigInt"),
-                };
-                BigInteger wrapped = big & ulong.MaxValue;
+                BigInteger wrapped = ToBigInt(value) & ulong.MaxValue;
                 return kind == TypedArrayKind.BigInt64 ? (object)unchecked((long)(ulong)wrapped) : (ulong)wrapped;
             }
 
             double number = Operations.ToArithmetic(value).AsDouble();
             switch (kind)
             {
+                case TypedArrayKind.Float16: return (Half)number;
                 case TypedArrayKind.Float32: return (float)number;
                 case TypedArrayKind.Float64: return number;
                 case TypedArrayKind.Uint8Clamped:
@@ -94,6 +91,19 @@ namespace Mellow.EcmaScript.Builtins
             };
         }
 
+        internal static BigInteger ToBigInt(IValue value)
+        {
+            if (Realm.Current.IsStandards) value = Conversions.ToPrimitive(value, PrimitiveHint.Number);
+            return value switch
+            {
+                BigIntValue big => big.Value,
+                BooleanValue boolean => boolean.Value ? BigInteger.One : BigInteger.Zero,
+                StringValue text when Realm.Current.IsStandards => BigIntConstructor.Parse(text.Value)
+                    ?? throw new ScriptException(new ErrorValue("SyntaxError", "Invalid BigInt string")),
+                _ => throw TypeError($"Cannot convert {ValueFormatter.FormatNested(value)} to a BigInt"),
+            };
+        }
+
         /// <summary>Writes a value <see cref="Convert"/> gave at <paramref name="offset"/>.</summary>
         internal static void Write(byte[] data, int offset, object converted, bool littleEndian)
         {
@@ -106,6 +116,7 @@ namespace Mellow.EcmaScript.Builtins
                 case ushort s: if (littleEndian) BinaryPrimitives.WriteUInt16LittleEndian(bytes, s); else BinaryPrimitives.WriteUInt16BigEndian(bytes, s); break;
                 case int i: if (littleEndian) BinaryPrimitives.WriteInt32LittleEndian(bytes, i); else BinaryPrimitives.WriteInt32BigEndian(bytes, i); break;
                 case uint i: if (littleEndian) BinaryPrimitives.WriteUInt32LittleEndian(bytes, i); else BinaryPrimitives.WriteUInt32BigEndian(bytes, i); break;
+                case Half h: if (littleEndian) BinaryPrimitives.WriteHalfLittleEndian(bytes, h); else BinaryPrimitives.WriteHalfBigEndian(bytes, h); break;
                 case float f: if (littleEndian) BinaryPrimitives.WriteSingleLittleEndian(bytes, f); else BinaryPrimitives.WriteSingleBigEndian(bytes, f); break;
                 case double d: if (littleEndian) BinaryPrimitives.WriteDoubleLittleEndian(bytes, d); else BinaryPrimitives.WriteDoubleBigEndian(bytes, d); break;
                 case long l: if (littleEndian) BinaryPrimitives.WriteInt64LittleEndian(bytes, l); else BinaryPrimitives.WriteInt64BigEndian(bytes, l); break;
@@ -116,12 +127,18 @@ namespace Mellow.EcmaScript.Builtins
         /// <summary>A length or offset argument: a whole number from 0 up, or a <c>RangeError</c>.</summary>
         internal static int Index(IValue value, string what)
         {
+            long index = ToIndex(value, what);
+            return index <= int.MaxValue ? (int)index : throw RangeError($"Invalid {what}");
+        }
+
+        internal static long ToIndex(IValue value, string what)
+        {
             if (value is UndefinedValue) return 0;
             double number = Operations.ToArithmetic(value).AsDouble();
             if (double.IsNaN(number)) return 0;
             number = Math.Truncate(number);
-            if (number < 0 || number > int.MaxValue) throw RangeError($"Invalid {what}: {ValueFormatter.FormatNested(value)}");
-            return (int)number;
+            if (number < 0 || number > 9007199254740991d) throw RangeError($"Invalid {what}");
+            return (long)number;
         }
 
         #region ArrayBuffer
@@ -140,7 +157,7 @@ namespace Mellow.EcmaScript.Builtins
         #region Typed arrays
 
         private static readonly Dictionary<TypedArrayKind, NativeFunction> constructors =
-            Enum.GetValues<TypedArrayKind>().ToDictionary(kind => kind, TypedArrayConstructor);
+            Enum.GetValues<TypedArrayKind>().Where(kind => kind != TypedArrayKind.Float16).ToDictionary(kind => kind, TypedArrayConstructor);
 
         /// <summary>The typed array constructors, by name.</summary>
         public static IEnumerable<KeyValuePair<string, IValue>> TypedArrayConstructors =>
@@ -174,7 +191,7 @@ namespace Mellow.EcmaScript.Builtins
                 Arity = 3,
             };
 
-        private static IValue Create(TypedArrayKind kind, IReadOnlyList<IValue> args)
+        internal static TypedArrayValue Create(TypedArrayKind kind, IReadOnlyList<IValue> args)
         {
             IValue first = Arguments.Get(args, 0);
             int size = Size(kind);
@@ -184,6 +201,24 @@ namespace Mellow.EcmaScript.Builtins
                 {
                     int offset = Index(Arguments.Get(args, 1), "offset");
                     if (offset % size != 0) throw RangeError($"start offset of {Name(kind)} should be a multiple of {size}");
+                    if (Realm.Current.IsStandards)
+                    {
+                        int? requested = Arguments.IsMissing(args, 2) ? null : Index(args[2], "typed array length");
+                        buffer.CheckAttached();
+                        int bytes = buffer.Data.Length;
+                        if (requested is int count)
+                        {
+                            if ((long)offset + (long)count * size > bytes)
+                                throw RangeError($"Invalid typed array length: {count}");
+                        }
+                        else
+                        {
+                            if (offset > bytes || buffer.MaxLength is null && bytes % size != 0)
+                                throw RangeError($"Invalid byte length or offset for {Name(kind)}");
+                            if (buffer.MaxLength is null) requested = (bytes - offset) / size;
+                        }
+                        return new TypedArrayValue(kind, buffer, offset, requested);
+                    }
                     int length;
                     if (Arguments.IsMissing(args, 2))
                     {
@@ -207,8 +242,45 @@ namespace Mellow.EcmaScript.Builtins
                 if ((long)length * size > int.MaxValue) throw RangeError($"Invalid typed array length: {length}");
                 return new TypedArrayValue(kind, length);
             }
-            return FromItems(kind, Items(first));
+            if (!Realm.Current.IsStandards) return FromItems(kind, Items(first));
+            if (first is TypedArrayValue source)
+            {
+                source.Validate();
+                if (IsBigInt(kind) != IsBigInt(source.Kind))
+                    throw TypeError("Cannot copy between Number and BigInt typed arrays");
+                int length = source.Length;
+                TypedArrayValue copy = new(kind, length);
+                if (source.Kind == kind) TypedArrayMethods.CopyBytes(source, 0, copy, 0, length, snapshot: true);
+                else for (int index = 0; index < length; index++) copy.SetElement(index, source.GetElement(index));
+                return copy;
+            }
+            if (IterableItems(first) is List<IValue> iterableItems) return FromItems(kind, iterableItems);
+            int itemCount = ArrayLikeLength(first);
+            TypedArrayValue result = new(kind, itemCount);
+            for (int index = 0; index < itemCount; index++) result.SetElement(index, ArrayLikeItem(first, index));
+            return result;
         }
+
+        internal static List<IValue>? IterableItems(IValue source)
+        {
+            IValue method = PropertyAccess.Get(source, SymbolValue.Iterator, source);
+            if (Operations.IsNullish(method)) return null;
+            if (method is not IFunction function) throw TypeError("The iterator method is not callable");
+            IteratorRecord iterator = IteratorRecord.Direct(function.Call(source, []));
+            List<IValue> values = [];
+            while (iterator.TryStep(out IValue value)) values.Add(value);
+            return values;
+        }
+
+        internal static int ArrayLikeLength(IValue source)
+        {
+            double length = TypedArrayMethods.Integer(PropertyAccess.Get(source, new StringValue("length"), source));
+            if (length > Array.MaxLength) throw RangeError("The typed array length is too large");
+            return (int)Math.Max(0, length);
+        }
+
+        internal static IValue ArrayLikeItem(IValue source, int index) =>
+            PropertyAccess.Get(source, new StringValue(index.ToString(System.Globalization.CultureInfo.InvariantCulture)), source);
 
         private static List<IValue> Items(IValue source)
         {
@@ -249,11 +321,66 @@ namespace Mellow.EcmaScript.Builtins
     public sealed class ArrayBufferValue : IValue
     {
         public ArrayBufferValue(byte[] data)
+            : this(data, null, false, Realm.Current.IsStandards ? Realm.Current.BinaryIntrinsics.BufferPrototype : null)
+        { }
+
+        internal ArrayBufferValue(byte[] data, long? maxLength, bool shared, IValue? prototype)
+            : this(new BackingStore(data), maxLength, shared, prototype)
+        { }
+
+        private ArrayBufferValue(BackingStore memory, long? maxLength, bool shared, IValue? prototype)
         {
-            Data = data;
+            Memory = memory;
+            MaxLength = maxLength;
+            IsShared = shared;
+            if (prototype is not null) OwnPropertyStore = new ObjectValue(prototype);
         }
 
-        public byte[] Data { get; }
+        internal sealed class BackingStore(byte[] data)
+        {
+            internal volatile byte[]? Bytes = data;
+        }
+
+        internal BackingStore Memory { get; }
+        public byte[] Data => Memory.Bytes ?? [];
+        internal long? MaxLength { get; }
+        internal bool IsShared { get; }
+        internal bool IsDetached => Memory.Bytes is null;
+        internal ObjectValue? OwnPropertyStore { get; }
+        internal object SyncRoot => Memory;
+
+        internal ArrayBufferValue Share()
+        {
+            if (!IsShared) throw BinaryData.TypeError("Expected a SharedArrayBuffer");
+            return new ArrayBufferValue(Memory, MaxLength, true, Realm.Current.BinaryIntrinsics.SharedPrototype);
+        }
+
+        internal void CheckAttached()
+        {
+            if (IsDetached) throw BinaryData.TypeError("The ArrayBuffer is detached");
+        }
+
+        /// <summary>Detaches the backing memory from this buffer and its views.</summary>
+        public void Detach()
+        {
+            if (IsShared) throw BinaryData.TypeError("SharedArrayBuffer cannot be detached");
+            Memory.Bytes = null;
+        }
+
+        internal void Resize(long length)
+        {
+            lock (SyncRoot)
+            {
+                CheckAttached();
+                byte[] current = Data;
+                if (length > MaxLength || IsShared && length < current.Length)
+                    throw BinaryData.RangeError("Invalid new buffer length");
+                if (length == current.Length) return;
+                byte[] resized = StandardsBinaryData.Allocate(length, MaxLength);
+                Array.Copy(current, resized, Math.Min(resized.Length, current.Length));
+                Memory.Bytes = resized;
+            }
+        }
 
         private static readonly NativeFunction slice = new NativeFunction("slice", (thisValue, args) =>
         {
@@ -265,7 +392,7 @@ namespace Mellow.EcmaScript.Builtins
 
         public IValue this[IValue key]
         {
-            get => key switch
+            get => OwnPropertyStore is not null ? OwnPropertyStore.Get(key, this) : key switch
             {
                 StringValue { Value: "byteLength" } => new IntegerValue(Data.Length),
                 StringValue { Value: "slice" } => slice,
@@ -273,7 +400,7 @@ namespace Mellow.EcmaScript.Builtins
                 _ when key == SymbolValue.ToStringTag => new StringValue("ArrayBuffer"),
                 _ => UndefinedValue.Instance,
             };
-            set { }
+            set => OwnPropertyStore?.TrySet(key, value, this);
         }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
@@ -289,42 +416,71 @@ namespace Mellow.EcmaScript.Builtins
     public sealed class DataViewValue : IValue
     {
         public DataViewValue(ArrayBufferValue buffer, int byteOffset, int byteLength)
+            : this(buffer, byteOffset, byteLength, Realm.Current.IsStandards ? Realm.Current.BinaryIntrinsics.ViewPrototype : null)
+        { }
+
+        internal DataViewValue(ArrayBufferValue buffer, int byteOffset, int? byteLength, IValue? prototype)
         {
             Buffer = buffer;
-            ByteOffset = byteOffset;
-            ByteLength = byteLength;
+            this.byteOffset = byteOffset;
+            this.byteLength = byteLength;
+            if (prototype is not null) OwnPropertyStore = new ObjectValue(prototype);
         }
 
+        private readonly int byteOffset;
+        private readonly int? byteLength;
+        internal ObjectValue? OwnPropertyStore { get; }
         public ArrayBufferValue Buffer { get; }
-        public int ByteOffset { get; }
-        public int ByteLength { get; }
+        public int ByteOffset { get { _ = ByteLength; return byteOffset; } }
+        public int ByteLength => Length(Buffer.Data);
+
+        private int Length(byte[] bytes)
+        {
+            int available = bytes.Length - byteOffset;
+            if (Buffer.IsDetached || available < 0 || byteLength is int length && length > available)
+                throw BinaryData.TypeError("The DataView is outside the bounds of its buffer");
+            return byteLength ?? available;
+        }
 
         private static readonly Dictionary<string, NativeFunction> methods = Enum.GetValues<TypedArrayKind>()
             .Where(kind => kind != TypedArrayKind.Uint8Clamped)
             .SelectMany(kind => new[] { Getter(kind), Setter(kind) })
             .ToDictionary(method => method.Name);
 
+        internal static IEnumerable<NativeFunction> Methods => methods.Values;
+
         private static NativeFunction Getter(TypedArrayKind kind) => new NativeFunction("get" + kind, (thisValue, args) =>
         {
             DataViewValue view = This(thisValue, "get" + kind);
-            int offset = view.Offset(Arguments.Get(args, 0), kind);
-            return BinaryData.Read(kind, view.Buffer.Data, offset, Arguments.Get(args, 1).AsBool());
-        });
+            int offset = BinaryData.Index(Arguments.Get(args, 0), "offset");
+            bool littleEndian = Arguments.Get(args, 1).AsBool();
+            lock (view.Buffer.SyncRoot)
+            {
+                byte[] bytes = view.Buffer.Data;
+                return BinaryData.Read(kind, bytes, view.Offset(bytes, offset, kind), littleEndian);
+            }
+        }) { Arity = 1 };
 
         private static NativeFunction Setter(TypedArrayKind kind) => new NativeFunction("set" + kind, (thisValue, args) =>
         {
             DataViewValue view = This(thisValue, "set" + kind);
-            int offset = view.Offset(Arguments.Get(args, 0), kind);
+            int offset = BinaryData.Index(Arguments.Get(args, 0), "offset");
+            byte[] bytes = view.Buffer.Data;
+            if (view.OwnPropertyStore is null) view.Offset(bytes, offset, kind);
             object converted = BinaryData.Convert(kind, Arguments.Get(args, 1));
-            BinaryData.Write(view.Buffer.Data, offset, converted, Arguments.Get(args, 2).AsBool());
+            bool littleEndian = Arguments.Get(args, 2).AsBool();
+            lock (view.Buffer.SyncRoot)
+            {
+                bytes = view.Buffer.Data;
+                BinaryData.Write(bytes, view.Offset(bytes, offset, kind), converted, littleEndian);
+            }
             return UndefinedValue.Instance;
-        });
+        }) { Arity = 2 };
 
-        private int Offset(IValue value, TypedArrayKind kind)
+        private int Offset(byte[] bytes, int offset, TypedArrayKind kind)
         {
-            int offset = BinaryData.Index(value, "offset");
-            if ((long)offset + BinaryData.Size(kind) > ByteLength) throw BinaryData.RangeError("Offset is outside the bounds of the DataView");
-            return ByteOffset + offset;
+            if ((long)offset + BinaryData.Size(kind) > Length(bytes)) throw BinaryData.RangeError("Offset is outside the bounds of the DataView");
+            return byteOffset + offset;
         }
 
         private static DataViewValue This(IValue thisValue, string name) => thisValue as DataViewValue
@@ -332,7 +488,7 @@ namespace Mellow.EcmaScript.Builtins
 
         public IValue this[IValue key]
         {
-            get => key switch
+            get => OwnPropertyStore is not null ? OwnPropertyStore.Get(key, this) : key switch
             {
                 StringValue { Value: "buffer" } => Buffer,
                 StringValue { Value: "byteOffset" } => new IntegerValue(ByteOffset),
@@ -342,7 +498,7 @@ namespace Mellow.EcmaScript.Builtins
                 _ when key == SymbolValue.ToStringTag => new StringValue("DataView"),
                 _ => UndefinedValue.Instance,
             };
-            set { }
+            set => OwnPropertyStore?.TrySet(key, value, this);
         }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
@@ -362,21 +518,33 @@ namespace Mellow.EcmaScript.Builtins
     {
         private ObjectValue? properties;
         internal TypedArrayValue(TypedArrayKind kind, int length)
-            : this(kind, new ArrayBufferValue(new byte[length * BinaryData.Size(kind)]), 0, length) { }
+            : this(kind, new ArrayBufferValue(StandardsBinaryData.Allocate((long)length * BinaryData.Size(kind), null)), 0, length) { }
 
         public TypedArrayValue(TypedArrayKind kind, ArrayBufferValue buffer, int byteOffset, int length)
+            : this(kind, buffer, byteOffset, (int?)length)
+        { }
+
+        internal TypedArrayValue(TypedArrayKind kind, ArrayBufferValue buffer, int byteOffset, int? length)
         {
             Kind = kind;
             Buffer = buffer;
-            ByteOffset = byteOffset;
-            Length = length;
+            ViewOffset = byteOffset;
+            FixedLength = length;
             if (Realm.Current.IsStandards) properties = new ObjectValue(Realm.Current.TypedArrayPrototype(kind));
         }
 
         public TypedArrayKind Kind { get; }
         public ArrayBufferValue Buffer { get; }
-        public int ByteOffset { get; }
-        public int Length { get; }
+        internal int ViewOffset { get; }
+        internal int? FixedLength { get; }
+        internal bool HasFixedIndices => FixedLength.HasValue && (Buffer.IsShared || Buffer.MaxLength is null);
+        internal bool IsOutOfBounds => LengthIn(Buffer.Data) < 0;
+        internal void Validate()
+        {
+            if (IsOutOfBounds) throw BinaryData.TypeError("The typed array is outside the bounds of its buffer");
+        }
+        public int ByteOffset => IsOutOfBounds ? 0 : ViewOffset;
+        public int Length => Math.Max(LengthIn(Buffer.Data), 0);
         public int ElementSize => BinaryData.Size(Kind);
 
         internal bool IsExotic => properties is not null || Realm.Current.IsStandards;
@@ -385,7 +553,12 @@ namespace Mellow.EcmaScript.Builtins
         internal static void InitializePrototype(ObjectValue prototype)
         {
             foreach (string name in TypedArrayMethods.Names)
-                prototype.DefineOwn(new StringValue(name), TypedArrayMethods.Get(name), enumerable: false);
+            {
+                IValue method = name == "toString" && Realm.Current.IsStandards ? ArrayMethods.Get(name) : TypedArrayMethods.Get(name);
+                if (method is NativeFunction native && Realm.Current.IsStandards && name != "toString")
+                    method = native.InRealm(Realm.Current);
+                prototype.DefineOwn(new StringValue(name), method, enumerable: false);
+            }
             AddGetter("length", array => new IntegerValue(array.Length));
             AddGetter("byteLength", array => new IntegerValue(array.Length * array.ElementSize));
             AddGetter("byteOffset", array => new IntegerValue(array.ByteOffset));
@@ -393,7 +566,7 @@ namespace Mellow.EcmaScript.Builtins
             prototype.DefineAccessor(SymbolValue.ToStringTag, new NativeFunction("get [Symbol.toStringTag]", (receiver, _) =>
                 receiver is TypedArrayValue array ? new StringValue(BinaryData.Name(array.Kind)) : UndefinedValue.Instance),
                 null, enumerable: false);
-            prototype.DefineOwn(SymbolValue.Iterator, TypedArrayMethods.Get("values"), enumerable: false);
+            prototype.DefineOwn(SymbolValue.Iterator, prototype[new StringValue("values")], enumerable: false);
 
             void AddGetter(string name, Func<TypedArrayValue, IValue> read) =>
                 prototype.DefineAccessor(new StringValue(name), new NativeFunction($"get {name}", (receiver, _) =>
@@ -401,12 +574,39 @@ namespace Mellow.EcmaScript.Builtins
                     null, enumerable: false);
         }
 
-        public IValue GetElement(int index) => BinaryData.Read(Kind, Buffer.Data, ByteOffset + index * ElementSize, BitConverter.IsLittleEndian);
+        private int LengthIn(byte[] bytes)
+        {
+            int available = bytes.Length - ViewOffset;
+            if (Buffer.IsDetached || available < 0) return -1;
+            int count = available / ElementSize;
+            return FixedLength is int length ? length <= count ? length : -1 : count;
+        }
+
+        public IValue GetElement(int index)
+        {
+            lock (Buffer.SyncRoot)
+            {
+                byte[] bytes = Buffer.Data;
+                return index >= 0 && index < LengthIn(bytes)
+                    ? BinaryData.Read(Kind, bytes, ViewOffset + index * ElementSize, BitConverter.IsLittleEndian)
+                    : UndefinedValue.Instance;
+            }
+        }
 
         public void SetElement(int index, IValue value)
         {
             object converted = BinaryData.Convert(Kind, value);
-            if (index >= 0 && index < Length) BinaryData.Write(Buffer.Data, ByteOffset + index * ElementSize, converted, BitConverter.IsLittleEndian);
+            SetConverted(index, converted);
+        }
+
+        internal void SetConverted(int index, object converted)
+        {
+            lock (Buffer.SyncRoot)
+            {
+                byte[] bytes = Buffer.Data;
+                if (index >= 0 && index < LengthIn(bytes))
+                    BinaryData.Write(bytes, ViewOffset + index * ElementSize, converted, BitConverter.IsLittleEndian);
+            }
         }
 
         public IEnumerable<IValue> Iterate()
@@ -436,7 +636,10 @@ namespace Mellow.EcmaScript.Builtins
         }
 
         private bool IsElement(double index) =>
-            index >= 0 && index < Length && index == Math.Truncate(index) && !(index == 0 && double.IsNegative(index));
+            IsNonnegativeInteger(index) && index < Length;
+
+        private static bool IsNonnegativeInteger(double index) =>
+            index >= 0 && index <= int.MaxValue && index == Math.Truncate(index) && !(index == 0 && double.IsNegative(index));
 
         internal PropertyDescriptor? GetOwnDescriptor(IValue key) => CanonicalIndex(key) is double index
             ? IsElement(index) ? new PropertyDescriptor(true, true, GetElement((int)index), true) : null
@@ -462,7 +665,7 @@ namespace Mellow.EcmaScript.Builtins
             if (CanonicalIndex(key) is not double index) return OwnPropertyStore.TrySet(key, value, receiver);
             bool isElement = IsElement(index);
             if (!ReferenceEquals(receiver, this)) return !isElement || ObjectOperations.SetReceiverData(receiver, key, value);
-            SetElement(isElement ? (int)index : -1, value);
+            SetElement(IsNonnegativeInteger(index) ? (int)index : -1, value);
             return true;
         }
 

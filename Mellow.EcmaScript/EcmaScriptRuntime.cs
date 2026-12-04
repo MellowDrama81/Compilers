@@ -11,6 +11,7 @@ namespace Mellow.EcmaScript;
 public sealed partial class EcmaScriptRuntime
 {
     private readonly Realm realm = Realm.Create();
+    private readonly EventLoop eventLoop = new();
     private readonly GlobalEnvironment global;
     private readonly IFunction eval;
 
@@ -20,20 +21,31 @@ public sealed partial class EcmaScriptRuntime
         GlobalObject = Realm.NewObject();
         global = new GlobalEnvironment(GlobalObject);
         eval = new NativeFunction("eval", (_, args) => EvaluateSource(Arguments.Get(args, 0), null)) { Arity = 1 };
-        foreach (string name in Globals.Names)
+        Dictionary<string, NativeFunction> binaryConstructors = realm.BinaryIntrinsics.Constructors
+            .ToDictionary(entry => entry.Name, entry => entry.Constructor);
+        realm.IntrinsicRegExpConstructor!.Initialize(realm);
+        foreach (string name in Globals.Names.Concat(binaryConstructors.Keys).Distinct())
         {
+            if (binaryConstructors.TryGetValue(name, out NativeFunction? binaryConstructor))
+            {
+                DefineGlobal(name, binaryConstructor, mutable: true);
+                continue;
+            }
             IValue value = name switch
             {
                 "eval" => eval,
                 "Function" => new DynamicFunctionConstructor(this),
                 "Promise" => new PromiseConstructor(realm),
                 "Iterator" => new StandardsIteratorConstructor(realm),
+                "Intl" => StandardsIntl.Create(realm),
+                "RegExp" => realm.IntrinsicRegExpConstructor,
                 "Object" or "Array" => ((NativeFunction)Globals.Get(name)).InRealm(realm),
                 _ => Globals.Get(name) is ErrorConstructor ? realm.ErrorIntrinsic(name) : Globals.Get(name),
             };
             DefineGlobal(name, value, name is not ("NaN" or "Infinity"));
         }
         DefineGlobal("globalThis", GlobalObject, mutable: true);
+        DefineGlobal("Atomics", AtomicsMethods.Create(realm), mutable: true);
         DefineGlobal("AggregateError", realm.ErrorIntrinsic("AggregateError"), mutable: true);
         realm.ObjectPrototype.DefineOwn(new StringValue("constructor"), GlobalObject[new StringValue("Object")], enumerable: false);
         realm.IntrinsicArrayConstructor = (IFunction)GlobalObject[new StringValue("Array")];
@@ -84,7 +96,7 @@ public sealed partial class EcmaScriptRuntime
     private IValue ExecuteScript(ScriptRoot script, ModuleGraph? modules = null, string? referrer = null)
     {
         using IDisposable scope = realm.Enter();
-        using IDisposable loop = EventLoop.Begin();
+        using IDisposable loop = eventLoop.Enter();
         IValue result = RunScript(script, modules, referrer);
         EventLoop.Current.RunUntilIdle();
         return result;

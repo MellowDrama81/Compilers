@@ -26,6 +26,7 @@ namespace Mellow.EcmaScript.Values
         private readonly System.Runtime.CompilerServices.ConditionalWeakTable<NamespaceValue, ObjectValue> namespaceProperties = new();
         private readonly Dictionary<TypedArrayKind, ObjectValue> typedArrayPrototypes = [];
         private ObjectValue? typedArrayPrototype;
+        private StandardsBinaryData? binaryIntrinsics;
         private readonly Dictionary<string, ObjectValue> errorPrototypes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, ErrorConstructor> errorConstructors = new(StringComparer.Ordinal);
         private readonly Dictionary<IteratorKind, ObjectValue> iteratorPrototypes = [];
@@ -74,6 +75,14 @@ namespace Mellow.EcmaScript.Values
             Fill(ArrayPrototype, ArrayMethods.Names.Select(name => (NativeFunction)ArrayMethods.Get(name)), "Array");
             ArrayPrototype.DefineOwn(SymbolValue.Iterator,
                 standards ? ArrayMethods.Get("values") : Iteration.IteratorMethod, enumerable: false);
+            if (standards)
+            {
+                ObjectValue unscopables = new(NullValue.Instance);
+                foreach (string name in new[] { "at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast",
+                    "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values" })
+                    unscopables.DefineOwn(new StringValue(name), BooleanValue.True);
+                ArrayPrototype.DefineDataProperty(SymbolValue.Unscopables, unscopables, false, false, true);
+            }
             ArrayIntrinsicPrototype = standards ? new ListValue(ArrayPrototype, ObjectPrototype) : ArrayPrototype;
             Fill(StringPrototype, StringMethods.Names.Select(name => (NativeFunction)StringMethods.Get(name)), "String");
             StringPrototype.DefineOwn(SymbolValue.Iterator,
@@ -87,8 +96,7 @@ namespace Mellow.EcmaScript.Values
                 SymbolValue.InitializePrototype(SymbolPrototype);
                 BigIntValue.InitializePrototype(BigIntPrototype);
                 Fill(DatePrototype, DateMethods.Names.Select(name => (NativeFunction)DateMethods.Get(name)), "Date");
-                Fill(RegExpPrototype, RegexMethods.Names.Select(name => (NativeFunction)RegexMethods.Get(name)), "RegExp");
-                RegexMethods.InitializePrototype(RegExpPrototype);
+                IntrinsicRegExpConstructor = new StandardsRegExp(this);
             }
             Global = new GlobalObject(this);
         }
@@ -116,6 +124,7 @@ namespace Mellow.EcmaScript.Values
         internal ObjectValue BigIntPrototype { get; }
         internal ObjectValue DatePrototype { get; }
         internal ObjectValue RegExpPrototype { get; }
+        internal StandardsRegExp? IntrinsicRegExpConstructor { get; }
         internal ObjectValue PromisePrototype { get; }
         internal ObjectValue AsyncIteratorPrototype { get; }
         internal ObjectValue IteratorPrototype { get; }
@@ -133,9 +142,13 @@ namespace Mellow.EcmaScript.Values
         }
         internal IFunction? IntrinsicPromiseConstructor { get; set; }
         internal Dictionary<FunctionFlavor, ObjectValue> ResumableFunctionPrototypes { get; } = [];
+        internal Dictionary<string, ObjectValue> IntlPrototypes { get; } = new(StringComparer.Ordinal);
+        internal SymbolValue IntlFallbackSymbol { get; } = new("IntlLegacyConstructedSymbol");
+        internal StandardsBinaryData BinaryIntrinsics => binaryIntrinsics ??= new StandardsBinaryData(this);
 
         internal ObjectValue TypedArrayPrototype(TypedArrayKind kind)
         {
+            if (IsStandards) return BinaryIntrinsics.TypedPrototype(kind);
             if (typedArrayPrototypes.TryGetValue(kind, out ObjectValue? prototype)) return prototype;
             if (typedArrayPrototype is null)
             {

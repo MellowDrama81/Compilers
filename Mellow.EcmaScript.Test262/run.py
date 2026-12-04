@@ -53,13 +53,14 @@ class Case:
     clause: str | None
     includes: tuple[str, ...]
     async_test: bool
+    can_block: bool
     negative: dict | None
     exclusion: tuple[str, str] | None
 
     def request(self):
         return {
             "file": self.file, "source": self.source, "mode": self.mode,
-            "includes": self.includes, "async": self.async_test,
+            "includes": self.includes, "async": self.async_test, "canBlock": self.can_block,
         }
 
 
@@ -76,13 +77,13 @@ def exclusions(suite, file, source, flags, features, includes, negative, standar
         return "scope-post-edition", ", ".join(proposals)
     if not standards_runtime and negative and negative["phase"] == "resolution":
         return "T262-07", "Module resolution is currently interleaved with evaluation"
-    if {"CanBlockIsTrue", "CanBlockIsFalse"}.intersection(flags):
+    if not standards_runtime and {"CanBlockIsTrue", "CanBlockIsFalse"}.intersection(flags):
         return "T262-01", "The Test262 agent blocking profile is unavailable"
     if "IsHTMLDDA" in features:
         return "T262-05", "The standalone host has no document.all analogue"
     for text in (source, *(read_include(suite, name) for name in includes)):
         for match in HOST_HOOK.finditer(text):
-            if standards_runtime and match[1] in {"createRealm", "evalScript"}:
+            if standards_runtime and match[1] in {"agent", "createRealm", "evalScript", "detachArrayBuffer"}:
                 continue
             return HOST_ISSUES[match[1]], "$262." + match[1]
     return None
@@ -159,7 +160,7 @@ def discover(suite, select, maximum, standards_runtime=False):
         group = "/".join(file.split("/")[1:3])
         for mode in modes:
             yield Case(file, source, group, mode, features, metadata.get("esid"), includes,
-                       "async" in flags, negative, exclusion)
+                       "async" in flags, "CanBlockIsFalse" not in flags, negative, exclusion)
 
 
 def write_inventory(cases, path):

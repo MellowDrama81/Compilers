@@ -41,7 +41,8 @@ namespace Mellow.EcmaScript.Builtins
         private static NativeFunction Method(string name, Func<IValue, IReadOnlyList<IValue>, IValue> implementation) =>
             new NativeFunction(name, (thisValue, args) =>
                 implementation(PrimitiveObject.Unwrap(thisValue) is IValue number and (IntegerValue or NumberValue)
-                    ? number : throw new Exception($"{name} called on something that isn't a number"), args));
+                    ? number : throw new ScriptException(new ErrorValue("TypeError", $"{name} requires a number")), args))
+            { Arity = name is "valueOf" or "toLocaleString" ? 0 : 1 };
 
         private static string ToRadix(long value, int radix)
         {

@@ -12,20 +12,20 @@ namespace Mellow.EcmaScript.Builtins
         private static IEnumerable<NativeFunction> AddedMethods() => new[]
         {
             // at(i): negative indexes count back from the end; out of range gives undefined.
-            Method("at", (list, args) =>
+            ArrayMethod("at", 1, (list, args) =>
             {
                 long index = Arguments.IsMissing(args, 0) ? 0 : Arguments.Get(args, 0).AsLong();
                 if (index < 0) index += list.Items.Count;
                 return index >= 0 && index < list.Length ? list[(int)index] : UndefinedValue.Instance;
-            }),
-            Method("flat", (list, args) =>
+            }, At),
+            ArrayMethod("flat", 0, (list, args) =>
             {
                 double depth = Arguments.IsMissing(args, 0) ? 1 : Arguments.Get(args, 0).AsDouble();
                 List<IValue> result = new List<IValue>();
                 Flatten(list.Items, depth, result);
                 return new ListValue(result);
-            }),
-            Method("flatMap", (list, args) =>
+            }, (array, args) => FlattenArray(array, args, map: false)),
+            ArrayMethod("flatMap", 1, (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "flatMap");
                 List<IValue> result = new List<IValue>();
@@ -36,23 +36,24 @@ namespace Mellow.EcmaScript.Builtins
                     return true;
                 });
                 return new ListValue(result);
-            }),
-            Method("findLast", (list, args) =>
+            }, (array, args) => FlattenArray(array, args, map: true)),
+            ArrayMethod("findLast", 1, (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "findLast");
                 int index = FindLast(list, callback, Arguments.Get(args, 1));
                 return index < 0 ? UndefinedValue.Instance : list[index];
-            }),
-            Method("findLastIndex", (list, args) => new IntegerValue(FindLast(list, Arguments.Function(args, 0, "findLastIndex"), Arguments.Get(args, 1)))),
-            Method("fill", (list, args) =>
+            }, (array, args) => VisitArray(array, args, "findLast")),
+            ArrayMethod("findLastIndex", 1, (list, args) => new IntegerValue(FindLast(list, Arguments.Function(args, 0, "findLastIndex"), Arguments.Get(args, 1))),
+                (array, args) => VisitArray(array, args, "findLastIndex")),
+            ArrayMethod("fill", 1, (list, args) =>
             {
                 int start = Arguments.Position(args, 1, list.Items.Count, 0);
                 int end = Arguments.Position(args, 2, list.Items.Count, list.Items.Count);
                 list.CheckChange(adds: false, removes: false, writes: end > start);
                 for (int i = start; i < end; i++) list.Items[i] = Arguments.Get(args, 0);
                 return list;
-            }),
-            Method("copyWithin", (list, args) =>
+            }, Fill),
+            ArrayMethod("copyWithin", 2, (list, args) =>
             {
                 int count = list.Items.Count;
                 int target = Arguments.Position(args, 0, count, 0);
@@ -62,8 +63,8 @@ namespace Mellow.EcmaScript.Builtins
                 list.CheckChange(adds: false, removes: false, writes: copied.Length > 0);
                 for (int i = 0; i < copied.Length; i++) list.Items[target + i] = copied[i];
                 return list;
-            }),
-            Method("reduceRight", (list, args) =>
+            }, CopyWithin),
+            ArrayMethod("reduceRight", 1, (list, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "reduceRight");
                 int start = list.Items.Count - 1;
@@ -82,22 +83,23 @@ namespace Mellow.EcmaScript.Builtins
                     if (list.HasProperty(i))
                         accumulator = callback.Call(UndefinedValue.Instance, new[] { accumulator, list[i], new IntegerValue(i), list });
                 return accumulator;
-            }),
+            }, (array, args) => Reduce(array, args, backwards: true)),
 
             // Copying versions of reverse, sort and splice, and with(i, value), which leave the list alone.
-            Method("toReversed", (list, args) => new ListValue(Enumerable.Reverse(list.Iterate()))),
-            Method("toSorted", (list, args) =>
+            ArrayMethod("toReversed", 0, (list, args) => new ListValue(Enumerable.Reverse(list.Iterate())),
+                (array, args) => CopyArray(array, args, "toReversed")),
+            ArrayMethod("toSorted", 1, (list, args) =>
             {
                 ListValue copy = new ListValue(list.Iterate());
                 return ((IFunction)Get("sort")).Call(copy, args);
-            }),
-            Method("toSpliced", (list, args) =>
+            }, (array, args) => CopyArray(array, args, "toSorted")),
+            ArrayMethod("toSpliced", 2, (list, args) =>
             {
                 ListValue copy = new ListValue(list.Iterate());
                 ((IFunction)Get("splice")).Call(copy, args);
                 return copy;
-            }),
-            Method("with", (list, args) =>
+            }, (array, args) => CopyArray(array, args, "toSpliced")),
+            ArrayMethod("with", 2, (list, args) =>
             {
                 long index = Arguments.Get(args, 0).AsLong();
                 if (index < 0) index += list.Items.Count;
@@ -106,39 +108,61 @@ namespace Mellow.EcmaScript.Builtins
                 List<IValue> copy = list.Iterate().ToList();
                 copy[(int)index] = Arguments.Get(args, 1);
                 return new ListValue(copy);
-            }),
+            }, (array, args) => CopyArray(array, args, "with")),
 
             // As in JavaScript, a list as text is its items joined with commas: [1, [2, 3]] + "" is "1,2,3".
-            Method("toString", (list, args) => ((IFunction)Get("join")).Call(list, Array.Empty<IValue>())),
-            Method("toLocaleString", (list, args) => ((IFunction)Get("join")).Call(list, Array.Empty<IValue>())),
+            ArrayMethod("toString", 0, (list, args) => ((IFunction)Get("join")).Call(list, []),
+                (receiver, _) => Read(receiver, new StringValue("join")) is IFunction join
+                    ? join.Call(receiver, [])
+                    : ((IFunction)Realm.Current.ObjectPrototype[new StringValue("toString")]).Call(receiver, [])),
+            ArrayMethod("toLocaleString", 0, (list, args) => ((IFunction)Get("join")).Call(list, []),
+                (receiver, args) => LocaleString(receiver, ReadLength(receiver), args)),
 
             // Iterators over the indexes, the items, and [index, item] pairs.
             ArrayMethod("keys", 0, (list, _) => new IteratorValue(Enumerable.Range(0, list.Items.Count).Select(i => (IValue)new IntegerValue(i))),
-                (receiver, _) => new IteratorValue(ArrayItems(receiver, ArrayIteration.Keys), IteratorKind.Array)),
-            new NativeFunction("values", (receiver, _) => new IteratorValue(ArrayItems(Conversions.ToObject(receiver), ArrayIteration.Values), IteratorKind.Array)),
+                (receiver, _) => CreateArrayIterator(receiver, ArrayIteration.Keys)),
+            new NativeFunction("values", (receiver, _) => Realm.Current.IsStandards
+                ? CreateArrayIterator(receiver, ArrayIteration.Values)
+                : new IteratorValue(ArrayItems(Conversions.ToObject(receiver)))),
             ArrayMethod("entries", 0, (list, _) => new IteratorValue(list.Iterate().Select((item, i) => (IValue)new ListValue(new[] { new IntegerValue(i), item }))),
-                (receiver, _) => new IteratorValue(ArrayItems(receiver, ArrayIteration.Entries), IteratorKind.Array)),
+                (receiver, _) => CreateArrayIterator(receiver, ArrayIteration.Entries)),
         };
 
-        private enum ArrayIteration { Keys, Values, Entries }
+        internal enum ArrayIteration { Keys, Values, Entries }
 
-        private static IEnumerable<IValue> ArrayItems(IValue receiver, ArrayIteration mode)
+        private static IEnumerable<IValue> ArrayItems(IValue receiver)
         {
-            if (mode == ArrayIteration.Values && receiver is ListValue list && !Realm.Current.IsStandards)
+            if (receiver is ListValue list)
             {
                 foreach (IValue item in list.Iterate()) yield return item;
-                yield break;
             }
-            for (long index = 0; index < ReadLength(receiver); index++)
+            else
             {
-                IValue key = new IntegerValue(index);
-                if (mode == ArrayIteration.Keys) yield return key;
-                else
-                {
-                    IValue value = Read(receiver, ElementKey(index));
-                    yield return mode == ArrayIteration.Entries ? new ListValue([key, value]) : value;
-                }
+                for (long index = 0; index < ReadLength(receiver); index++)
+                    yield return Read(receiver, ElementKey(index));
             }
+        }
+
+        internal static IteratorValue CreateArrayIterator(IValue receiver, ArrayIteration mode)
+        {
+            IValue array = Conversions.ToObject(receiver);
+            long index = 0;
+            return new IteratorValue(() =>
+            {
+                long length;
+                if (array is TypedArrayValue typed)
+                {
+                    typed.Validate();
+                    length = typed.Length;
+                }
+                else length = ReadLength(array);
+                if (index >= length) return null;
+                long current = index++;
+                IValue key = new IntegerValue(current);
+                if (mode == ArrayIteration.Keys) return key;
+                IValue value = Read(array, ElementKey(current));
+                return mode == ArrayIteration.Entries ? new ListValue([key, value]) : value;
+            }, IteratorKind.Array);
         }
 
         private static void Flatten(IEnumerable<IValue> items, double depth, List<IValue> result)
@@ -198,8 +222,14 @@ namespace Mellow.EcmaScript.Builtins
                 string form => throw new ScriptException(new ErrorValue("RangeError", $"The normalization form should be one of NFC, NFD, NFKC, NFKD, not {form}")),
             }))),
             // localeCompare(other, locales?, options?): compares as an Intl.Collator with those arguments would (en-US by default), giving -1, 0 or 1.
-            Method("localeCompare", (text, args) => new IntegerValue(IntlMethods.Compare(
-                text, Arguments.Text(args, 0, "undefined"), IntlMethods.ReadCollatorOptions(Arguments.Get(args, 1), Arguments.Get(args, 2))))),
+            Method("localeCompare", (text, args) => Realm.Current.IsStandards
+                ? StandardsIntl.CompareStrings(text, Arguments.Get(args, 0).AsString(), Arguments.Get(args, 1), Arguments.Get(args, 2))
+                : new IntegerValue(IntlMethods.Compare(text, Arguments.Text(args, 0, "undefined"),
+                    IntlMethods.ReadCollatorOptions(Arguments.Get(args, 1), Arguments.Get(args, 2))))),
+            Method("toLocaleLowerCase", (text, args) => new StringValue(
+                IntlLocaleId.Culture(IntlLocaleId.CanonicalizeList(Arguments.Get(args, 0))).TextInfo.ToLower(text))),
+            Method("toLocaleUpperCase", (text, args) => new StringValue(
+                IntlLocaleId.Culture(IntlLocaleId.CanonicalizeList(Arguments.Get(args, 0))).TextInfo.ToUpper(text))),
             Method("toString", (text, args) => new StringValue(text)),
             Method("valueOf", (text, args) => new StringValue(text)),
         };
@@ -231,8 +261,10 @@ namespace Mellow.EcmaScript.Builtins
         private static IEnumerable<NativeFunction> AddedMethods() => new[]
         {
             // toLocaleString(locales?, options?): formats as an Intl.NumberFormat with those arguments would (en-US by default).
-            Method("toLocaleString", (number, args) => new StringValue(IntlMethods.FormatNumber(
-                number, IntlMethods.ReadNumberOptions(Arguments.Get(args, 0), Arguments.Get(args, 1))))),
+            Method("toLocaleString", (number, args) => Realm.Current.IsStandards
+                ? StandardsIntl.NumberToLocaleString(number, Arguments.Get(args, 0), Arguments.Get(args, 1))
+                : new StringValue(IntlMethods.FormatNumber(number,
+                    IntlMethods.ReadNumberOptions(Arguments.Get(args, 0), Arguments.Get(args, 1))))),
             // toExponential(digits?): one digit before the point and `digits` after, as many as needed if left out.
             Method("toExponential", (number, args) =>
             {
@@ -332,12 +364,15 @@ namespace Mellow.EcmaScript.Builtins
             return new ListValue(args.ToList());
         }, new[]
         {
-            Member("isArray", args => BooleanValue.From(IsArray(Arguments.Get(args, 0)))),
-            Member("of", args => new ListValue(args.ToList())),
-            Member("fromAsync", args => IteratorHelpers.FromAsync(args)),
+            Member("isArray", 1, args => BooleanValue.From(IsArray(Arguments.Get(args, 0)))),
+            new KeyValuePair<string, IValue>("of", new NativeFunction("of", (receiver, args) => Realm.Current.IsStandards
+                ? ArrayMethods.Of(receiver, args) : new ListValue(args.ToList()))),
+            new KeyValuePair<string, IValue>("fromAsync", new NativeFunction("fromAsync", (receiver, args) => Realm.Current.IsStandards
+                ? ArrayMethods.FromAsync(receiver, args) : IteratorHelpers.FromAsync(args)) { Arity = 1 }),
             // Array.from(iterable or array-like, mapFn?): an array-like is anything with a length.
-            Member("from", args =>
+            new KeyValuePair<string, IValue>("from", new NativeFunction("from", (receiver, args) =>
             {
+                if (Realm.Current.IsStandards) return ArrayMethods.From(receiver, args);
                 IValue source = Arguments.Get(args, 0);
                 IFunction? map = Arguments.IsMissing(args, 1) ? null : Arguments.Function(args, 1, "Array.from");
                 IEnumerable<IValue> items = Iteration.IsIterable(source)
@@ -348,7 +383,7 @@ namespace Mellow.EcmaScript.Builtins
                 return new ListValue(map is null
                     ? items.ToList()
                     : items.Select((item, index) => map.Call(UndefinedValue.Instance, new[] { item, new IntegerValue(index) })).ToList());
-            }),
+            }) { Arity = 1 }),
         }) { InstanceTest = value => value is ListValue, PrototypeObject = () => Realm.Current.ArrayIntrinsicPrototype, Arity = 1 };
 
         internal static bool IsArray(IValue value)
@@ -400,13 +435,13 @@ namespace Mellow.EcmaScript.Builtins
 
         private static IEnumerable<KeyValuePair<string, IValue>> AddedString() => new[]
         {
-            Member("fromCharCode", args => new StringValue(new string(args.Select(code => (char)(ushort)code.AsLong()).ToArray()))),
-            Member("fromCodePoint", args => new StringValue(string.Concat(args.Select(code =>
+            Member("fromCharCode", 1, args => new StringValue(new string(args.Select(code => (char)(ushort)ToInt32(code)).ToArray()))),
+            Member("fromCodePoint", 1, args => new StringValue(string.Concat(args.Select(code =>
             {
-                double point = code.AsDouble();
+                double point = Operations.ToArithmetic(code).AsDouble();
                 if (point < 0 || point > 0x10FFFF || point != Math.Floor(point))
-                    throw new ScriptException(new ErrorValue("RangeError", $"Invalid code point {code.AsString()}"));
-                return char.ConvertFromUtf32((int)point);
+                    throw new ScriptException(new ErrorValue("RangeError", "Invalid code point"));
+                return point <= 0xFFFF ? ((char)point).ToString() : char.ConvertFromUtf32((int)point);
             })))),
         };
 

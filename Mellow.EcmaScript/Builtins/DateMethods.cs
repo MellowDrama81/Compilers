@@ -168,6 +168,8 @@ namespace Mellow.EcmaScript.Builtins
             new NativeFunction(name, (thisValue, args) =>
             {
                 DateValue date = This(thisValue, name);
+                if (Realm.Current.IsStandards)
+                    return StandardsIntl.DateToLocaleString(date, Arguments.Get(args, 0), Arguments.Get(args, 1), format);
                 string? locale = Arguments.IsMissing(args, 0) ? null : Arguments.Get(args, 0).AsString();
                 return new StringValue(date.IsValid ? DateValue.FormatLocale(date.Time, format, locale) : "Invalid Date");
             });

@@ -24,7 +24,9 @@ namespace Mellow.EcmaScript.Values
         {
             prototype.DefineOwn(new StringValue("constructor"), Builtins.BigIntConstructor.Instance, enumerable: false);
             prototype.DefineOwn(new StringValue("toString"), toStringMethod, enumerable: false);
-            prototype.DefineOwn(new StringValue("toLocaleString"), toStringMethod, enumerable: false);
+            prototype.DefineOwn(new StringValue("toLocaleString"), new NativeFunction("toLocaleString", (receiver, args) =>
+                Builtins.StandardsIntl.NumberToLocaleString(new BigIntValue(Of(receiver, "toLocaleString")),
+                    Arguments.Get(args, 0), Arguments.Get(args, 1))), enumerable: false);
             prototype.DefineOwn(new StringValue("valueOf"), valueOfMethod, enumerable: false);
             prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue("BigInt"), false, false, true);
         }

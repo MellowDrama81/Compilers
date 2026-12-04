@@ -33,6 +33,11 @@ namespace Mellow.EcmaScript.Builtins
             new KeyValuePair<string, IValue>("hasInstance", SymbolValue.HasInstance),
             new KeyValuePair<string, IValue>("species", SymbolValue.Species),
             new KeyValuePair<string, IValue>("replace", SymbolValue.Replace),
+            new KeyValuePair<string, IValue>("match", SymbolValue.Match),
+            new KeyValuePair<string, IValue>("matchAll", SymbolValue.MatchAll),
+            new KeyValuePair<string, IValue>("search", SymbolValue.Search),
+            new KeyValuePair<string, IValue>("split", SymbolValue.Split),
+            new KeyValuePair<string, IValue>("isConcatSpreadable", SymbolValue.IsConcatSpreadable),
             new KeyValuePair<string, IValue>("unscopables", SymbolValue.Unscopables),
             new KeyValuePair<string, IValue>("asyncIterator", SymbolValue.AsyncIterator),
             new KeyValuePair<string, IValue>("for", new NativeFunction("for", (thisValue, args) =>

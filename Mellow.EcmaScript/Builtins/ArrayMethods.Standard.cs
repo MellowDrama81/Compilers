@@ -37,11 +37,298 @@ public static partial class ArrayMethods
             throw new ScriptException(new ErrorValue("TypeError", "The array-like length exceeds the maximum safe integer"));
     }
 
+    private static double IntegerOrInfinity(IValue value)
+    {
+        double number = Math.Truncate(Operations.ToArithmetic(value).AsDouble());
+        return double.IsNaN(number) ? 0 : number;
+    }
+
     private static long Position(IValue value, long length)
     {
-        double index = Math.Truncate(value.AsDouble());
-        if (double.IsNaN(index)) return 0;
+        double index = IntegerOrInfinity(value);
         return index < 0 ? (long)Math.Max(0, length + index) : (long)Math.Min(index, length);
+    }
+
+    private static IValue At(IValue array, IReadOnlyList<IValue> args)
+    {
+        long length = ReadLength(array);
+        double index = IntegerOrInfinity(Arguments.Get(args, 0));
+        if (index < 0) index += length;
+        return index >= 0 && index < length ? Read(array, ElementKey((long)index)) : UndefinedValue.Instance;
+    }
+
+    private static long Search(IValue array, IReadOnlyList<IValue> args, bool backwards, bool includes)
+    {
+        long length = ReadLength(array);
+        if (length == 0) return -1;
+        double bound = args.Count < 2 && backwards ? length - 1 : IntegerOrInfinity(Arguments.Get(args, 1));
+        if (bound < 0) bound += length;
+        if (backwards ? bound < 0 : bound >= length) return -1;
+        long start = (long)Math.Clamp(bound, 0, length - 1);
+        long step = backwards ? -1 : 1;
+        IValue sought = Arguments.Get(args, 0);
+        for (long index = start; index >= 0 && index < length; index += step)
+        {
+            StringValue key = ElementKey(index);
+            if (includes)
+            {
+                if (Operations.SameValueZero(Read(array, key), sought)) return index;
+            }
+            else if (Operations.In(key, array) && Operations.StrictlyEquals(Read(array, key), sought)) return index;
+        }
+        return -1;
+    }
+
+    private static IValue Join(IValue array, IReadOnlyList<IValue> args)
+    {
+        long length = ReadLength(array);
+        string separator = Arguments.Text(args, 0, ",");
+        joining ??= new HashSet<IValue>(ReferenceEqualityComparer.Instance);
+        if (!joining.Add(array)) return new StringValue("");
+        try
+        {
+            System.Text.StringBuilder result = new();
+            for (long index = 0; index < length; index++)
+            {
+                if (index > 0) result.Append(separator);
+                result.Append(JoinText(Read(array, ElementKey(index))));
+            }
+            return new StringValue(result.ToString());
+        }
+        finally { joining.Remove(array); }
+    }
+
+    private static IValue VisitArray(IValue array, IReadOnlyList<IValue> args, string method)
+    {
+        long length = ReadLength(array);
+        IFunction callback = Arguments.Function(args, 0, method);
+        IValue thisArg = Arguments.Get(args, 1);
+        bool backwards = method is "findLast" or "findLastIndex";
+        bool visitHoles = backwards || method is "find" or "findIndex";
+        for (long count = 0; count < length; count++)
+        {
+            long index = backwards ? length - 1 - count : count;
+            StringValue key = ElementKey(index);
+            if (!visitHoles && !Operations.In(key, array)) continue;
+            IValue item = Read(array, key);
+            bool match = callback.Call(thisArg, [item, new IntegerValue(index), array]).AsBool();
+            if (visitHoles && match) return method is "findIndex" or "findLastIndex" ? new IntegerValue(index) : item;
+            if (method == "every" && !match) return BooleanValue.False;
+            if (method == "some" && match) return BooleanValue.True;
+        }
+        return method switch
+        {
+            "every" => BooleanValue.True,
+            "some" => BooleanValue.False,
+            "findIndex" or "findLastIndex" => new IntegerValue(-1),
+            _ => UndefinedValue.Instance,
+        };
+    }
+
+    private static IValue Transform(IValue array, IReadOnlyList<IValue> args, bool filter)
+    {
+        long length = ReadLength(array);
+        IFunction callback = Arguments.Function(args, 0, filter ? "filter" : "map");
+        IValue result = ArraySpeciesCreate(array, filter ? 0 : length);
+        IValue thisArg = Arguments.Get(args, 1);
+        long next = 0;
+        for (long index = 0; index < length; index++)
+        {
+            StringValue key = ElementKey(index);
+            if (!Operations.In(key, array)) continue;
+            IValue value = Read(array, key);
+            IValue mapped = callback.Call(thisArg, [value, new IntegerValue(index), array]);
+            if (!filter) DefineElement(result, index, mapped);
+            else if (mapped.AsBool()) DefineElement(result, next++, value);
+        }
+        return result;
+    }
+
+    private static IValue Concat(IValue array, IReadOnlyList<IValue> args)
+    {
+        IValue result = ArraySpeciesCreate(array, 0);
+        long next = 0;
+        foreach (IValue value in args.Prepend(array))
+        {
+            bool spread = false;
+            if (PropertyAccess.IsObject(value))
+            {
+                IValue setting = Read(value, SymbolValue.IsConcatSpreadable);
+                spread = setting is UndefinedValue ? Globals.IsArray(value) : setting.AsBool();
+            }
+            if (!spread)
+            {
+                CheckLength(next + 1);
+                DefineElement(result, next++, value);
+                continue;
+            }
+            long length = ReadLength(value);
+            CheckLength(next + length);
+            for (long index = 0; index < length; index++, next++)
+            {
+                StringValue key = ElementKey(index);
+                if (Operations.In(key, value)) DefineElement(result, next, Read(value, key));
+            }
+        }
+        WriteLength(result, next);
+        return result;
+    }
+
+    private static IValue FlattenArray(IValue array, IReadOnlyList<IValue> args, bool map)
+    {
+        long length = ReadLength(array);
+        double depth = map || Arguments.IsMissing(args, 0) ? 1 : Math.Max(0, IntegerOrInfinity(args[0]));
+        IFunction? mapper = map ? Arguments.Function(args, 0, "flatMap") : null;
+        IValue result = ArraySpeciesCreate(array, 0);
+        IValue thisArg = Arguments.Get(args, 1);
+        Stack<FlattenFrame> stack = new();
+        FlattenFrame frame = new(array, length, depth, 0);
+        long next = 0;
+        while (true)
+        {
+            if (frame.Index >= frame.Length)
+            {
+                if (!stack.TryPop(out frame)) return result;
+                continue;
+            }
+            long index = frame.Index;
+            frame = frame with { Index = index + 1 };
+            StringValue key = ElementKey(index);
+            if (!Operations.In(key, frame.Source)) continue;
+            IValue value = Read(frame.Source, key);
+            if (mapper is not null && stack.Count == 0) value = mapper.Call(thisArg, [value, new IntegerValue(index), array]);
+            if (frame.Depth > 0 && Globals.IsArray(value))
+            {
+                if (stack.Count >= 1024)
+                    throw new ScriptException(new ErrorValue("RangeError", "Array flattening exceeds the nesting limit"));
+                stack.Push(frame);
+                frame = new FlattenFrame(value, ReadLength(value), frame.Depth - 1, 0);
+            }
+            else
+            {
+                CheckLength(next + 1);
+                DefineElement(result, next++, value);
+            }
+        }
+    }
+
+    private readonly record struct FlattenFrame(IValue Source, long Length, double Depth, long Index);
+
+    private static IValue Reduce(IValue array, IReadOnlyList<IValue> args, bool backwards)
+    {
+        long length = ReadLength(array);
+        IFunction callback = Arguments.Function(args, 0, backwards ? "reduceRight" : "reduce");
+        IValue? accumulator = args.Count > 1 ? args[1] : null;
+        for (long count = 0; count < length; count++)
+        {
+            long index = backwards ? length - 1 - count : count;
+            StringValue key = ElementKey(index);
+            if (!Operations.In(key, array)) continue;
+            IValue value = Read(array, key);
+            accumulator = accumulator is null ? value : callback.Call(UndefinedValue.Instance,
+                [accumulator, value, new IntegerValue(index), array]);
+        }
+        return accumulator ?? throw new ScriptException(new ErrorValue("TypeError", "Reduce of empty array with no initial value"));
+    }
+
+    private static void DefineElement(IValue array, long index, IValue value)
+    {
+        if (!ObjectOperations.Define(array, ElementKey(index), new PropertyDescriptor(true, true, value, true)))
+            throw new ScriptException(new ErrorValue("TypeError", "Cannot define the array element"));
+    }
+
+    private static IValue Fill(IValue array, IReadOnlyList<IValue> args)
+    {
+        long length = ReadLength(array);
+        long start = Position(Arguments.Get(args, 1), length);
+        long end = Arguments.IsMissing(args, 2) ? length : Position(args[2], length);
+        IValue value = Arguments.Get(args, 0);
+        for (long index = start; index < end; index++) Write(array, ElementKey(index), value);
+        return array;
+    }
+
+    private static IValue CopyWithin(IValue array, IReadOnlyList<IValue> args)
+    {
+        long length = ReadLength(array);
+        long target = Position(Arguments.Get(args, 0), length);
+        long start = Position(Arguments.Get(args, 1), length);
+        long end = Arguments.IsMissing(args, 2) ? length : Position(args[2], length);
+        long count = Math.Max(0, Math.Min(end - start, length - target));
+        if (start < target && target < start + count)
+        {
+            for (long index = count - 1; index >= 0; index--) MoveElement(array, start + index, target + index);
+        }
+        else
+        {
+            for (long index = 0; index < count; index++) MoveElement(array, start + index, target + index);
+        }
+        return array;
+    }
+
+    private static ListValue CreateArray(long length)
+    {
+        if (length > uint.MaxValue) throw new ScriptException(new ErrorValue("RangeError", "Invalid array length"));
+        return ListValue.CreateSparse((uint)length);
+    }
+
+    private static IValue CopyArray(IValue array, IReadOnlyList<IValue> args, string method)
+    {
+        IValue comparator = Arguments.Get(args, 0);
+        if (method == "toSorted" && comparator is not (UndefinedValue or IFunction))
+            throw new ScriptException(new ErrorValue("TypeError", "The array sort comparator must be a function"));
+        long length = ReadLength(array);
+        if (method == "toSpliced")
+        {
+            long start = Position(Arguments.Get(args, 0), length);
+            long skip = args.Count switch
+            {
+                0 => 0,
+                1 => length - start,
+                _ => (long)Math.Clamp(IntegerOrInfinity(args[1]), 0, length - start),
+            };
+            int inserted = Math.Max(0, args.Count - 2);
+            long resultLength = length - skip + inserted;
+            CheckLength(resultLength);
+            ListValue result = CreateArray(resultLength);
+            for (long index = 0; index < start; index++) DefineElement(result, index, Read(array, ElementKey(index)));
+            for (int index = 0; index < inserted; index++) DefineElement(result, start + index, args[2 + index]);
+            for (long index = start + inserted; index < resultLength; index++)
+                DefineElement(result, index, Read(array, ElementKey(index + skip - inserted)));
+            return result;
+        }
+        double replacement = -1;
+        if (method == "with")
+        {
+            replacement = IntegerOrInfinity(Arguments.Get(args, 0));
+            if (replacement < 0) replacement += length;
+            if (replacement < 0 || replacement >= length)
+                throw new ScriptException(new ErrorValue("RangeError", "Invalid array index"));
+        }
+        ListValue copy = CreateArray(length);
+        bool reverse = method == "toReversed";
+        for (long index = 0; index < length; index++)
+        {
+            long from = reverse ? length - 1 - index : index;
+            DefineElement(copy, index, index == replacement ? Arguments.Get(args, 1) : Read(array, ElementKey(from)));
+        }
+        return method == "toSorted" ? Sort(copy, comparator) : copy;
+    }
+
+    internal static StringValue LocaleString(IValue array, long length, IReadOnlyList<IValue> args)
+    {
+        IValue[] arguments = [Arguments.Get(args, 0), Arguments.Get(args, 1)];
+        StringValue method = new("toLocaleString");
+        System.Text.StringBuilder result = new();
+        for (long index = 0; index < length; index++)
+        {
+            if (index != 0) result.Append(',');
+            IValue value = Read(array, ElementKey(index));
+            if (Operations.IsNullish(value)) continue;
+            if (PropertyAccess.Get(value, method, value) is not IFunction format)
+                throw new ScriptException(new ErrorValue("TypeError", "The element's toLocaleString method is not callable"));
+            result.Append(format.Call(value, arguments).AsString());
+        }
+        return new StringValue(result.ToString());
     }
 
     private static IValue Push(IValue list, IReadOnlyList<IValue> values)
@@ -256,10 +543,7 @@ public static partial class ArrayMethods
             }
         }
         if (constructor is UndefinedValue)
-        {
-            if (length > uint.MaxValue) throw new ScriptException(new ErrorValue("RangeError", "Invalid array length"));
-            return ListValue.CreateSparse((uint)length);
-        }
+            return CreateArray(length);
         IFunction factory = CallOperations.RequireConstructor(constructor);
         return CallOperations.Construct(factory, [new IntegerValue(length)], factory);
     }

@@ -20,6 +20,7 @@ namespace Mellow.EcmaScript.Values
         internal int Arity { get; init; }
         internal Realm? FunctionRealm { get; init; }
         internal bool IsRealmConstructor { get; init; }
+        internal IValue? FunctionParent { get; init; }
 
         internal NativeFunction InRealm(Realm realm)
         {
@@ -49,8 +50,8 @@ namespace Mellow.EcmaScript.Values
 
         internal ObjectValue CreateProperties(Realm realm)
         {
-            ObjectValue result = new(this is Builtins.ErrorConstructor && FunctionRealm is not null && Name != "Error"
-                ? realm.ErrorIntrinsic("Error") : realm.FunctionPrototype);
+            ObjectValue result = new(FunctionParent ?? (this is Builtins.ErrorConstructor && FunctionRealm is not null && Name != "Error"
+                ? realm.ErrorIntrinsic("Error") : realm.FunctionPrototype));
             result.DefineDataProperty(new StringValue("length"), new IntegerValue(Arity), false, false, true);
             result.DefineDataProperty(new StringValue("name"), new StringValue(Name), false, false, true);
             if (PrototypeObject is not null)

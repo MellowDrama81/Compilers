@@ -61,7 +61,7 @@ namespace Mellow.EcmaScript.Values
 
         private IValue ThenStandard(IFunction fallback, IValue fulfilled, IValue rejected)
         {
-            PromiseCapability derived = PromiseCapability.Create(PromiseCapability.SpeciesConstructor(this, fallback));
+            PromiseCapability derived = PromiseCapability.Create(CallOperations.SpeciesConstructor(this, fallback));
             Subscribe(value => RunReaction(fulfilled, value, derived.Fulfill, derived.Fail),
                 reason => RunReaction(rejected, reason, derived.Fail, derived.Fail, derived.Fulfill));
             return derived.Promise;
@@ -71,7 +71,7 @@ namespace Mellow.EcmaScript.Values
         {
             if (!PropertyAccess.IsObject(receiver))
                 throw new ScriptException(new ErrorValue("TypeError", "Promise.prototype.finally requires an object"));
-            IValue constructor = PromiseCapability.SpeciesConstructor(receiver, fallback);
+            IValue constructor = CallOperations.SpeciesConstructor(receiver, fallback);
             if (callback is not IFunction function) return PromiseCapability.InvokeThen(receiver, callback, callback);
             NativeFunction fulfilled = new("", (_, args) => After(Arguments.Get(args, 0), false)) { Arity = 1 };
             NativeFunction rejected = new("", (_, args) => After(Arguments.Get(args, 0), true)) { Arity = 1 };

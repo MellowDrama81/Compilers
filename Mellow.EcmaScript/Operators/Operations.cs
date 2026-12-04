@@ -482,6 +482,12 @@ namespace Mellow.EcmaScript.Operators
             _ => 0,
         };
 
+        internal static double ToIntegerOrInfinity(IValue value)
+        {
+            double number = ToArithmetic(value).AsDouble();
+            return double.IsNaN(number) || number == 0 ? 0 : Math.Truncate(number);
+        }
+
         /// <summary>
         /// Applies an arithmetic operator: on integers if both sides are integers, otherwise on numbers. An integer
         /// result outside the safe integer range becomes a number, rounded as JavaScript (which only has numbers) would.

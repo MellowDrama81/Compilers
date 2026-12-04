@@ -26,6 +26,8 @@ namespace Mellow.EcmaScript.Values
             RegexValue regex when Realm.Current.IsStandards => regex.OwnPropertyStore,
             ErrorValue { IsStandard: true } error => error.OwnPropertyStore,
             Builtins.TypedArrayValue { IsExotic: true } typed => typed.OwnPropertyStore,
+            Builtins.ArrayBufferValue buffer => buffer.OwnPropertyStore,
+            Builtins.DataViewValue view => view.OwnPropertyStore,
             _ => null,
         };
 
@@ -175,6 +177,8 @@ namespace Mellow.EcmaScript.Values
                 case ListValue list:
                     if (list.Integrity == ListIntegrity.None) list.Integrity = ListIntegrity.NoExtensions;
                     return true;
+                case Builtins.TypedArrayValue { IsExotic: true } typed when !typed.HasFixedIndices:
+                    return false;
                 default:
                     Store(value)?.PreventExtensions();
                     return true;

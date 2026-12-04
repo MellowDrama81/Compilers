@@ -42,7 +42,7 @@ namespace Mellow.EcmaScript.Builtins
                 return new StringValue(text[start..end]);
             }),
             // The separator may be a string or a regular expression; the optional second argument limits the count.
-            Method("split", (text, args) =>
+            RegexOperation("split", 2, SymbolValue.Split, (text, args) =>
             {
                 List<string?> parts;
                 if (Arguments.IsMissing(args, 0)) parts = new List<string?> { text };
@@ -60,13 +60,13 @@ namespace Mellow.EcmaScript.Builtins
             }),
 
             // Regular expression searches. A string argument is used as a pattern, as in JavaScript.
-            Method("search", (text, args) =>
+            RegexOperation("search", 1, SymbolValue.Search, (text, args) =>
             {
                 Match match = ToRegex(Arguments.Get(args, 0)).Regex.Match(text);
                 return new IntegerValue(match.Success ? match.Index : -1);
             }),
             // Without the g flag: the first match, like exec. With it: every matched string. null if nothing matches.
-            Method("match", (text, args) =>
+            RegexOperation("match", 1, SymbolValue.Match, (text, args) =>
             {
                 RegexValue regex = ToRegex(Arguments.Get(args, 0));
                 if (!regex.Global)
@@ -80,7 +80,7 @@ namespace Mellow.EcmaScript.Builtins
                 return all.Length == 0 ? NullValue.Instance : new ListValue(all);
             }),
             // Every match, as a list of match results (JavaScript returns an iterator). Needs the g flag.
-            Method("matchAll", (text, args) =>
+            RegexOperation("matchAll", 1, SymbolValue.MatchAll, (text, args) =>
             {
                 RegexValue regex = ToRegex(Arguments.Get(args, 0), defaultFlags: "g");
                 if (!regex.Global) throw new Exception("matchAll needs a regular expression with the g flag");
@@ -105,24 +105,16 @@ namespace Mellow.EcmaScript.Builtins
             // The search may be a string (first occurrence only) or a regular expression (every match with the g flag).
             // The replacement may be text, in which $&, $1, $<name>, $`, $' and $$ are expanded, or a function called
             // as (match, group1, ..., index, input[, groups]), as in JavaScript.
-            Method("replace", (text, args) =>
+            RegexOperation("replace", 2, SymbolValue.Replace, (text, args) =>
             {
                 IValue replacement = Arguments.Get(args, 1);
                 IValue search = Arguments.Get(args, 0);
-                if (Realm.Current.IsStandards && !Operations.IsNullish(search))
-                {
-                    IValue method = search[SymbolValue.Replace];
-                    if (method is IFunction replace)
-                        return replace.Call(search, [new StringValue(text), replacement]);
-                    if (!Operations.IsNullish(method))
-                        throw new ScriptException(new ErrorValue("TypeError", "Symbol.replace is not callable"));
-                }
-                if (search is RegexValue regex && !Realm.Current.IsStandards)
+                if (search is RegexValue regex)
                     return new StringValue(ReplaceByRegex(text, regex, replacement, all: regex.Global));
                 return new StringValue(ReplaceText(text, Search(args), replacement, all: false));
             }),
             // Like replace, but every occurrence. A regular expression must have the g flag, as in JavaScript.
-            Method("replaceAll", (text, args) =>
+            RegexOperation("replaceAll", 2, SymbolValue.Replace, (text, args) =>
             {
                 IValue replacement = Arguments.Get(args, 1);
                 if (Arguments.Get(args, 0) is RegexValue regex)
@@ -141,9 +133,78 @@ namespace Mellow.EcmaScript.Builtins
         public static IEnumerable<string> Names => methods.Keys;
 
         private static NativeFunction Method(string name, Func<string, IReadOnlyList<IValue>, IValue> implementation) =>
-            new NativeFunction(name, (thisValue, args) =>
-                implementation((PrimitiveObject.Unwrap(thisValue) as StringValue)?.Value
-                    ?? throw new Exception($"{name} called on something that isn't a string"), args));
+            new NativeFunction(name, (receiver, args) =>
+            {
+                if (!Realm.Current.IsStandards)
+                    return implementation((PrimitiveObject.Unwrap(receiver) as StringValue)?.Value
+                        ?? throw new Exception($"{name} called on something that isn't a string"), args);
+                if (name is "toString" or "valueOf")
+                {
+                    IValue unwrapped = PrimitiveObject.Unwrap(receiver);
+                    if (unwrapped is not (StringValue or CharacterValue))
+                        throw new ScriptException(new ErrorValue("TypeError", $"{name} requires a string"));
+                    return implementation(unwrapped.AsString(), args);
+                }
+                if (Operations.IsNullish(receiver)) throw new ScriptException(new ErrorValue("TypeError", $"{name} requires a receiver"));
+                return implementation(receiver.AsString(), args);
+            })
+            {
+                Arity = name switch
+                {
+                    "slice" or "substr" or "substring" => 2,
+                    "toString" or "valueOf" or "trim" or "trimStart" or "trimEnd" or "trimLeft" or "trimRight" or "toUpperCase" or
+                    "toLowerCase" or "toLocaleUpperCase" or "toLocaleLowerCase" or "isWellFormed" or "toWellFormed" or "normalize" => 0,
+                    _ => 1,
+                },
+            };
+
+        private static NativeFunction RegexOperation(string name, int arity, SymbolValue symbol,
+            Func<string, IReadOnlyList<IValue>, IValue> legacy) => new(name, (receiver, args) =>
+        {
+            if (!Realm.Current.IsStandards)
+                return legacy((PrimitiveObject.Unwrap(receiver) as StringValue)?.Value
+                    ?? throw new Exception($"{name} called on something that isn't a string"), args);
+            if (Operations.IsNullish(receiver))
+                throw new ScriptException(new ErrorValue("TypeError", $"{name} requires a receiver"));
+            IValue search = Arguments.Get(args, 0);
+            IValue extra = Arguments.Get(args, 1);
+            bool all = name is "replaceAll" or "matchAll";
+            if (PropertyAccess.IsObject(search))
+            {
+                if (all && StandardsRegExp.IsRegExp(search))
+                {
+                    IValue modifiers = PropertyAccess.Get(search, new StringValue("flags"), search);
+                    if (Operations.IsNullish(modifiers) || !modifiers.AsString().Contains('g'))
+                        throw new ScriptException(new ErrorValue("TypeError", $"{name} requires a global regular expression"));
+                }
+                IValue method = PropertyAccess.Get(search, symbol, search);
+                if (method is IFunction callable)
+                    return callable.Call(search, arity == 1 ? [receiver] : [receiver, extra]);
+                if (!Operations.IsNullish(method))
+                    throw new ScriptException(new ErrorValue("TypeError", $"Symbol method for {name} is not callable"));
+            }
+            string text = receiver.AsString();
+            if (symbol == SymbolValue.Replace)
+            {
+                string pattern = search.AsString();
+                IValue replacement = extra is IFunction ? extra : new StringValue(extra.AsString());
+                return new StringValue(ReplaceText(text, pattern, replacement, all));
+            }
+            if (symbol == SymbolValue.Split)
+            {
+                uint limit = extra is UndefinedValue ? uint.MaxValue : unchecked((uint)Operations.ToInt32(extra));
+                string separator = search.AsString();
+                if (limit == 0) return new ListValue([]);
+                if (search is UndefinedValue) return new ListValue([new StringValue(text)]);
+                IEnumerable<string> parts = separator.Length == 0 ? text.Select(character => character.ToString()) : text.Split(separator);
+                return new ListValue(parts.Take((int)Math.Min(limit, int.MaxValue)).Select(part => (IValue)new StringValue(part)));
+            }
+            IFunction constructor = Realm.Current.IntrinsicRegExpConstructor!;
+            IValue regex = CallOperations.Construct(constructor, [search, all ? new StringValue("g") : UndefinedValue.Instance], constructor);
+            if (PropertyAccess.Get(regex, symbol, regex) is not IFunction fallback)
+                throw new ScriptException(new ErrorValue("TypeError", $"The RegExp method for {name} is not callable"));
+            return fallback.Call(regex, [new StringValue(text)]);
+        }) { Arity = arity };
 
         private static string Search(IReadOnlyList<IValue> args) => Arguments.Text(args, 0, "undefined");
 
