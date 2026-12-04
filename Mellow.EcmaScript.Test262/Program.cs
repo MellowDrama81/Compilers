@@ -138,7 +138,8 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
         try
         {
             ScriptRoot? script = null;
-            if (request.Mode == "module") EcmaScriptParser.ParseModule(source, request.File);
+            ModuleRoot? module = null;
+            if (request.Mode == "module") module = Parser.Parse<ModuleRoot>(source, new ParseOptions(request.File));
             else script = Parser.Parse<ScriptRoot>(source, new ParseOptions(request.File));
             if (request.SyntaxOnly || request.Mode == "harness-parse") return new Observation("complete");
             if (request.HarnessBlocker is not null)
@@ -146,6 +147,7 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
 
             stage = "harness";
             using IDisposable eval = Interpreter.AllowEval();
+            using IDisposable loop = EventLoop.Begin(reportUnhandledRejections: false);
             EcmaScriptRuntime runtime = new();
             string? completion = null;
             ObjectValue global = runtime.GlobalObject;
@@ -156,14 +158,7 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
                     completion = completion is null ? value.Value : "Test262:AsyncTestFailure: duplicate completion";
                 return UndefinedValue.Instance;
             }), enumerable: false);
-            ObjectValue api = new(global.Prototype);
-            api.DefineOwn(new StringValue("global"), global);
-            api.DefineOwn(new StringValue("gc"), new NativeFunction("gc", (_, _) =>
-            {
-                GC.Collect();
-                return UndefinedValue.Instance;
-            }));
-            global.DefineOwn(new StringValue("$262"), api, enumerable: false);
+            InstallStandardsHost(runtime);
 
             foreach (string file in request.Includes)
             {
@@ -183,10 +178,34 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
                 }
             }
 
+            EcmaScriptRuntime.ModuleGraph modules = runtime.CreateModuleGraph(file =>
+            {
+                string path = SuitePath(file);
+                return File.Exists(path) ? ReadSource(path) : null;
+            }, (specifier, referrer) =>
+                Path.GetRelativePath(suite, SuitePath(Path.Combine(Path.GetDirectoryName(referrer)!, specifier))).Replace('\\', '/'),
+                // These attributes are used by the suite's JavaScript syntax fixtures.
+                (name, value) => name == "if" || name.StartsWith("test262", StringComparison.Ordinal) ||
+                    name == "type" && value == "json");
+            if (module is not null)
+            {
+                stage = "resolution";
+                progress(new Observation("start-runtime"));
+                modules.Link(request.File, module);
+            }
+
             stage = "runtime";
             progress(new Observation("start-runtime"));
-            if (script is null) throw new NotSupportedException("Standards Module execution is not implemented.");
-            runtime.Execute(script);
+            if (module is null) runtime.RunScript(script!, modules, request.File);
+            else
+            {
+                PromiseValue evaluation = modules.Evaluate(request.File);
+                evaluation.MarkHandled();
+                EventLoop.RunPendingJobs();
+                if (evaluation.IsRejected) throw new ScriptException(evaluation.Result);
+                if (evaluation.IsPending) return new Observation("async", Detail: "Module evaluation is still pending");
+            }
+            EventLoop.RunPendingJobs();
             return request.Async && completion != "Test262:AsyncTestComplete"
                 ? new Observation("async", Detail: completion ?? "The job queue drained before $DONE signalled completion")
                 : new Observation("complete");
@@ -195,6 +214,24 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
         {
             return Describe(stage, exception);
         }
+    }
+
+    private static ObjectValue InstallStandardsHost(EcmaScriptRuntime runtime)
+    {
+        ObjectValue global = runtime.GlobalObject;
+        ObjectValue api = new(global.Prototype);
+        api.DefineOwn(new StringValue("global"), global);
+        api.DefineOwn(new StringValue("gc"), new NativeFunction("gc", (_, _) =>
+        {
+            GC.Collect();
+            return UndefinedValue.Instance;
+        }));
+        api.DefineOwn(new StringValue("createRealm"), new NativeFunction("createRealm", (_, _) =>
+            InstallStandardsHost(new EcmaScriptRuntime())));
+        api.DefineOwn(new StringValue("evalScript"), new NativeFunction("evalScript", (_, arguments) =>
+            runtime.EvaluateHostScript(Arguments.Get(arguments, 0))));
+        global.DefineOwn(new StringValue("$262"), api, enumerable: false);
+        return api;
     }
 
     private Observation? LoadInclude(string file, Context context)
@@ -234,6 +271,7 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
         {
             ParseException or EcmaSyntaxException => "SyntaxError",
             ScriptException { Value: ErrorValue value } => value.Type,
+            ScriptException { Value: ObjectValue value } when IsHarnessError(value) => "Test262Error",
             ScriptException => "ThrownValue",
             _ => null,
         };
@@ -242,6 +280,16 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
         if (include is not null) detail = include + " | " + detail;
         // Keep reports bounded when a test throws a large string.
         return new Observation(stage, error, detail[..Math.Min(500, detail.Length)]);
+    }
+
+    private static bool IsHarnessError(ObjectValue value)
+    {
+        StringValue constructor = new("constructor");
+        for (IValue current = value; current is ObjectValue obj; current = obj.Prototype)
+            if (obj.GetOwnDescriptor(constructor) is { } descriptor)
+                return descriptor.Value is ObjectValue function && function is IFunction &&
+                    function.GetOwnDescriptor(new StringValue("name"))?.Value is StringValue { Value: "Test262Error" };
+        return false;
     }
 
     private string SuitePath(string file)

@@ -9,7 +9,6 @@ namespace Mellow.EcmaScript;
 
 public sealed partial class EcmaScriptRuntime
 {
-    private readonly Dictionary<FunctionFlavor, ObjectValue> functionPrototypes = [];
     private readonly Dictionary<FunctionFlavor, ObjectValue> generatorPrototypes = [];
 
     private void InitializeResumableFunctions()
@@ -22,14 +21,15 @@ public sealed partial class EcmaScriptRuntime
         })
         {
             ObjectValue prototype = new(realm.FunctionPrototype);
-            functionPrototypes.Add(flavor, prototype);
+            realm.ResumableFunctionPrototypes.Add(flavor, prototype);
             prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue(name), false, false, true);
             DynamicFunctionConstructor constructor = new(this, name, flavor);
             realm.NativeProperties(constructor).Prototype = GlobalObject[new StringValue("Function")];
             prototype.DefineDataProperty(new StringValue("constructor"), constructor, false, false, true);
             if (flavor == FunctionFlavor.Async) continue;
 
-            ObjectValue generator = Realm.NewObject();
+            ObjectValue generator = flavor == FunctionFlavor.AsyncGenerator
+                ? new ObjectValue(realm.AsyncIteratorPrototype) : new ObjectValue(realm.IteratorPrototype);
             if (flavor == FunctionFlavor.Generator) GeneratorValue.InitializePrototype(generator);
             else AsyncGeneratorValue.InitializePrototype(generator);
             generator.DefineDataProperty(new StringValue("constructor"), prototype, false, false, true);
@@ -39,7 +39,10 @@ public sealed partial class EcmaScriptRuntime
     }
 
     private ObjectValue FunctionPrototype(FunctionFlavor flavor) =>
-        flavor == FunctionFlavor.Ordinary ? realm.FunctionPrototype : functionPrototypes[flavor];
+        FunctionPrototype(realm, flavor);
+
+    private static ObjectValue FunctionPrototype(Realm owner, FunctionFlavor flavor) =>
+        flavor == FunctionFlavor.Ordinary ? owner.FunctionPrototype : owner.ResumableFunctionPrototypes[flavor];
 
     private ObjectValue GeneratorPrototype(FunctionFlavor flavor) => generatorPrototypes[flavor];
 
@@ -47,7 +50,8 @@ public sealed partial class EcmaScriptRuntime
         Frame frame)
     {
         Slot<IValue> result = new(UndefinedValue.Instance);
-        IEnumerable<Suspension> steps = ExecuteResumableBody(body, expression, frame, result);
+        IEnumerable<Suspension> steps = ExecuteResumableBody(body, expression,
+            frame with { AsyncGenerator = flavor == FunctionFlavor.AsyncGenerator }, result);
         if (flavor == FunctionFlavor.Async) return AsyncFunction.Start(steps, result, realm);
         IValue prototype = function[new StringValue("prototype")];
         if (!PropertyAccess.IsObject(prototype)) prototype = GeneratorPrototype(flavor);
@@ -81,7 +85,8 @@ public sealed partial class EcmaScriptRuntime
         }
     }
 
-    private IEnumerable<Suspension> ExecuteResumableStatement(object statement, Frame frame, Slot<Completion> result)
+    private IEnumerable<Suspension> ExecuteResumableStatement(object statement, Frame frame, Slot<Completion> result,
+        IReadOnlySet<string>? labels = null)
     {
         StackGuard.Check();
         Slot<IValue> value = new(UndefinedValue.Instance);
@@ -93,23 +98,29 @@ public sealed partial class EcmaScriptRuntime
                 break;
             case ReturnStatementSyntax returned:
                 if (returned.Expression is not null)
+                {
                     foreach (Suspension step in EvaluateResumable(returned.Expression, frame, value)) yield return step;
+                    if (frame.AsyncGenerator)
+                    {
+                        Suspension awaited = new(SuspensionKind.Await, value.Value);
+                        yield return awaited;
+                        value.Value = awaited.Result();
+                    }
+                }
                 result.Value = new(CompletionKind.Return, value.Value);
                 break;
             case ThrowStatementSyntax thrown:
                 foreach (Suspension step in EvaluateResumable(thrown.Expression, frame, value)) yield return step;
                 throw new ScriptException(value.Value);
             case VariableDeclarationSyntax declaration:
-                bool variable = declaration.Keyword.Value == "var";
-                foreach (DeclaratorSyntax item in declaration.Declarations)
-                {
-                    if (item.Initializer is null && variable) continue;
-                    value.Value = UndefinedValue.Instance;
-                    if (item.Initializer is not null)
-                        foreach (Suspension step in EvaluateResumable(item.Initializer, frame, value,
-                            (item.Binding.Pattern as IdentifierSyntax)?.Token.Value)) yield return step;
-                    Bind(item.Binding.Pattern, value.Value, frame, variable ? null : frame.Lexical);
-                }
+                foreach (Suspension step in ExecuteResumableDeclaration(declaration.Keyword, declaration.Declarations, frame)) yield return step;
+                result.Value = default;
+                break;
+            case ClassDeclarationSyntax declaration:
+                string className = declaration.Name.Value!;
+                foreach (Suspension step in DefineResumableClass(declaration.Definition, className, className,
+                    frame, declaration.Start, value)) yield return step;
+                frame.Lexical.Initialize(className, value.Value);
                 result.Value = default;
                 break;
             case BlockSyntax<IStatementSyntax> block:
@@ -130,9 +141,238 @@ public sealed partial class EcmaScriptRuntime
             case TrySyntax<IScriptStatementSyntax> attempt:
                 foreach (Suspension step in ExecuteResumableTry(attempt, frame, result)) yield return step;
                 break;
+            case ForEachSyntax<IStatementSyntax> loop:
+                foreach (Suspension step in ExecuteResumableForEach(loop, frame, result, labels)) yield return step;
+                break;
+            case ForEachSyntax<IScriptStatementSyntax> loop:
+                foreach (Suspension step in ExecuteResumableForEach(loop, frame, result, labels)) yield return step;
+                break;
+            case ForSyntax<IStatementSyntax> loop:
+                foreach (Suspension step in ExecuteResumableFor(loop, frame, result, labels)) yield return step;
+                break;
+            case ForSyntax<IScriptStatementSyntax> loop:
+                foreach (Suspension step in ExecuteResumableFor(loop, frame, result, labels)) yield return step;
+                break;
+            case WhileSyntax<IStatementSyntax> loop:
+                foreach (Suspension step in ExecuteResumableWhile(loop, frame, result, labels)) yield return step;
+                break;
+            case WhileSyntax<IScriptStatementSyntax> loop:
+                foreach (Suspension step in ExecuteResumableWhile(loop, frame, result, labels)) yield return step;
+                break;
+            case SwitchSyntax<IStatementSyntax> branch:
+                foreach (Suspension step in ExecuteResumableSwitch(branch, frame, result)) yield return step;
+                break;
+            case SwitchSyntax<IScriptStatementSyntax> branch:
+                foreach (Suspension step in ExecuteResumableSwitch(branch, frame, result)) yield return step;
+                break;
+            case WithSyntax<IStatementSyntax> with:
+                foreach (Suspension step in ExecuteResumableWith(with, frame, result)) yield return step;
+                break;
+            case WithSyntax<IScriptStatementSyntax> with:
+                foreach (Suspension step in ExecuteResumableWith(with, frame, result)) yield return step;
+                break;
+            case LabelledSyntax label:
+                (object inner, HashSet<string> targets) = UnwrapLabels(label);
+                foreach (Suspension step in ExecuteResumableStatement(inner, frame, result, targets)) yield return step;
+                result.Value = ConsumeLabelledBreak(result.Value, targets);
+                break;
             default:
                 result.Value = ExecuteStatement(statement, frame);
                 break;
+        }
+    }
+
+    private IEnumerable<Suspension> ExecuteResumableWith<T>(WithSyntax<T> with, Frame frame, Slot<Completion> result)
+        where T : class
+    {
+        Slot<IValue> value = new(UndefinedValue.Instance);
+        foreach (Suspension step in EvaluateResumable(with.Target, frame, value)) yield return step;
+        Frame scope = frame with { Lexical = new ObjectEnvironment(frame.Lexical, Conversions.ToObject(value.Value), true) };
+        foreach (Suspension step in ExecuteResumableStatement(with.Body, scope, result)) yield return step;
+        result.Value = result.Value.WithPreviousValue(UndefinedValue.Instance);
+    }
+
+    private IEnumerable<Suspension> ExecuteResumableDeclaration(Token keyword, IEnumerable<DeclaratorSyntax> declarations, Frame frame)
+    {
+        bool variable = keyword.Value == "var";
+        Slot<IValue> value = new(UndefinedValue.Instance);
+        foreach (DeclaratorSyntax item in declarations)
+        {
+            if (item.Initializer is null && variable) continue;
+            string? name = (item.Binding.Pattern as IdentifierSyntax)?.Token.Value;
+            Reference? binding = variable && name is not null ? Resolve(name, frame) : null;
+            value.Value = UndefinedValue.Instance;
+            if (item.Initializer is not null)
+                foreach (Suspension step in EvaluateResumable(item.Initializer, frame, value, name)) yield return step;
+            if (binding is not null) binding.Set(value.Value);
+            else
+                foreach (Suspension step in BindResumable(item.Binding.Pattern, value.Value, frame, variable ? null : frame.Lexical)) yield return step;
+        }
+    }
+
+    private IEnumerable<Suspension> ExecuteResumableWhile<T>(WhileSyntax<T> loop, Frame frame, Slot<Completion> result,
+        IReadOnlySet<string>? labels) where T : class
+    {
+        Slot<IValue> test = new(UndefinedValue.Instance);
+        IValue previous = UndefinedValue.Instance;
+        bool first = true;
+        while (true)
+        {
+            if (!first || !loop.TestAfterBody)
+            {
+                foreach (Suspension step in EvaluateResumable(loop.Test, frame, test)) yield return step;
+                if (!test.Value.AsBool()) break;
+            }
+            first = false;
+            foreach (Suspension step in ExecuteResumableStatement(loop.Body, frame, result)) yield return step;
+            result.Value = result.Value.WithPreviousValue(previous);
+            if (!Continues(result.Value, labels))
+            {
+                result.Value = ConsumeBreak(result.Value);
+                yield break;
+            }
+            previous = result.Value.Value!;
+        }
+        result.Value = new(CompletionKind.Normal, previous);
+    }
+
+    private IEnumerable<Suspension> ExecuteResumableFor<T>(ForSyntax<T> loop, Frame frame, Slot<Completion> result,
+        IReadOnlySet<string>? labels) where T : class
+    {
+        Slot<IValue> value = new(UndefinedValue.Instance);
+        frame = CreateForScope(loop.Initializer.Declaration, frame, out string[] perIteration);
+        if (loop.Initializer.Declaration is { } declaration)
+            foreach (Suspension step in ExecuteResumableDeclaration(declaration.Keyword, declaration.Declarations, frame)) yield return step;
+        else if (loop.Initializer.Expression is { } initializer)
+            foreach (Suspension step in EvaluateResumable(initializer, frame, value)) yield return step;
+
+        frame = NextIteration(frame, perIteration);
+        IValue previous = UndefinedValue.Instance;
+        while (true)
+        {
+            if (loop.Test is { } test)
+            {
+                foreach (Suspension step in EvaluateResumable(test, frame, value)) yield return step;
+                if (!value.Value.AsBool()) break;
+            }
+            foreach (Suspension step in ExecuteResumableStatement(loop.Body, frame, result)) yield return step;
+            result.Value = result.Value.WithPreviousValue(previous);
+            if (!Continues(result.Value, labels))
+            {
+                result.Value = ConsumeBreak(result.Value);
+                yield break;
+            }
+            previous = result.Value.Value!;
+            frame = NextIteration(frame, perIteration);
+            if (loop.Afterthought is { } afterthought)
+                foreach (Suspension step in EvaluateResumable(afterthought, frame, value)) yield return step;
+        }
+        result.Value = new(CompletionKind.Normal, previous);
+    }
+
+    private IEnumerable<Suspension> ExecuteResumableSwitch<T>(SwitchSyntax<T> branch, Frame frame,
+        Slot<Completion> result) where T : class
+    {
+        Slot<IValue> value = new(UndefinedValue.Instance);
+        foreach (Suspension step in EvaluateResumable(branch.Value, frame, value)) yield return step;
+        IValue discriminant = value.Value;
+        frame = frame with { Lexical = new EnvironmentRecord(frame.Lexical) };
+        InstantiateLexical(branch.Clauses.SelectMany(clause => clause.Statements.ToArray()).Cast<object>().ToArray(), frame, block: true);
+        int start = -1;
+        int fallback = -1;
+        for (int index = 0; index < branch.Clauses.Count; index++)
+        {
+            if (branch.Clauses[index].Test is not { } test)
+            {
+                fallback = index;
+                continue;
+            }
+            foreach (Suspension step in EvaluateResumable(test, frame, value)) yield return step;
+            if (!Operations.StrictlyEquals(discriminant, value.Value)) continue;
+            start = index;
+            break;
+        }
+        if (start < 0) start = fallback;
+        result.Value = new(CompletionKind.Normal, UndefinedValue.Instance);
+        if (start >= 0)
+            foreach (Suspension step in ExecuteResumableList(branch.Clauses.Skip(start).SelectMany(clause => clause.Statements.ToArray()), frame, result))
+                yield return step;
+        result.Value = ConsumeBreak(result.Value);
+    }
+
+    private IEnumerable<Suspension> ExecuteResumableForEach<T>(ForEachSyntax<T> loop, Frame frame, Slot<Completion> result,
+        IReadOnlySet<string>? labels)
+        where T : class
+    {
+        ForBindingSyntax? binding = loop.Binding;
+        if (loop.Initializer is not null)
+        {
+            Slot<IValue> value = new(UndefinedValue.Instance);
+            foreach (Suspension step in EvaluateResumable(loop.Initializer, frame, value)) yield return step;
+            foreach (Suspension step in BindResumable(binding!.Binding.Pattern, value.Value, frame, null)) yield return step;
+        }
+
+        Slot<IValue> source = new(UndefinedValue.Instance);
+        foreach (Suspension step in EvaluateResumable(loop.Sequence, IterationFrame(binding, frame), source)) yield return step;
+
+        IValue previous = UndefinedValue.Instance;
+        bool lexical = binding is not null && binding.Keyword.Value != "var";
+        if (loop.Operator.Value == "in")
+        {
+            foreach (IValue key in Iteration.Keys(source.Value))
+            {
+                foreach (Suspension step in ExecuteIteration(key)) yield return step;
+                if (!Continues(result.Value, labels))
+                {
+                    result.Value = ConsumeBreak(result.Value);
+                    yield break;
+                }
+                previous = result.Value.Value!;
+            }
+        }
+        else
+        {
+            bool asynchronous = loop.AwaitKeyword is not null;
+            IteratorRecord iterator = IteratorRecord.Open(source.Value, asynchronous);
+            Slot<IValue?> item = new(null);
+            while (true)
+            {
+                if (asynchronous)
+                    foreach (Suspension step in iterator.StepAsync(item)) yield return step;
+                else
+                    item.Value = iterator.TryStep(out IValue value) ? value : null;
+                if (item.Value is null) break;
+
+                Slot<ExceptionDispatchInfo?> abrupt = new(null);
+                foreach (Suspension step in Capture(ExecuteIteration(item.Value), abrupt)) yield return step;
+                if (abrupt.Value is not null || !Continues(result.Value, labels))
+                {
+                    bool throwing = abrupt.Value is not null && abrupt.Value.SourceException is not GeneratorReturn;
+                    if (asynchronous)
+                    {
+                        Slot<ExceptionDispatchInfo?> closeError = new(null);
+                        foreach (Suspension step in Capture(iterator.CloseAsync(), closeError)) yield return step;
+                        if (!throwing) closeError.Value?.Throw();
+                    }
+                    else if (throwing) iterator.CloseAfterThrow();
+                    else iterator.Close();
+                    abrupt.Value?.Throw();
+                    result.Value = ConsumeBreak(result.Value);
+                    yield break;
+                }
+                previous = result.Value.Value!;
+            }
+        }
+        result.Value = new(CompletionKind.Normal, previous);
+
+        IEnumerable<Suspension> ExecuteIteration(IValue item)
+        {
+            Frame iteration = IterationFrame(binding, frame);
+            foreach (Suspension step in BindResumable(binding?.Binding.Pattern ?? loop.Target!, item,
+                iteration, lexical ? iteration.Lexical : null)) yield return step;
+            result.Value = default;
+            foreach (Suspension step in ExecuteResumableStatement(loop.Body, iteration, result)) yield return step;
+            result.Value = result.Value.WithPreviousValue(previous);
         }
     }
 
@@ -194,7 +434,7 @@ public sealed partial class EcmaScriptRuntime
         if (handler.Binding is { } binding)
         {
             foreach (Token name in binding.Identifiers) frame.Lexical.CreateLexical(name.Value!, mutable: true);
-            Bind(binding.Pattern, error, frame, frame.Lexical);
+            foreach (Suspension step in BindResumable(binding.Pattern, error, frame, frame.Lexical)) yield return step;
         }
         foreach (Suspension step in ExecuteResumableBlock(handler.Body.Statements.ToArray(), frame, result)) yield return step;
     }
@@ -234,15 +474,28 @@ public sealed partial class EcmaScriptRuntime
                     foreach (Suspension step in EvaluateResumable(yielding.Value, frame, operand)) yield return step;
                 if (yielding.Delegated)
                 {
-                    foreach (Suspension step in Resumable.DelegateYield(operand.Value, yielding, result)) yield return step;
+                    foreach (Suspension step in DelegateYield(operand.Value, frame.AsyncGenerator, result)) yield return step;
                     break;
                 }
                 Suspension yieldStep = new(SuspensionKind.Yield, operand.Value);
                 yield return yieldStep;
+                if (frame.AsyncGenerator && yieldStep.ResumeKind == ResumeKind.Return)
+                {
+                    Suspension awaited = new(SuspensionKind.Await, yieldStep.ResumeValue);
+                    yield return awaited;
+                    throw new GeneratorReturn(awaited.Result());
+                }
                 result.Value = yieldStep.Result();
                 break;
             case ParenthesizedSyntax group:
                 foreach (Suspension step in EvaluateResumable(group.Inner, frame, result, inferredName)) yield return step;
+                break;
+            case ImportCallSyntax import:
+                foreach (Suspension step in EvaluateResumable(import.Specifier, frame, operand)) yield return step;
+                Slot<IValue> options = new(UndefinedValue.Instance);
+                if (import.Options is not null)
+                    foreach (Suspension step in EvaluateResumable(import.Options, frame, options)) yield return step;
+                result.Value = ImportModule(operand.Value, options.Value, frame);
                 break;
             case AssignmentSyntax assignment:
                 foreach (Suspension step in AssignResumable(assignment, frame, result)) yield return step;
@@ -263,29 +516,250 @@ public sealed partial class EcmaScriptRuntime
                 foreach (Suspension step in EvaluateResumable(operand.Value.AsBool() ? branch.Consequent : branch.Alternate, frame, result))
                     yield return step;
                 break;
-            case InvocationSyntax invocation:
-                object callee = EvaluateReference(invocation.Callee, frame);
-                if (ReferenceEquals(callee, shortCircuit) ||
-                    invocation.Optional && Operations.IsNullish(operand.Value = GetValue(callee)))
-                {
-                    result.Value = UndefinedValue.Instance;
-                    break;
-                }
-                IValue function = invocation.Optional ? operand.Value : GetValue(callee);
+            case MemberSyntax or SuperPropertySyntax or InvocationSyntax:
+                Slot<object> target = new(UndefinedValue.Instance);
+                foreach (Suspension step in EvaluateResumableReference(expression, frame, target)) yield return step;
+                result.Value = GetValue(target.Value);
+                break;
+            case UnarySyntax unary:
+                Slot<object> unaryTarget = new(UndefinedValue.Instance);
+                foreach (Suspension step in EvaluateResumableReference(unary.Argument, frame, unaryTarget)) yield return step;
+                result.Value = ApplyUnary(unary.Operator.Value!, unaryTarget.Value);
+                break;
+            case UpdateSyntax update:
+                Slot<object> updateTarget = new(UndefinedValue.Instance);
+                foreach (Suspension step in EvaluateResumableReference(update.Argument, frame, updateTarget)) yield return step;
+                result.Value = ApplyUpdate(update, RequireReference(updateTarget.Value));
+                break;
+            case NewSyntax construct:
+                foreach (Suspension step in EvaluateResumable(construct.Callee, frame, operand)) yield return step;
+                IValue constructor = operand.Value;
+                List<IValue> constructorArgs = [];
+                foreach (Suspension step in ReadResumableArguments(construct.Arguments, frame, constructorArgs)) yield return step;
+                IFunction callable = CallOperations.RequireConstructor(constructor);
+                result.Value = CallOperations.Construct(callable, constructorArgs, callable);
+                break;
+            case SuperInvocationSyntax super:
                 List<IValue> args = [];
-                foreach (ArgumentSyntax argument in invocation.Arguments.Items?.ToArray() ?? [])
+                foreach (Suspension step in ReadResumableArguments(super.Arguments, frame, args)) yield return step;
+                result.Value = frame.Construction!.Super(args);
+                break;
+            case ArraySyntax array:
+                List<IValue> elements = [];
+                foreach (ArrayElementSyntax element in array.Elements)
                 {
+                    if (element.Argument is not { } argument)
+                    {
+                        elements.Add(ListValue.Hole);
+                        continue;
+                    }
                     foreach (Suspension step in EvaluateResumable(argument.Value, frame, operand)) yield return step;
-                    if (argument.Spread is null) args.Add(operand.Value);
-                    else args.AddRange(Iteration.Values(operand.Value, "spread"));
+                    AppendArgument(elements, argument, operand.Value);
                 }
-                IValue receiver = (callee as Reference)?.ThisValue ?? UndefinedValue.Instance;
-                result.Value = InvokeResolved(invocation, callee, function, receiver, args, frame);
+                result.Value = new ListValue(elements);
+                break;
+            case ObjectSyntax literal:
+                foreach (Suspension step in ReadResumableObject(literal, frame, result)) yield return step;
+                break;
+            case ClassExpressionSyntax type:
+                string? name = type.Name?.Value;
+                foreach (Suspension step in DefineResumableClass(type.Definition, name, name ?? inferredName ?? "",
+                    frame, type.Start, result)) yield return step;
+                break;
+            case TemplateSyntax template:
+                System.Text.StringBuilder text = new(template.Parts.Head.Value);
+                if (template.Parts.Substitution is { } substitution)
+                {
+                    foreach (Suspension step in EvaluateResumable(substitution, frame, operand)) yield return step;
+                    text.Append(operand.Value.AsString());
+                }
+                for (TemplateRest? rest = template.Parts.Rest; rest is not null; rest = rest.Rest)
+                {
+                    text.Append(rest.Part.Value);
+                    if (rest.Substitution is null) continue;
+                    foreach (Suspension step in EvaluateResumable(rest.Substitution, frame, operand)) yield return step;
+                    text.Append(operand.Value.AsString());
+                }
+                result.Value = new StringValue(text.ToString());
+                break;
+            case TaggedTemplateSyntax tagged:
+                Slot<object> taggedTarget = new(UndefinedValue.Instance);
+                foreach (Suspension step in EvaluateResumableReference(tagged.Tag, frame, taggedTarget)) yield return step;
+                IValue tag = GetValue(taggedTarget.Value);
+                TemplatePartsSyntax parts = tagged.Template;
+                List<IValue> taggedArgs = [templateObjects.GetValue(parts, value => CreateTemplateObject(value, frame.Source))];
+                if (parts.Substitution is not null)
+                {
+                    foreach (Suspension step in EvaluateResumable(parts.Substitution, frame, operand)) yield return step;
+                    taggedArgs.Add(operand.Value);
+                }
+                for (TemplateRest? rest = parts.Rest; rest?.Substitution is not null; rest = rest.Rest)
+                {
+                    foreach (Suspension step in EvaluateResumable(rest.Substitution, frame, operand)) yield return step;
+                    taggedArgs.Add(operand.Value);
+                }
+                result.Value = (IValue)InvokeCallable(tag, (taggedTarget.Value as Reference)?.ThisValue ?? UndefinedValue.Instance, taggedArgs);
                 break;
             default:
                 result.Value = EvaluateNamed(expression, frame, inferredName);
                 break;
         }
+    }
+
+    private static IEnumerable<Suspension> DelegateYield(IValue source, bool asynchronous, Slot<IValue> result)
+    {
+        IteratorRecord iterator = IteratorRecord.Open(source, asynchronous);
+        ResumeKind kind = ResumeKind.Next;
+        IValue sent = UndefinedValue.Instance;
+        while (true)
+        {
+            IValue? response = iterator.Invoke(kind, [sent]);
+            if (response is null)
+            {
+                if (kind == ResumeKind.Return)
+                {
+                    if (asynchronous)
+                    {
+                        Suspension awaited = new(SuspensionKind.Await, sent);
+                        yield return awaited;
+                        sent = awaited.Result();
+                    }
+                    throw new GeneratorReturn(sent);
+                }
+                if (asynchronous)
+                    foreach (Suspension step in iterator.CloseAsync()) yield return step;
+                else iterator.Close();
+                throw EnvironmentRecord.Error("TypeError", "The delegated iterator has no throw method");
+            }
+            if (asynchronous)
+            {
+                Suspension awaited = new(SuspensionKind.Await, response);
+                yield return awaited;
+                response = awaited.Result();
+            }
+            IteratorRecord.RequireObject(response);
+            if (IteratorRecord.IsComplete(response))
+            {
+                IValue value = IteratorRecord.ValueOf(response);
+                if (kind == ResumeKind.Return) throw new GeneratorReturn(value);
+                result.Value = value;
+                yield break;
+            }
+            Suspension forwarded = new(SuspensionKind.DelegatedYield,
+                asynchronous ? IteratorRecord.ValueOf(response) : response);
+            yield return forwarded;
+            kind = forwarded.ResumeKind;
+            sent = forwarded.ResumeValue;
+            if (asynchronous && kind == ResumeKind.Return)
+            {
+                Suspension awaited = new(SuspensionKind.Await, sent);
+                yield return awaited;
+                if (awaited.ResumeKind == ResumeKind.Throw) kind = ResumeKind.Throw;
+                sent = awaited.ResumeValue;
+            }
+        }
+    }
+
+    private IEnumerable<Suspension> EvaluateResumableReference(IExpressionSyntax expression, Frame frame, Slot<object> result)
+    {
+        StackGuard.Check();
+        switch (expression)
+        {
+            case IdentifierSyntax identifier:
+                result.Value = Resolve(identifier.Token.Value!, frame);
+                break;
+            case ParenthesizedSyntax group:
+                foreach (Suspension step in EvaluateResumableReference(group.Inner, frame, result)) yield return step;
+                if (ReferenceEquals(result.Value, shortCircuit)) result.Value = UndefinedValue.Instance;
+                break;
+            case MemberSyntax member:
+                foreach (Suspension step in EvaluateResumableReference(member.Target, frame, result)) yield return step;
+                if (ReferenceEquals(result.Value, shortCircuit)) break;
+                IValue owner = GetValue(result.Value);
+                if (member.Optional && Operations.IsNullish(owner))
+                {
+                    result.Value = shortCircuit;
+                    break;
+                }
+                Slot<IValue> memberKey = new(UndefinedValue.Instance);
+                if (member.Key is not null)
+                    foreach (Suspension step in EvaluateResumable(member.Key, frame, memberKey)) yield return step;
+                else memberKey.Value = MemberKey(member.Name, null, frame);
+                result.Value = Reference.Property(owner, memberKey.Value, frame.Strict);
+                break;
+            case SuperPropertySyntax super:
+                IValue receiver = frame.GetThis();
+                IValue parent = PropertyAccess.PrototypeOf(frame.HomeObject!);
+                Slot<IValue> superKey = new(UndefinedValue.Instance);
+                if (super.Key is not null)
+                    foreach (Suspension step in EvaluateResumable(super.Key, frame, superKey)) yield return step;
+                else superKey.Value = MemberKey(super.Name, null, frame);
+                result.Value = Reference.Property(parent, superKey.Value, strict: true, receiver);
+                break;
+            case InvocationSyntax invocation:
+                foreach (Suspension step in EvaluateResumableReference(invocation.Callee, frame, result)) yield return step;
+                object callee = result.Value;
+                if (ReferenceEquals(callee, shortCircuit)) break;
+                IValue function = GetValue(callee);
+                if (invocation.Optional && Operations.IsNullish(function))
+                {
+                    result.Value = shortCircuit;
+                    break;
+                }
+                List<IValue> args = [];
+                foreach (Suspension step in ReadResumableArguments(invocation.Arguments, frame, args)) yield return step;
+                result.Value = InvokeResolved(invocation, callee, function, (callee as Reference)?.ThisValue ?? UndefinedValue.Instance, args, frame);
+                break;
+            default:
+                Slot<IValue> value = new(UndefinedValue.Instance);
+                foreach (Suspension step in EvaluateResumable(expression, frame, value)) yield return step;
+                result.Value = value.Value;
+                break;
+        }
+    }
+
+    private IEnumerable<Suspension> ReadResumableArguments(CallArgumentsSyntax? arguments, Frame frame, List<IValue> values)
+    {
+        Slot<IValue> value = new(UndefinedValue.Instance);
+        foreach (ArgumentSyntax argument in arguments?.Items?.ToArray() ?? [])
+        {
+            foreach (Suspension step in EvaluateResumable(argument.Value, frame, value)) yield return step;
+            AppendArgument(values, argument, value.Value);
+        }
+    }
+
+    private IEnumerable<Suspension> ReadResumablePropertyKey(PropertyNameSyntax name, Frame frame, Slot<IValue> result)
+    {
+        if (name.Expression is null) result.Value = PropertyKey(name, frame);
+        else
+        {
+            foreach (Suspension step in EvaluateResumable(name.Expression, frame, result)) yield return step;
+            result.Value = ObjectOperations.ToPropertyKey(result.Value);
+        }
+    }
+
+    private IEnumerable<Suspension> ReadResumableObject(ObjectSyntax literal, Frame frame, Slot<IValue> result)
+    {
+        ObjectValue target = Realm.NewObject();
+        Slot<IValue> key = new(UndefinedValue.Instance);
+        Slot<IValue> value = new(UndefinedValue.Instance);
+        foreach (ObjectPropertySyntax property in literal.Properties)
+        {
+            if (property.Spread is not null)
+            {
+                foreach (Suspension step in EvaluateResumable(property.Value!, frame, value)) yield return step;
+                CopyProperties(target, value.Value);
+                continue;
+            }
+            foreach (Suspension step in ReadResumablePropertyKey(property.Name!, frame, key)) yield return step;
+            if (property.Method is { } method) DefineObjectMethod(target, key.Value, method, frame);
+            else
+            {
+                foreach (Suspension step in EvaluateResumable(property.Value!, frame, value, NameForKey(key.Value))) yield return step;
+                DefineObjectProperty(target, key.Value, property, value.Value);
+            }
+        }
+        result.Value = target;
     }
 
     private IEnumerable<Suspension> AssignResumable(AssignmentSyntax assignment, Frame frame, Slot<IValue> result)
@@ -294,11 +768,13 @@ public sealed partial class EcmaScriptRuntime
         if (operation == "=" && assignment.Left is ObjectSyntax or ArraySyntax)
         {
             foreach (Suspension step in EvaluateResumable(assignment.Right, frame, result)) yield return step;
-            Bind(assignment.Left, result.Value, frame, null);
+            foreach (Suspension step in BindResumable(assignment.Left, result.Value, frame, null)) yield return step;
             yield break;
         }
 
-        Reference target = RequireReference(assignment.Left, frame);
+        Slot<object> reference = new(UndefinedValue.Instance);
+        foreach (Suspension step in EvaluateResumableReference(assignment.Left, frame, reference)) yield return step;
+        Reference target = RequireReference(reference.Value);
         IValue? previous = operation == "=" ? null : target.Get();
         if (previous is not null && ShouldShortCircuit(operation[..^1], previous))
         {

@@ -73,7 +73,8 @@ namespace Mellow.EcmaScript.Values
             if (existing is not null && readOnly?.Contains(key) == true) return false;
             ObjectValue? target = ObjectOperations.Store(receiver);
             if (target is null || receiver is Builtins.TypedArrayValue { IsExotic: true })
-                return receiver is ProxyValue or ListValue { IsExotic: true } or Builtins.TypedArrayValue { IsExotic: true } &&
+                return receiver is ProxyValue or ListValue { IsExotic: true } or Builtins.TypedArrayValue { IsExotic: true } or
+                    ModuleNamespaceValue { IsStandard: true } &&
                 ObjectOperations.SetReceiverData(receiver, key, value);
             if (target.properties.TryGetValue(key, out IValue? own))
             {
@@ -319,6 +320,8 @@ namespace Mellow.EcmaScript.Values
             Builtins.BoundFunction { OwnPropertyStore: { } store } => store.Get(key, receiver),
             GeneratorValue { OwnPropertyStore: { } store } => store.Get(key, receiver),
             AsyncGeneratorValue { OwnPropertyStore: { } store } => store.Get(key, receiver),
+            PromiseValue { OwnPropertyStore: { } store } => store.Get(key, receiver),
+            IteratorValue { OwnPropertyStore: { } store } => store.Get(key, receiver),
             NativeFunction native when Realm.Current.IsStandards => Realm.Current.NativeProperties(native).Get(key, receiver),
             NamespaceValue ns when Realm.Current.IsStandards => Realm.Current.NamespaceProperties(ns).Get(key, receiver),
             DateValue date when Realm.Current.IsStandards => date.OwnPropertyStore.Get(key, receiver),
@@ -327,6 +330,8 @@ namespace Mellow.EcmaScript.Values
             ProxyValue proxy => proxy.Get(key, receiver),
             ListValue { IsExotic: true } list => list.Get(key, receiver),
             Builtins.TypedArrayValue { IsExotic: true } typed => typed.Get(key, receiver),
+            BooleanValue when Realm.Current.IsStandards => Realm.Current.BooleanPrototype.Get(key, receiver),
+            IntegerValue or NumberValue when Realm.Current.IsStandards => Realm.Current.NumberPrototype.Get(key, receiver),
             _ => owner[IndexedKey(owner, key)],
         };
 
@@ -345,6 +350,8 @@ namespace Mellow.EcmaScript.Values
             Builtins.BoundFunction { OwnPropertyStore: { } store } => store.Prototype,
             GeneratorValue { OwnPropertyStore: { } store } => store.Prototype,
             AsyncGeneratorValue { OwnPropertyStore: { } store } => store.Prototype,
+            PromiseValue { OwnPropertyStore: { } store } => store.Prototype,
+            IteratorValue { OwnPropertyStore: { } store } => store.Prototype,
             NativeFunction native when Realm.Current.IsStandards => Realm.Current.NativeProperties(native).Prototype,
             NamespaceValue ns when Realm.Current.IsStandards => Realm.Current.NamespaceProperties(ns).Prototype,
             DateValue date when Realm.Current.IsStandards => date.OwnPropertyStore.Prototype,

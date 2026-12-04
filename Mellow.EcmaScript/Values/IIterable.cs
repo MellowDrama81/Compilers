@@ -36,6 +36,15 @@ namespace Mellow.EcmaScript.Values
             for (long i = 0; i < source[new StringValue("length")].AsLong(); i++) yield return source[new IntegerValue(i)];
         }
 
+        internal static NativeFunction StringIterator(Realm realm) => new("[Symbol.iterator]", (receiver, _) =>
+        {
+            using IDisposable scope = realm.Enter();
+            if (Operations.IsNullish(receiver))
+                throw new ScriptException(new ErrorValue("TypeError", "String iteration requires a receiver"));
+            StringValue text = new(receiver.AsString());
+            return new IteratorValue(text.Iterate(), IteratorKind.String);
+        }) { FunctionRealm = realm };
+
         /// <summary><c>[Symbol.iterator]</c> on an iterator: the iterator itself, so iterators are iterable too.</summary>
         public static NativeFunction ReturnThis { get; } = new NativeFunction("[Symbol.iterator]", (thisValue, args) => thisValue);
 
@@ -47,17 +56,20 @@ namespace Mellow.EcmaScript.Values
         /// <param name="source">What to call the value in the error: usually the expression it came from.</param>
         /// <param name="use">What was being done with it, for the error: <c>"spread"</c>, <c>"destructured"</c> and so on.</param>
         public static IEnumerable<IValue> Values(IValue value, object source, string use = "spread") =>
-            value is IIterable iterable
+            !Realm.Current.IsStandards && value is IIterable iterable
                 ? iterable.Iterate()
                 : IteratorMethodOf(value) is IFunction method
                     ? FromIterator(value, method)
                     : throw new ScriptException(new ErrorValue("TypeError", $"{source} is not iterable, so it can't be {use}"));
 
         /// <summary>Whether <see cref="Values"/> can step through <paramref name="value"/>.</summary>
-        public static bool IsIterable(IValue value) => value is IIterable || IteratorMethodOf(value) is IFunction;
+        public static bool IsIterable(IValue value) =>
+            !Realm.Current.IsStandards && value is IIterable || IteratorMethodOf(value) is IFunction;
 
         private static IValue? IteratorMethodOf(IValue value) =>
-            value is ObjectValue or FunctionValue or ErrorValue or ProxyValue ? value[SymbolValue.Iterator] : null;
+            (Realm.Current.IsStandards ? !Operations.IsNullish(value)
+                : value is ObjectValue or FunctionValue or ErrorValue or ProxyValue)
+                    ? PropertyAccess.Get(value, SymbolValue.Iterator, value) : null;
 
         /// <summary>
         /// The items a script-defined iterator gives. If the consumer stops early (a <c>break</c>, or destructuring that
@@ -103,6 +115,8 @@ namespace Mellow.EcmaScript.Values
         /// </summary>
         public static IEnumerable<IValue> Keys(IValue value)
         {
+            if (Realm.Current.IsStandards) return EnumerateObjectProperties(value);
+
             switch (value)
             {
                 case ObjectValue obj:
@@ -120,6 +134,27 @@ namespace Mellow.EcmaScript.Values
                     return Indexes(() => text.Value.Length, text.Value.Length);
                 default:
                     return Array.Empty<IValue>();
+            }
+        }
+
+        private static IEnumerable<IValue> EnumerateObjectProperties(IValue value)
+        {
+            if (Operations.IsNullish(value)) yield break;
+
+            HashSet<IValue> visited = new();
+            for (IValue current = Conversions.ToObject(value); PropertyAccess.IsObject(current);
+                current = PropertyAccess.PrototypeOf(current))
+            {
+                foreach (IValue key in Reflection.OwnKeys(current, includeHidden: true).ToArray())
+                {
+                    if (key is not StringValue || visited.Contains(key)) continue;
+
+                    PropertyDescriptor? descriptor = ObjectOperations.GetOwnDescriptor(current, key);
+                    if (descriptor is null) continue;
+
+                    visited.Add(key);
+                    if (descriptor.Value.Enumerable == true) yield return key;
+                }
             }
         }
 

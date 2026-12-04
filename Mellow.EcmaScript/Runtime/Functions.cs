@@ -9,7 +9,7 @@ namespace Mellow.EcmaScript;
 
 public sealed partial class EcmaScriptRuntime
 {
-    private object Invoke(InvocationSyntax invocation, Frame frame)
+    private object Invoke(InvocationSyntax invocation, Frame frame, bool tail = false)
     {
         object callee = EvaluateReference(invocation.Callee, frame);
         if (ReferenceEquals(callee, shortCircuit)) return shortCircuit;
@@ -17,16 +17,27 @@ public sealed partial class EcmaScriptRuntime
         if (invocation.Optional && Operations.IsNullish(value)) return shortCircuit;
         IValue thisValue = (callee as Reference)?.ThisValue ?? UndefinedValue.Instance;
         IReadOnlyList<IValue> arguments = EvaluateArguments(invocation.Arguments, frame);
+        if (tail && !IsDirectEval(invocation, callee, value))
+            return InvokeCallable(value, thisValue, arguments, tail: true);
         return InvokeResolved(invocation, callee, value, thisValue, arguments, frame);
     }
 
     private IValue InvokeResolved(InvocationSyntax invocation, object callee, IValue value, IValue thisValue,
         IReadOnlyList<IValue> arguments, Frame frame)
     {
-        if (!invocation.Optional && callee is Reference { Name: "eval" } && ReferenceEquals(value, eval))
+        if (IsDirectEval(invocation, callee, value))
             return EvaluateSource(Arguments.Get(arguments, 0), frame);
+        return (IValue)InvokeCallable(value, thisValue, arguments);
+    }
+
+    private bool IsDirectEval(InvocationSyntax invocation, object callee, IValue value) =>
+        !invocation.Optional && callee is Reference { Name: "eval" } && ReferenceEquals(value, eval);
+
+    private static object InvokeCallable(IValue value, IValue receiver, IReadOnlyList<IValue> arguments, bool tail = false)
+    {
         if (value is not IFunction function) throw EnvironmentRecord.Error("TypeError", "The value is not callable");
-        return function.Call(thisValue, arguments);
+        FunctionInvocation invocation = new(function, receiver, arguments);
+        return tail ? invocation : invocation.Call();
     }
 
     private IReadOnlyList<IValue> EvaluateArguments(CallArgumentsSyntax? syntax, Frame frame)
@@ -38,8 +49,10 @@ public sealed partial class EcmaScriptRuntime
     }
 
     private void AppendArgument(List<IValue> values, ArgumentSyntax argument, Frame frame)
+        => AppendArgument(values, argument, Evaluate(argument.Value, frame));
+
+    private static void AppendArgument(List<IValue> values, ArgumentSyntax argument, IValue value)
     {
-        IValue value = Evaluate(argument.Value, frame);
         if (argument.Spread is null) values.Add(value);
         else values.AddRange(Iteration.Values(value, "spread"));
     }
@@ -76,7 +89,7 @@ public sealed partial class EcmaScriptRuntime
         string? sourceText = null, FunctionFlavor flavor = FunctionFlavor.Ordinary)
     {
         int length = parameters.Items.TakeWhile(item => item.DefaultValue is null && item.Rest is null).Count();
-        IValue ExecuteCall(IFunction self, IValue receiver, IReadOnlyList<IValue> arguments, IValue newTarget,
+        Completion ExecuteCall(IFunction self, IValue receiver, IReadOnlyList<IValue> arguments, IValue newTarget,
             ClassConstruction? construction)
         {
             StackGuard.Check();
@@ -87,7 +100,8 @@ public sealed partial class EcmaScriptRuntime
             EnvironmentRecord bindings = !closure.Strict && parameterExpressions ? new EnvironmentRecord(functionEnvironment) : functionEnvironment;
             Frame frame = arrow
                 ? closure with { Lexical = bindings, Variable = functionEnvironment, Source = parameterSource }
-                : new(bindings, functionEnvironment, parameterSource, closure.Strict, receiver, newTarget, homeObject, true, construction);
+                : new(bindings, functionEnvironment, parameterSource, closure.Strict, receiver, newTarget, homeObject, true, construction,
+                    Modules: closure.Modules, Referrer: closure.Referrer, ImportMeta: closure.ImportMeta);
             string[] names = parameters.Items.SelectMany(item => item.Binding.Identifiers)
                 .Select(token => token.Value!).Distinct(StringComparer.Ordinal).ToArray();
             foreach (string parameter in names) bindings.CreateLexical(parameter, mutable: true);
@@ -115,7 +129,8 @@ public sealed partial class EcmaScriptRuntime
                 Bind(parameter.Binding.Pattern, value, frame, bindings);
             }
 
-            if (expression is not null && flavor == FunctionFlavor.Ordinary) return Evaluate(expression, frame);
+            frame = frame with { CanTailCall = closure.Strict && flavor == FunctionFlavor.Ordinary };
+            if (expression is not null && flavor == FunctionFlavor.Ordinary) return Return(expression, frame);
             EnvironmentRecord variable = parameterExpressions ? new EnvironmentRecord(bindings) : bindings;
             if (parameterExpressions)
             {
@@ -131,9 +146,8 @@ public sealed partial class EcmaScriptRuntime
             };
             frame = InstantiateBody(body, frame, parameterNames: argumentsNeeded ? [.. names, "arguments"] : names);
             if (flavor != FunctionFlavor.Ordinary)
-                return StartResumable(flavor, self, body, expression, frame);
-            Completion result = ExecuteList(body, frame);
-            return result.Kind == CompletionKind.Return ? result.Value! : UndefinedValue.Instance;
+                return new(CompletionKind.Return, StartResumable(flavor, self, body, expression, frame));
+            return ExecuteList(body, frame);
         }
 
         if (flavor != FunctionFlavor.Ordinary)
@@ -264,13 +278,18 @@ public sealed partial class EcmaScriptRuntime
         };
         ScriptFunction function = CreateFunction(parsed.Parameters, parsed.Body.ToArray(), frame, parameters, "anonymous",
             sourceText: $"{prefix} anonymous({parameters}\n) {{\n{body}\n}}", flavor: flavor);
-        if (newTarget is not null && newTarget[new StringValue("prototype")] is IValue prototype && PropertyAccess.IsObject(prototype))
-            function.Prototype = prototype;
+        if (newTarget is not null)
+        {
+            IValue prototype = newTarget[new StringValue("prototype")];
+            function.Prototype = PropertyAccess.IsObject(prototype) ? prototype : FunctionPrototype(CallOperations.RealmOf(newTarget), flavor);
+        }
         return function;
     }
 
-    private class ScriptFunction : ObjectValue, IFunction
+    private class ScriptFunction : ObjectValue, IFunction, IRealmFunction
     {
+        private readonly Realm functionRealm = Realm.Current;
+        Realm IRealmFunction.Realm => functionRealm;
         private readonly FunctionBody execute;
         private readonly string? sourceText;
 
@@ -291,19 +310,49 @@ public sealed partial class EcmaScriptRuntime
             Run(thisValue, arguments as IReadOnlyList<IValue> ?? arguments.ToArray(), UndefinedValue.Instance);
 
         internal IValue RunConstructor(IFunction function, IReadOnlyList<IValue> arguments, IValue newTarget,
-            ClassConstruction construction) => execute(function, construction.Receiver, arguments, newTarget, construction);
+            ClassConstruction construction) =>
+            FinishCall(execute(function, construction.Receiver, arguments, newTarget, construction));
 
         protected IValue Run(IValue receiver, IReadOnlyList<IValue> arguments, IValue newTarget) =>
-            execute(this, receiver, arguments, newTarget, null);
+            FinishCall(execute(this, receiver, arguments, newTarget, null));
+
+        private IValue FinishCall(Completion result)
+        {
+            Realm callerRealm = functionRealm;
+            while (result.Tail is { } tail)
+            {
+                using IDisposable scope = callerRealm.Enter();
+                switch (tail.Function)
+                {
+                    case ScriptFunction script when script is not ResumableScriptFunction:
+                        result = script.execute(script, tail.Receiver, tail.Arguments, UndefinedValue.Instance, null);
+                        callerRealm = script.functionRealm;
+                        break;
+                    case BoundFunction bound:
+                        result = result with { Tail = bound.PrepareCall(tail.Arguments) };
+                        break;
+                    case FunctionProxyValue proxy:
+                        result = result with { Tail = proxy.PrepareCall(tail.Receiver, tail.Arguments) };
+                        break;
+                    case NativeFunction method when ReferenceEquals(method, PrototypeMethods.CallMethod):
+                        result = result with { Tail = PrototypeMethods.PrepareCall(tail.Receiver, tail.Arguments) };
+                        break;
+                    case NativeFunction method when ReferenceEquals(method, PrototypeMethods.ApplyMethod):
+                        result = result with { Tail = PrototypeMethods.PrepareApply(tail.Receiver, tail.Arguments) };
+                        break;
+                    default:
+                        return tail.Call();
+                }
+            }
+            return result.Kind == CompletionKind.Return ? result.Value! : UndefinedValue.Instance;
+        }
     }
 
-    private delegate IValue FunctionBody(IFunction function, IValue receiver, IReadOnlyList<IValue> arguments,
+    private delegate Completion FunctionBody(IFunction function, IValue receiver, IReadOnlyList<IValue> arguments,
         IValue newTarget, ClassConstruction? construction);
 
     private sealed class ScriptConstructor : ScriptFunction, IConstructor
     {
-        private readonly IValue objectPrototype = Realm.Current.ObjectPrototype;
-
         public ScriptConstructor(string name, int length, FunctionBody execute,
             string? sourceText)
             : base(name, length, execute, sourceText)
@@ -316,7 +365,7 @@ public sealed partial class EcmaScriptRuntime
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
         {
             IValue prototype = newTarget[new StringValue("prototype")];
-            ObjectValue receiver = new(PropertyAccess.IsObject(prototype) ? prototype : objectPrototype);
+            ObjectValue receiver = new(PropertyAccess.IsObject(prototype) ? prototype : CallOperations.RealmOf(newTarget).ObjectPrototype);
             IValue value = Run(receiver, arguments, newTarget);
             return PropertyAccess.IsObject(value) ? value : receiver;
         }
@@ -333,6 +382,7 @@ public sealed partial class EcmaScriptRuntime
             this.runtime = runtime;
             this.flavor = flavor;
             PrototypeObject = () => runtime.FunctionPrototype(flavor);
+            FunctionRealm = runtime.realm;
             InstanceTest = value => value is IFunction;
             Arity = 1;
         }

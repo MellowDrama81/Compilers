@@ -94,7 +94,8 @@ namespace Mellow.EcmaScript.Operators
         private static IValue Method(IValue value, string name)
         {
             IValue method = value[new StringValue(name)];
-            return method is IFunction || Realm.Current.IsStandards && value is (ObjectValue or FunctionValue or ProxyValue)
+            return method is IFunction || Realm.Current.IsStandards &&
+                value is (ObjectValue or FunctionValue or ProxyValue or ModuleNamespaceValue { IsStandard: true } or PromiseValue)
                 ? method : Realm.Current.ObjectPrototype.Get(new StringValue(name), value);
         }
     }

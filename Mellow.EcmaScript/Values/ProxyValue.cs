@@ -273,13 +273,15 @@ namespace Mellow.EcmaScript.Values
 
         internal bool IsConstructible { get; }
 
-        public IValue Call(IValue thisValue, IEnumerable<IValue> arguments)
+        internal FunctionInvocation PrepareCall(IValue thisValue, IEnumerable<IValue> arguments)
         {
             IValue[] values = arguments.ToArray();
             return Trap("apply", out IValue current, out IValue trapHandler) is IFunction trap
-                ? trap.Call(trapHandler, [current, thisValue, new ListValue(values)])
-                : ((IFunction)current).Call(thisValue, values);
+                ? new(trap, trapHandler, [current, thisValue, new ListValue(values)])
+                : new((IFunction)current, thisValue, values);
         }
+
+        public IValue Call(IValue thisValue, IEnumerable<IValue> arguments) => PrepareCall(thisValue, arguments).Call();
 
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
         {
@@ -321,6 +323,8 @@ namespace Mellow.EcmaScript.Values
             Builtins.BoundFunction { OwnPropertyStore: { } store } => OwnKeys(store, includeHidden),
             GeneratorValue { OwnPropertyStore: { } store } => OwnKeys(store, includeHidden),
             AsyncGeneratorValue { OwnPropertyStore: { } store } => OwnKeys(store, includeHidden),
+            PromiseValue { OwnPropertyStore: { } store } => OwnKeys(store, includeHidden),
+            IteratorValue { OwnPropertyStore: { } store } => OwnKeys(store, includeHidden),
             NativeFunction function when Realm.Current.IsStandards => OwnKeys(Realm.Current.NativeProperties(function), includeHidden),
             NamespaceValue ns when Realm.Current.IsStandards => OwnKeys(Realm.Current.NamespaceProperties(ns), includeHidden),
             DateValue date when Realm.Current.IsStandards => OwnKeys(date.OwnPropertyStore, includeHidden),
@@ -330,7 +334,8 @@ namespace Mellow.EcmaScript.Values
             Builtins.TypedArrayValue { IsExotic: true } typed => typed.OwnKeys(includeHidden).ToArray(),
             ListValue list => list.OwnIndices.Select(i => (IValue)new StringValue(i.ToString(System.Globalization.CultureInfo.InvariantCulture)))
                 .Concat(includeHidden ? new IValue[] { new StringValue("length") } : Array.Empty<IValue>()).ToArray(),
-            ModuleNamespaceValue module => module.OwnProperties.Select(property => property.Key).ToArray(),
+            ModuleNamespaceValue { IsStandard: true } module when includeHidden => module.Keys.Append(SymbolValue.ToStringTag),
+            ModuleNamespaceValue module => module.Keys,
             ErrorValue { IsStandard: true } error => OwnKeys(error.OwnPropertyStore, includeHidden),
             ErrorValue error => error.OwnProperties.Select(property => property.Key).ToArray(),
             _ => Array.Empty<IValue>(),

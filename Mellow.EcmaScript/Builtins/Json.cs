@@ -35,6 +35,7 @@ namespace Mellow.EcmaScript.Builtins
             }
             catch (JsonException exception)
             {
+                if (Realm.Current.IsStandards) throw new ScriptException(new ErrorValue("SyntaxError", exception.Message));
                 throw new Exception($"Invalid JSON: {exception.Message}");
             }
 
@@ -54,7 +55,7 @@ namespace Mellow.EcmaScript.Builtins
                 case JsonValueKind.Object:
                     ObjectValue result = Realm.NewObject();
                     foreach (JsonProperty property in element.EnumerateObject())
-                        result[new StringValue(property.Name)] = FromElement(property.Value);
+                        result.DefineOwn(new StringValue(property.Name), FromElement(property.Value));
                     return result;
                 case JsonValueKind.Array:
                     return new ListValue(element.EnumerateArray().Select(FromElement).ToArray());

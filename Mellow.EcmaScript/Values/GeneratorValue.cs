@@ -2,6 +2,8 @@
 
 namespace Mellow.EcmaScript.Values
 {
+    using Mellow.EcmaScript.Runtime;
+
     /// <summary>
     /// What calling a generator function (<c>function* f() { ... }</c>) gives: an iterator whose <c>next()</c> runs the
     /// body until its next <c>yield</c>. It's iterable, so <c>for…of</c>, spread and destructuring can step through it.
@@ -20,9 +22,9 @@ namespace Mellow.EcmaScript.Values
     {
         private enum State { NotStarted, Paused, Running, Finished }
 
-        private static readonly NativeFunction next = Method("next", (generator, args) => generator.Resume(ResumeKind.Next, Arguments.Get(args, 0)));
-        private static readonly NativeFunction returnMethod = Method("return", (generator, args) => generator.Resume(ResumeKind.Return, Arguments.Get(args, 0)));
-        private static readonly NativeFunction throwMethod = Method("throw", (generator, args) => generator.Resume(ResumeKind.Throw, Arguments.Get(args, 0)));
+        private static readonly NativeFunction next = Method("next", ResumeKind.Next);
+        private static readonly NativeFunction returnMethod = Method("return", ResumeKind.Return);
+        private static readonly NativeFunction throwMethod = Method("throw", ResumeKind.Throw);
 
         private readonly IEnumerator<Suspension> steps;
         private readonly Context? scope;
@@ -53,7 +55,6 @@ namespace Mellow.EcmaScript.Values
         {
             foreach (NativeFunction method in new[] { next, returnMethod, throwMethod })
                 prototype.DefineOwn(new StringValue(method.Name), method, enumerable: false);
-            prototype.DefineOwn(SymbolValue.Iterator, Iteration.ReturnThis, enumerable: false);
             prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue("Generator"), false, false, true);
         }
 
@@ -82,6 +83,12 @@ namespace Mellow.EcmaScript.Values
         /// <summary>Continues the body, giving what it yields or returns, and whether it has finished.</summary>
         internal (IValue Value, bool Done) Resume(ResumeKind kind, IValue value)
         {
+            (IValue item, bool done, bool delegated) = ResumeCore(kind, value);
+            return delegated ? (IteratorRecord.ValueOf(item), false) : (item, done);
+        }
+
+        private (IValue Value, bool Done, bool Delegated) ResumeCore(ResumeKind kind, IValue value)
+        {
             using IDisposable? realmScope = realm?.Enter();
             switch (state)
             {
@@ -92,14 +99,14 @@ namespace Mellow.EcmaScript.Values
                     return kind switch
                     {
                         ResumeKind.Throw => throw new ScriptException(value),
-                        ResumeKind.Return => (value, true),
-                        _ => (UndefinedValue.Instance, true),
+                        ResumeKind.Return => (value, true, false),
+                        _ => (UndefinedValue.Instance, true, false),
                     };
 
                 // Returning or throwing before the body has started finishes it without running any of it.
                 case State.NotStarted when kind != ResumeKind.Next:
                     Finish();
-                    return kind == ResumeKind.Return ? (value, true) : throw new ScriptException(value);
+                    return kind == ResumeKind.Return ? (value, true, false) : throw new ScriptException(value);
 
                 case State.Paused:
                     paused!.Resume(kind, value);
@@ -116,7 +123,7 @@ namespace Mellow.EcmaScript.Values
             catch (GeneratorReturn returned)
             {
                 Finish();
-                return (returned.Value, true);
+                return (returned.Value, true, false);
             }
             catch
             {
@@ -128,7 +135,7 @@ namespace Mellow.EcmaScript.Values
             {
                 Finish();
                 if (scope is { Jump: not Jump.None }) throw new Exception(scope.UnhandledJumpMessage());
-                return (completion?.Value ?? scope?.Return ?? UndefinedValue.Instance, true);
+                return (completion?.Value ?? scope?.Return ?? UndefinedValue.Instance, true, false);
             }
 
             paused = steps.Current;
@@ -139,7 +146,7 @@ namespace Mellow.EcmaScript.Values
             }
 
             state = State.Paused;
-            return (paused.Value, false);
+            return (paused.Value, false, paused.Kind == SuspensionKind.DelegatedYield);
         }
 
         private void Finish()
@@ -176,13 +183,13 @@ namespace Mellow.EcmaScript.Values
             return result;
         }
 
-        private static NativeFunction Method(string name, Func<GeneratorValue, IReadOnlyList<IValue>, (IValue Value, bool Done)> implementation) =>
+        private static NativeFunction Method(string name, ResumeKind kind) =>
             new NativeFunction(name, (thisValue, args) =>
             {
                 GeneratorValue generator = thisValue as GeneratorValue
                     ?? throw new ScriptException(new ErrorValue("TypeError", $"{name} called on something that isn't a generator"));
-                (IValue value, bool done) = implementation(generator, args);
-                return Result(value, done);
+                (IValue value, bool done, bool delegated) = generator.ResumeCore(kind, Arguments.Get(args, 0));
+                return delegated ? value : Result(value, done);
             }) { Arity = 1 };
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);

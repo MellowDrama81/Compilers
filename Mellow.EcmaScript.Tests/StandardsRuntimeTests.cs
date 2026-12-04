@@ -65,6 +65,15 @@ public class StandardsRuntimeTests
     [InlineData("class A { constructor(n) { this.x = n; } } class B extends A { #inc = 1; read() { return this.x + this.#inc; } } new B(18).read();", 19)]
     [InlineData("class A { get value() { return this.x; } } class B extends A { x = 20; get value() { return super.value; } } new B().value;", 20)]
     [InlineData("let C = class { static #x = 20; static { this.#x++; } static get x() { return this.#x; } }; C.x;", 21)]
+    [InlineData("Array.prototype[Symbol.iterator] = function* () { yield 22; }; let [value] = [0]; value;", 22)]
+    [InlineData("let env = { value: 0 }; with (env) { var value = delete env.value ? 23 : 0; } env.value;", 23)]
+    [InlineData("let result; Object.defineProperty(Number.prototype, 'x', { set(value) { 'use strict'; if (this === 1) result = value; } }); (1).x = 24; result;", 24)]
+    [InlineData("'use strict'; const even = n => n ? odd(n - 1) : 25; const odd = n => n ? even(n - 1) : 0; even(10000);", 25)]
+    [InlineData("'use strict'; function f() { try { return (() => { throw 26; })(); } catch (e) { return e; } } f();", 26)]
+    [InlineData("'use strict'; function f(n) { return n ? next.call(null, n - 1) : 27; } let next = new Proxy(f.bind(null), {}); f(10000);", 27)]
+    [InlineData("'use strict'; function f(n) { return n ? f.apply(null, [n - 1]) : 28; } f(10000);", 28)]
+    [InlineData("let n = 0; let a = { [Symbol.iterator]() { return { next() { return { value: 1 }; }, return() { ++n; throw 29; } }; } }; try { for (const x of a) throw 30; } catch (e) { if (e === 30) n += e; } n;", 31)]
+    [InlineData("let n = 0; let a = { [Symbol.iterator]() { return { next() { throw 0; }, return() { ++n; return {}; } }; } }; let [] = a; n;", 1)]
     public void EvaluatesParsedStatementsAndExpressions(string source, long expected) =>
         Assert.Equal(new IntegerValue(expected), new EcmaScriptRuntime().Execute(source));
 
@@ -96,6 +105,25 @@ public class StandardsRuntimeTests
     [InlineData("let a = [1, , undefined]; delete a[0]; a.length === 3 && !(0 in a) && !(1 in a) && 2 in a;")]
     [InlineData("let a = Array(2); a['2'] = 3; Object.keys(a).join(',') === '2';")]
     [InlineData("let obj = { 10: 0, b: 0, 2: 0, a: 0 }; Reflect.ownKeys(obj).join(',') === '2,10,b,a';")]
+    [InlineData("let { make = () => 0 } = {}; let [C = class {}] = []; make.name === 'make' && C.name === 'C';")]
+    [InlineData("""
+        let prior;
+        let receiver = {
+            tag(text, value) {
+                let same = prior === undefined || prior === text;
+                prior = text;
+                return same && this === receiver && text[0] === 'a\n' && text.raw[0] === 'a\\n' &&
+                    value === 1 && text[1] === 'b' && Object.isFrozen(text) && Object.isFrozen(text.raw);
+            }
+        };
+        function run() { return receiver.tag`a\n${1}b`; }
+        run() && run();
+        """)]
+    [InlineData("let a = [, , undefined]; a.name = 1; let keys = []; for (let k in a) keys.push(k); keys.join(',') === '2,name';")]
+    [InlineData("let o = Object.create({ b: 1, c: 2 }); o.a = 1; Object.defineProperty(o, 'b', { value: 0 }); let keys = []; for (let k in o) keys.push(k); keys.join(',') === 'a,c';")]
+    [InlineData("let o = { a: 1, b: 2 }; let keys = []; for (let k in o) { keys.push(k); delete o.b; o.c = 3; } keys.join(',') === 'a';")]
+    [InlineData("let d = new Date(0); d.x = 1; let keys = []; for (let k in d) keys.push(k); keys.join(',') === 'x';")]
+    [InlineData("let p = new Proxy({}, { ownKeys() { return ['x']; }, getOwnPropertyDescriptor() { return { enumerable: true, configurable: true }; } }); let keys = []; for (let k in p) keys.push(k); keys.join(',') === 'x';")]
     [InlineData("let proxy = new Proxy({}, { set() { return false; } }); proxy.x = 1; Reflect.set(proxy, 'x', 2) === false;")]
     [InlineData("let obj = { get a() { return this.x; } }; Reflect.get(obj, 'a', { x: 42 }) === 42;")]
     [InlineData("let f = (x) => x; f.name === 'f' && f.toString() === '(x) => x';")]

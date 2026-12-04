@@ -211,6 +211,7 @@ namespace Mellow.EcmaScript.Operators
                 if (Realm.Current.IsStandards)
                 {
                     if (current is ProxyValue nested) return nested.Has(key);
+                    if (current is ModuleNamespaceValue { IsStandard: true } module) return module.Has(key);
                     if (current is ListValue { IsExotic: true } array)
                     {
                         if (array.GetOwnDescriptor(key) is not null) return true;
@@ -256,7 +257,7 @@ namespace Mellow.EcmaScript.Operators
 
             switch (type)
             {
-                case NativeFunction native:
+                case NativeFunction native when !Realm.Current.IsStandards || native.PrototypeObject is null:
                     return native.InstanceTest?.Invoke(value) ?? false;
                 case BoundFunction bound:
                     return InstanceOf(value, bound.Target);

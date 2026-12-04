@@ -9,9 +9,10 @@ public sealed partial class EcmaScriptRuntime
 {
     private enum CompletionKind { Normal, Return, Break, Continue }
 
-    private readonly record struct Completion(CompletionKind Kind, IValue? Value = null, string? Label = null)
+    private readonly record struct Completion(CompletionKind Kind, IValue? Value = null, string? Label = null,
+        FunctionInvocation? Tail = null)
     {
-        public Completion WithPreviousValue(IValue? previous) => Value is null ? this with { Value = previous } : this;
+        public Completion WithPreviousValue(IValue? previous) => Value is null && Tail is null ? this with { Value = previous } : this;
     }
 
     private Completion ExecuteList(IEnumerable<object> statements, Frame frame)
@@ -35,8 +36,7 @@ public sealed partial class EcmaScriptRuntime
             ExpressionStatementSyntax expression => new(CompletionKind.Normal, Evaluate(expression.Expression, frame)),
             ClassDeclarationSyntax declaration => ExecuteClassDeclaration(declaration, frame),
             VariableDeclarationSyntax declaration => ExecuteDeclaration(declaration.Keyword, declaration.Declarations, frame),
-            ReturnStatementSyntax result => new(CompletionKind.Return,
-                result.Expression is null ? UndefinedValue.Instance : Evaluate(result.Expression, frame)),
+            ReturnStatementSyntax result => Return(result.Expression, frame),
             ThrowStatementSyntax abrupt => throw new ScriptException(Evaluate(abrupt.Expression, frame)),
             JumpStatementSyntax jump => new(jump.Keyword.Value == "break" ? CompletionKind.Break : CompletionKind.Continue,
                 Label: jump.Label?.Value),
@@ -44,6 +44,40 @@ public sealed partial class EcmaScriptRuntime
             IControlSyntax control => ExecuteControl(control, frame),
             _ => throw Unsupported(statement),
         };
+    }
+
+    private Completion Return(IExpressionSyntax? expression, Frame frame)
+    {
+        if (expression is null) return new(CompletionKind.Return, UndefinedValue.Instance);
+        object result = frame.CanTailCall ? EvaluateTailPosition(expression, frame) : Evaluate(expression, frame);
+        return result is FunctionInvocation tail ? new(CompletionKind.Return, Tail: tail) : new(CompletionKind.Return, GetValue(result));
+    }
+
+    private object EvaluateTailPosition(IExpressionSyntax expression, Frame frame)
+    {
+        switch (expression)
+        {
+            case InvocationSyntax invocation:
+                return Invoke(invocation, frame, tail: true);
+            case TaggedTemplateSyntax tagged:
+                return InvokeTag(tagged, frame, tail: true);
+            case ParenthesizedSyntax group:
+                return EvaluateTailPosition(group.Inner, frame);
+            case ConditionalSyntax conditional:
+                return EvaluateTailPosition(Evaluate(conditional.Condition, frame).AsBool()
+                    ? conditional.Consequent : conditional.Alternate, frame);
+            case BinarySyntax { Operator.Value: "," or "&&" or "||" or "??" } binary:
+                IValue left = Evaluate(binary.Left, frame);
+                return binary.Operator.Value switch
+                {
+                    "&&" when !left.AsBool() => left,
+                    "||" when left.AsBool() => left,
+                    "??" when !Operations.IsNullish(left) => left,
+                    _ => EvaluateTailPosition(binary.Right, frame),
+                };
+            default:
+                return Evaluate(expression, frame);
+        }
     }
 
     private Completion ExecuteControl(IControlSyntax control, Frame frame, IReadOnlySet<string>? labels = null)
@@ -98,11 +132,15 @@ public sealed partial class EcmaScriptRuntime
         {
             try
             {
-                result = ExecuteBlock(attempt.Body.Statements.ToArray(), frame);
+                result = ExecuteBlock(attempt.Body.Statements.ToArray(), frame with { CanTailCall = false });
             }
             catch (ScriptException thrown) when (attempt.Handler is not null)
             {
-                Frame handler = frame with { Lexical = new EnvironmentRecord(frame.Lexical) { IsCatchEnvironment = true } };
+                Frame handler = frame with
+                {
+                    Lexical = new EnvironmentRecord(frame.Lexical) { IsCatchEnvironment = true },
+                    CanTailCall = frame.CanTailCall && attempt.Finalizer is null,
+                };
                 if (attempt.Handler.Binding is BindingSyntax binding)
                 {
                     foreach (Token name in binding.Identifiers) handler.Lexical.CreateLexical(name.Value!, mutable: true);
@@ -126,6 +164,13 @@ public sealed partial class EcmaScriptRuntime
 
     private Completion ExecuteLabelled(LabelledSyntax outer, Frame frame)
     {
+        (object statement, HashSet<string> labels) = UnwrapLabels(outer);
+        Completion result = statement is IIterationSyntax loop ? ExecuteControl(loop, frame, labels) : ExecuteStatement(statement, frame);
+        return ConsumeLabelledBreak(result, labels);
+    }
+
+    private static (object Statement, HashSet<string> Labels) UnwrapLabels(LabelledSyntax outer)
+    {
         HashSet<string> labels = new(StringComparer.Ordinal) { outer.Label.Value! };
         object statement = EmbeddedStatement.Unwrap(outer.Statement);
         while (statement is LabelledSyntax label)
@@ -133,10 +178,12 @@ public sealed partial class EcmaScriptRuntime
             labels.Add(label.Label.Value!);
             statement = EmbeddedStatement.Unwrap(label.Statement);
         }
-        Completion result = statement is IIterationSyntax loop ? ExecuteControl(loop, frame, labels) : ExecuteStatement(statement, frame);
-        return result.Kind == CompletionKind.Break && result.Label is not null && labels.Contains(result.Label)
-            ? new Completion(CompletionKind.Normal, result.Value) : result;
+        return (statement, labels);
     }
+
+    private static Completion ConsumeLabelledBreak(Completion completion, IReadOnlySet<string> labels) =>
+        completion.Kind == CompletionKind.Break && completion.Label is not null && labels.Contains(completion.Label)
+            ? new(CompletionKind.Normal, completion.Value) : completion;
 
     private static bool Continues(Completion completion, IReadOnlySet<string>? labels) =>
         completion.Kind == CompletionKind.Normal || completion.Kind == CompletionKind.Continue &&
@@ -161,17 +208,9 @@ public sealed partial class EcmaScriptRuntime
 
     private Completion ExecuteFor<T>(ForSyntax<T> loop, Frame frame, IReadOnlySet<string>? labels) where T : class
     {
-        string[] perIteration = [];
+        frame = CreateForScope(loop.Initializer.Declaration, frame, out string[] perIteration);
         if (loop.Initializer.Declaration is DeclarationHeadSyntax declaration)
         {
-            if (declaration.Keyword.Value != "var")
-            {
-                frame = frame with { Lexical = new EnvironmentRecord(frame.Lexical) };
-                string[] names = declaration.Declarations.SelectMany(item => item.Binding.Identifiers).Select(name => name.Value!).ToArray();
-                bool mutable = declaration.Keyword.Value == "let";
-                foreach (string name in names) frame.Lexical.CreateLexical(name, mutable);
-                if (mutable) perIteration = names;
-            }
             ExecuteDeclaration(declaration.Keyword, declaration.Declarations, frame);
         }
         else if (loop.Initializer.Expression is not null) Evaluate(loop.Initializer.Expression, frame);
@@ -188,6 +227,18 @@ public sealed partial class EcmaScriptRuntime
         return new(CompletionKind.Normal, value);
     }
 
+    private static Frame CreateForScope(DeclarationHeadSyntax? declaration, Frame frame, out string[] perIteration)
+    {
+        perIteration = [];
+        if (declaration is null || declaration.Keyword.Value == "var") return frame;
+        EnvironmentRecord scope = new(frame.Lexical);
+        string[] names = declaration.Declarations.SelectMany(item => item.Binding.Identifiers).Select(name => name.Value!).ToArray();
+        bool mutable = declaration.Keyword.Value == "let";
+        foreach (string name in names) scope.CreateLexical(name, mutable);
+        if (mutable) perIteration = names;
+        return frame with { Lexical = scope };
+    }
+
     private static Frame NextIteration(Frame previous, string[] names)
     {
         if (names.Length == 0) return previous;
@@ -200,30 +251,59 @@ public sealed partial class EcmaScriptRuntime
     {
         ForBindingSyntax? binding = loop.Binding;
         bool lexical = binding is not null && binding.Keyword.Value != "var";
-        Frame LocalFrame()
-        {
-            EnvironmentRecord scope = new(frame.Lexical);
-            foreach (Token name in binding!.Binding.Identifiers)
-                scope.CreateLexical(name.Value!, mutable: binding.Keyword.Value == "let");
-            return frame with { Lexical = scope };
-        }
-
         if (loop.Initializer is not null)
             Bind(binding!.Binding.Pattern, Evaluate(loop.Initializer, frame), frame, null);
 
-        IValue source = Evaluate(loop.Sequence, lexical ? LocalFrame() : frame);
-        IEnumerable<IValue> items = loop.Operator.Value == "in"
-            ? Iteration.Keys(source) : Iteration.Values(source, "for...of", "iteration");
+        IValue source = Evaluate(loop.Sequence, IterationFrame(binding, frame));
+        bool enumerate = loop.Operator.Value == "in";
         IValue value = UndefinedValue.Instance;
-        foreach (IValue item in items)
+        if (enumerate)
         {
-            Frame iteration = lexical ? LocalFrame() : frame;
-            Bind(binding?.Binding.Pattern ?? loop.Target!, item, iteration, lexical ? iteration.Lexical : null);
-            Completion completion = ExecuteStatement(loop.Body, iteration).WithPreviousValue(value);
-            if (!Continues(completion, labels)) return ConsumeBreak(completion);
-            value = completion.Value!;
+            foreach (IValue key in Iteration.Keys(source))
+            {
+                Completion completion = ExecuteIteration(key);
+                if (!Continues(completion, labels)) return ConsumeBreak(completion);
+                value = completion.Value!;
+            }
+        }
+        else
+        {
+            IteratorRecord iterator = IteratorRecord.Open(source);
+            while (iterator.TryStep(out IValue item))
+            {
+                Completion completion;
+                try { completion = ExecuteIteration(item); }
+                catch (ScriptException)
+                {
+                    iterator.CloseAfterThrow();
+                    throw;
+                }
+                if (!Continues(completion, labels))
+                {
+                    iterator.Close();
+                    return ConsumeBreak(completion);
+                }
+                value = completion.Value!;
+            }
         }
         return new(CompletionKind.Normal, value);
+
+        Completion ExecuteIteration(IValue item)
+        {
+            Frame iteration = IterationFrame(binding, frame);
+            Bind(binding?.Binding.Pattern ?? loop.Target!, item, iteration, lexical ? iteration.Lexical : null);
+            return ExecuteStatement(loop.Body, enumerate ? iteration : iteration with { CanTailCall = false })
+                .WithPreviousValue(value);
+        }
+    }
+
+    private static Frame IterationFrame(ForBindingSyntax? binding, Frame frame)
+    {
+        if (binding is null || binding.Keyword.Value == "var") return frame;
+        EnvironmentRecord scope = new(frame.Lexical);
+        foreach (Token name in binding.Binding.Identifiers)
+            scope.CreateLexical(name.Value!, mutable: binding.Keyword.Value == "let");
+        return frame with { Lexical = scope };
     }
 
     private Completion ExecuteSwitch<T>(SwitchSyntax<T> branch, Frame frame) where T : class
@@ -255,6 +335,12 @@ public sealed partial class EcmaScriptRuntime
         foreach (DeclaratorSyntax declaration in declarations)
         {
             if (declaration.Initializer is null && variable) continue;
+            if (variable && declaration.Binding.Pattern is IdentifierSyntax name)
+            {
+                Reference binding = Resolve(name.Token.Value!, frame);
+                binding.Set(EvaluateNamed(declaration.Initializer!, frame, name.Token.Value));
+                continue;
+            }
             IValue value = declaration.Initializer is null ? UndefinedValue.Instance
                 : EvaluateNamed(declaration.Initializer, frame, (declaration.Binding.Pattern as IdentifierSyntax)?.Token.Value);
             Bind(declaration.Binding.Pattern, value, frame, variable ? null : frame.Lexical);

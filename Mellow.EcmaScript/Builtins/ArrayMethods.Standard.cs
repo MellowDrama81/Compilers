@@ -136,6 +136,25 @@ public static partial class ArrayMethods
         return removed;
     }
 
+    private static IValue Slice(IValue source, IReadOnlyList<IValue> arguments)
+    {
+        long length = ReadLength(source);
+        long start = Position(Arguments.Get(arguments, 0), length);
+        IValue endArgument = Arguments.Get(arguments, 1);
+        long end = endArgument is UndefinedValue ? length : Position(endArgument, length);
+        long count = Math.Max(end - start, 0);
+        IValue result = ArraySpeciesCreate(source, count);
+        for (long index = 0; index < count; index++)
+        {
+            IValue key = ElementKey(start + index);
+            if (Operations.In(key, source) &&
+                !ObjectOperations.Define(result, ElementKey(index), new PropertyDescriptor(true, true, Read(source, key), true)))
+                throw new ScriptException(new ErrorValue("TypeError", "Cannot create a property on the sliced array"));
+        }
+        WriteLength(result, count);
+        return result;
+    }
+
     private static long DeleteCount(IValue value, long remaining)
     {
         double count = Math.Truncate(value.AsDouble());
@@ -224,6 +243,12 @@ public static partial class ArrayMethods
         if (Globals.IsArray(original))
         {
             constructor = Read(original, new StringValue("constructor"));
+            if (constructor is IFunction function && CallOperations.IsConstructor(function))
+            {
+                Realm owner = CallOperations.RealmOf(function);
+                if (!ReferenceEquals(owner, Realm.Current) && ReferenceEquals(function, owner.IntrinsicArrayConstructor))
+                    constructor = UndefinedValue.Instance;
+            }
             if (PropertyAccess.IsObject(constructor))
             {
                 constructor = Read(constructor, SymbolValue.Species);
@@ -235,7 +260,7 @@ public static partial class ArrayMethods
             if (length > uint.MaxValue) throw new ScriptException(new ErrorValue("RangeError", "Invalid array length"));
             return ListValue.CreateSparse((uint)length);
         }
-        IFunction function = CallOperations.RequireConstructor(constructor);
-        return CallOperations.Construct(function, [new IntegerValue(length)], function);
+        IFunction factory = CallOperations.RequireConstructor(constructor);
+        return CallOperations.Construct(factory, [new IntegerValue(length)], factory);
     }
 }

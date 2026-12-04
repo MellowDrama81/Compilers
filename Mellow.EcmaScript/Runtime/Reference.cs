@@ -44,7 +44,7 @@ internal sealed class Reference
             if (key is PrivateName name) return PrivateElements.Get(target, name);
             return PropertyAccess.Get(target, PropertyKey(), ThisValue);
         }
-        return environment?.Get(Name!) ?? throw new UndeclaredException(Name!);
+        return environment?.Get(Name!, strict) ?? throw new UndeclaredException(Name!);
     }
 
     public void Set(IValue value)
@@ -58,7 +58,7 @@ internal sealed class Reference
                 return;
             }
             IValue property = PropertyKey();
-            if (!ObjectOperations.Set(target, property, value, ThisValue) && strict)
+            if (!ObjectOperations.Set(Conversions.ToObject(target), property, value, ThisValue) && strict)
                 throw EnvironmentRecord.Error("TypeError", $"Cannot assign property '{property}'");
         }
         else if (environment is not null) environment.Set(Name!, value, strict);
@@ -71,7 +71,7 @@ internal sealed class Reference
         if (target is null) return environment?.Delete(Name!) ?? true;
         CheckTarget();
         IValue property = PropertyKey();
-        bool deleted = ObjectOperations.Delete(target, property);
+        bool deleted = ObjectOperations.Delete(Conversions.ToObject(target), property);
         if (!deleted && strict) throw EnvironmentRecord.Error("TypeError", $"Cannot delete property '{property}'");
         return deleted;
     }

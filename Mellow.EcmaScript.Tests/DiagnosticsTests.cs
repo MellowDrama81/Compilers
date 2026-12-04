@@ -106,6 +106,14 @@ namespace Mellow.EcmaScript.Tests
             Assert.Equal("Error: last\n    at <program> (line 5, column 17)", stack);
         }
 
+        [Fact]
+        public void FailedExpressionDoesNotLeaveFramesBehind()
+        {
+            Assert.ThrowsAny<Exception>(() => Interpreter.Evaluate("\"aaa\".replaceAll(/a/, \"b\")"));
+            string stack = Interpreter.Evaluate("Error(\"next\").stack").ToString()!;
+            Assert.Equal("Error: next\n    at <program> (line 1, column 6)", stack);
+        }
+
         [Theory]
         [InlineData("1e3", "1000")]
         [InlineData("2.5e-3", "0.0025")]

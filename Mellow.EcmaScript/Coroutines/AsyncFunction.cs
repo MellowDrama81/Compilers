@@ -70,14 +70,22 @@ namespace Mellow.EcmaScript.Coroutines
             }
 
             Suspension suspension = steps.Current;
-            if (suspension.Kind == SuspensionKind.Yield)
+            if (suspension.Kind != SuspensionKind.Await)
             {
                 steps.Dispose();
                 promise.Reject(new ErrorValue("SyntaxError", "yield isn't supported in async functions"));
                 return;
             }
 
-            PromiseValue.From(suspension.Value).Subscribe(
+            PromiseValue awaited;
+            try { awaited = PromiseValue.From(suspension.Value); }
+            catch (ScriptException error)
+            {
+                suspension.Resume(ResumeKind.Throw, error.Value);
+                Step();
+                return;
+            }
+            awaited.Subscribe(
                 value => { suspension.Resume(ResumeKind.Next, value); Step(); },
                 reason => { suspension.Resume(ResumeKind.Throw, reason); Step(); });
         }

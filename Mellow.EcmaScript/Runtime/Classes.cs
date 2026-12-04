@@ -1,3 +1,4 @@
+using Mellow.EcmaScript.Coroutines;
 using Mellow.EcmaScript.Operators;
 using Mellow.EcmaScript.Runtime;
 using Mellow.EcmaScript.Syntax;
@@ -17,6 +18,15 @@ public sealed partial class EcmaScriptRuntime
 
     private IValue DefineClass(ClassTailSyntax syntax, string? bindingName, string name, Frame outer, int start)
     {
+        Slot<IValue> result = new(UndefinedValue.Instance);
+        using IEnumerator<Suspension> steps = DefineResumableClass(syntax, bindingName, name, outer, start, result).GetEnumerator();
+        if (steps.MoveNext()) throw new InvalidOperationException("A synchronous class evaluation cannot suspend.");
+        return result.Value;
+    }
+
+    private IEnumerable<Suspension> DefineResumableClass(ClassTailSyntax syntax, string? bindingName, string name,
+        Frame outer, int start, Slot<IValue> result)
+    {
         EnvironmentRecord bindings = new(outer.Lexical);
         if (bindingName is not null) bindings.CreateLexical(bindingName, mutable: false);
         Frame frame = outer with { Lexical = bindings, Strict = true };
@@ -26,7 +36,9 @@ public sealed partial class EcmaScriptRuntime
         bool derived = syntax.Heritage is not null;
         if (syntax.Heritage is not null)
         {
-            IValue heritage = Evaluate(syntax.Heritage, frame);
+            Slot<IValue> baseClass = new(UndefinedValue.Instance);
+            foreach (Suspension step in EvaluateResumable(syntax.Heritage, frame, baseClass)) yield return step;
+            IValue heritage = baseClass.Value;
             if (heritage is NullValue)
                 prototypeParent = NullValue.Instance;
             else
@@ -71,7 +83,11 @@ public sealed partial class EcmaScriptRuntime
             bool isStatic = part is StaticClassElementSyntax;
             IClassNamedElementSyntax? element = (part as StaticClassElementSyntax)?.Element ?? part as IClassNamedElementSyntax;
             if (element is null || ReferenceEquals(element, explicitConstructor)) continue;
-            IValue key = element.Name.PrivateName is Token token ? PrivateName(token, frame) : PropertyKey(element.Name.Property!, frame);
+            Slot<IValue> propertyKey = new(UndefinedValue.Instance);
+            if (element.Name.PrivateName is Token token) propertyKey.Value = PrivateName(token, frame);
+            else
+                foreach (Suspension step in ReadResumablePropertyKey(element.Name.Property!, frame, propertyKey)) yield return step;
+            IValue key = propertyKey.Value;
             if (element is ClassFieldSyntax field)
             {
                 ClassField definition = new(key, field.Initializer);
@@ -115,7 +131,7 @@ public sealed partial class EcmaScriptRuntime
                 ExecuteList(statements, blockFrame);
             }
         }
-        return constructor;
+        result.Value = constructor;
     }
 
     private static string NameForKey(IValue key) => key switch
@@ -137,9 +153,10 @@ public sealed partial class EcmaScriptRuntime
             throw EnvironmentRecord.Error("TypeError", $"Cannot initialize class field '{field.Key}'");
     }
 
-    private sealed class ClassConstructor : ObjectValue, IConstructor
+    private sealed class ClassConstructor : ObjectValue, IConstructor, IRealmFunction
     {
         private readonly EcmaScriptRuntime runtime;
+        Realm IRealmFunction.Realm => runtime.realm;
         private readonly ScriptFunction? body;
         private readonly Frame fieldFrame;
         private readonly string sourceText;
@@ -178,7 +195,7 @@ public sealed partial class EcmaScriptRuntime
             if (!IsDerived)
             {
                 IValue prototype = newTarget[new StringValue("prototype")];
-                ObjectValue receiver = new(PropertyAccess.IsObject(prototype) ? prototype : runtime.realm.ObjectPrototype);
+                ObjectValue receiver = new(PropertyAccess.IsObject(prototype) ? prototype : CallOperations.RealmOf(newTarget).ObjectPrototype);
                 construction.Bind(receiver);
             }
             if (body is null) return IsDerived ? construction.Super(arguments) : construction.Receiver;

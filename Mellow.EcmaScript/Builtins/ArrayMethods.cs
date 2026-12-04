@@ -77,12 +77,12 @@ namespace Mellow.EcmaScript.Builtins
             }, (array, args) => Sort(array, Arguments.Get(args, 0))),
 
             // Accessors
-            Method("slice", (list, args) =>
+            ArrayMethod("slice", 2, (list, args) =>
             {
                 int start = Arguments.Position(args, 0, list.Items.Count, 0);
                 int end = Arguments.Position(args, 1, list.Items.Count, list.Items.Count);
                 return new ListValue(end > start ? list.Items.GetRange(start, end - start) : Enumerable.Empty<IValue>());
-            }),
+            }, Slice),
             Method("concat", (list, args) =>
             {
                 List<IValue> result = new List<IValue>(list.Items);

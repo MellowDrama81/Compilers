@@ -30,6 +30,11 @@ namespace Mellow.EcmaScript
         private readonly Dictionary<long, (long Due, long Id)> timerKeys = new Dictionary<long, (long, long)>();
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private long nextTimerId = 1;
+        private readonly bool reportUnhandledRejections;
+
+        public EventLoop() : this(true) { }
+
+        private EventLoop(bool reportUnhandledRejections) => this.reportUnhandledRejections = reportUnhandledRejections;
 
         /// <summary>The loop the current program schedules its jobs on.</summary>
         internal static EventLoop Current => current ??= new EventLoop();
@@ -55,10 +60,10 @@ namespace Mellow.EcmaScript
         public static void RunPendingJobs() => Current.RunUntilIdle();
 
         /// <summary>Gives the code that follows its own loop, so its jobs can't mix with another program's.</summary>
-        internal static IDisposable Begin()
+        internal static IDisposable Begin(bool reportUnhandledRejections = true)
         {
             EventLoop? previous = current;
-            current = new EventLoop();
+            current = new EventLoop(reportUnhandledRejections);
             return new Scope(() => current = previous);
         }
 
@@ -83,7 +88,7 @@ namespace Mellow.EcmaScript
             {
                 PromiseValue first = unhandled[0];
                 unhandled.Clear();
-                throw new ScriptException(first.Result);
+                if (reportUnhandledRejections) throw new ScriptException(first.Result);
             }
         }
 

@@ -7,6 +7,8 @@ namespace Mellow.EcmaScript.Coroutines
     {
         /// <summary><c>yield value</c>: hand a value to whoever called <c>next()</c>.</summary>
         Yield,
+        /// <summary>The result of forwarding a delegated yield.</summary>
+        DelegatedYield,
         /// <summary><c>await value</c>: wait for a promise to settle.</summary>
         Await,
     }

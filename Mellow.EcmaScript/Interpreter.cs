@@ -89,9 +89,17 @@ namespace Mellow.EcmaScript
             IExpression expression = ParseExpression(source);
             using IDisposable loop = EventLoop.Begin();
             using IDisposable realm = Realm.Begin();
-            IValue result = expression.Resolve(context ?? new Context());
-            EventLoop.Current.RunUntilIdle();
-            return result;
+            int depth = CallStack.Depth;
+            try
+            {
+                IValue result = expression.Resolve(context ?? new Context());
+                EventLoop.Current.RunUntilIdle();
+                return result;
+            }
+            finally
+            {
+                CallStack.TrimTo(depth);
+            }
         }
     }
 }

@@ -49,11 +49,20 @@ namespace Mellow.EcmaScript.Builtins
             new NativeFunction("valueOf", (thisValue, args) => Realm.Current.IsStandards ? Conversions.ToObject(thisValue) : thisValue),
         };
 
+        internal static NativeFunction CallMethod { get; } = new("call", (receiver, args) => PrepareCall(receiver, args).Call()) { Arity = 1 };
+        internal static NativeFunction ApplyMethod { get; } = new("apply", (receiver, args) => PrepareApply(receiver, args).Call()) { Arity = 2 };
+
+        internal static FunctionInvocation PrepareCall(IValue receiver, IReadOnlyList<IValue> arguments) =>
+            new(Callable(receiver, "call"), Arguments.Get(arguments, 0), arguments.Skip(1).ToArray());
+
+        internal static FunctionInvocation PrepareApply(IValue receiver, IReadOnlyList<IValue> arguments) =>
+            new(Callable(receiver, "apply"), Arguments.Get(arguments, 0), ArgumentList(Arguments.Get(arguments, 1)));
+
         /// <summary><c>call</c>, <c>apply</c>, <c>bind</c> and <c>toString</c>, which every function has.</summary>
         public static IReadOnlyList<NativeFunction> Function { get; } = new[]
         {
-            new NativeFunction("call", (thisValue, args) => Callable(thisValue, "call").Call(Arguments.Get(args, 0), args.Skip(1).ToArray())) { Arity = 1 },
-            new NativeFunction("apply", (thisValue, args) => Callable(thisValue, "apply").Call(Arguments.Get(args, 0), ArgumentList(Arguments.Get(args, 1)))) { Arity = 2 },
+            CallMethod,
+            ApplyMethod,
             new NativeFunction("bind", (thisValue, args) => new BoundFunction(Callable(thisValue, "bind"), Arguments.Get(args, 0), args.Skip(1).ToArray())) { Arity = 1 },
             new NativeFunction("toString", (thisValue, args) => new StringValue(Callable(thisValue, "toString").ToString() ?? "")),
         };
@@ -101,7 +110,8 @@ namespace Mellow.EcmaScript.Builtins
 
         /// <summary>The tag <c>Object.prototype.toString</c> gives: <c>Array</c> in <c>[object Array]</c>.</summary>
         internal static string Tag(IValue value) =>
-            value is ObjectValue or FunctionValue or ProxyValue && value[SymbolValue.ToStringTag] is StringValue tag ? tag.Value : BuiltInTag(value);
+            (Realm.Current.IsStandards ? PropertyAccess.IsObject(value) : value is ObjectValue or FunctionValue or ProxyValue) &&
+                PropertyAccess.Get(value, SymbolValue.ToStringTag, value) is StringValue tag ? tag.Value : BuiltInTag(value);
 
         private static string BuiltInTag(IValue value) => value switch
         {
@@ -169,7 +179,10 @@ namespace Mellow.EcmaScript.Builtins
 
         public string Name => "bound " + (Target[new StringValue("name")] is StringValue name ? name.Value : "");
 
-        public IValue Call(IValue thisValue, IEnumerable<IValue> arguments) => Target.Call(BoundThis, BoundArguments.Concat(arguments).ToArray());
+        internal FunctionInvocation PrepareCall(IEnumerable<IValue> arguments) =>
+            new(Target, BoundThis, BoundArguments.Concat(arguments).ToArray());
+
+        public IValue Call(IValue thisValue, IEnumerable<IValue> arguments) => PrepareCall(arguments).Call();
 
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
         {

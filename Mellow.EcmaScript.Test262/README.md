@@ -89,12 +89,12 @@ Every temporary exclusion has a local issue ID in the individual and aggregate r
 | Issue | Excluded tests | Work to re-enable |
 | --- | --- | --- |
 | T262-01 | `$262.agent` and the `CanBlock` flags | Implement the agent harness with standard shared memory, blocking, and job semantics. |
-| T262-02 | `$262.createRealm` | Give each explicitly created realm its own intrinsic identities and a way to evaluate code in that realm. |
+| T262-02 | `$262.createRealm` in compatibility mode | The standards runner creates a separate realm and exposes its global. Test262 now measures the remaining intrinsic identity and cross-realm job gaps. |
 | T262-03 | `$262.detachArrayBuffer` and the detachment helper | Implement observable ArrayBuffer detachment and expose it to the harness. |
-| T262-04 | `$262.evalScript` | Expose same-realm Script evaluation with standard global bindings and completion values. |
+| T262-04 | `$262.evalScript` in compatibility mode | The standards runner evaluates Script code in the realm associated with the hook and returns the script completion. |
 | T262-05 | `IsHTMLDDA` | Revisit if a web-compatibility profile includes the browser's `document.all` behavior. |
 | T262-06 | `$262.AbstractModuleSource` if encountered independently of proposal tags | Add the source-phase host binding when that proposal enters the target edition. |
-| T262-07 | Negative cases that expect a resolution error | Add a distinct module linking phase and feed its error type to the verdict check. |
+| T262-07 | Negative cases that expect a resolution error in compatibility mode | The standards runner links before executing a module body and checks both the resolution phase and the reported error type. |
 
 `scope-staging` and `scope-post-edition` identify suite material outside this baseline profile. They do not count as measured failures.
 

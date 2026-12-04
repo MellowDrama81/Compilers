@@ -68,21 +68,22 @@ def read_include(suite, name):
     return (suite / "harness" / name).read_bytes().decode("utf-8")
 
 
-def exclusions(suite, file, source, flags, features, includes, negative):
+def exclusions(suite, file, source, flags, features, includes, negative, standards_runtime):
     if file.startswith("test/staging/"):
         return "scope-staging", "Upstream staging tests"
     proposals = sorted(AFTER_EDITION.intersection(features))
     if proposals:
         return "scope-post-edition", ", ".join(proposals)
-    if negative and negative["phase"] == "resolution":
+    if not standards_runtime and negative and negative["phase"] == "resolution":
         return "T262-07", "Module resolution is currently interleaved with evaluation"
     if {"CanBlockIsTrue", "CanBlockIsFalse"}.intersection(flags):
         return "T262-01", "The Test262 agent blocking profile is unavailable"
     if "IsHTMLDDA" in features:
         return "T262-05", "The standalone host has no document.all analogue"
     for text in (source, *(read_include(suite, name) for name in includes)):
-        match = HOST_HOOK.search(text)
-        if match:
+        for match in HOST_HOOK.finditer(text):
+            if standards_runtime and match[1] in {"createRealm", "evalScript"}:
+                continue
             return HOST_ISSUES[match[1]], "$262." + match[1]
     return None
 
@@ -126,7 +127,7 @@ def sources(suite, select, maximum):
             writer.join()
 
 
-def discover(suite, select, maximum):
+def discover(suite, select, maximum, standards_runtime=False):
     for file, source in sources(suite, select, maximum):
         match = FRONTMATTER.search(source)
         if not match:
@@ -154,7 +155,7 @@ def discover(suite, select, maximum):
                 includes += ("doneprintHandle.js",)
             includes = tuple(dict.fromkeys(includes + tuple(metadata.get("includes", ()))))
         # Inspect code and included helpers for unsupported test-host hooks.
-        exclusion = exclusions(suite, file, source[match.end():], flags, features, includes, negative)
+        exclusion = exclusions(suite, file, source[match.end():], flags, features, includes, negative, standards_runtime)
         group = "/".join(file.split("/")[1:3])
         for mode in modes:
             yield Case(file, source, group, mode, features, metadata.get("esid"), includes,
@@ -297,7 +298,7 @@ def verdict(case, observation, syntax_only=False):
         if error != case.negative["type"]:
             return "wrong-error"
         return "pass"
-    return {"complete": "pass", "parse": "parse-error", "runtime": "runtime-error"}[stage]
+    return {"complete": "pass", "parse": "parse-error", "resolution": "resolution-error", "runtime": "runtime-error"}[stage]
 
 
 def preflight_harness(cases, suite, command, timeout, jobs):
@@ -381,7 +382,7 @@ def main():
     )
     if changes:
         parser.error("The pinned Test262 test and harness directories must be clean")
-    cases = list(discover(suite, re.compile(options.select), options.max_files))
+    cases = list(discover(suite, re.compile(options.select), options.max_files, options.standards_runtime))
     if not cases:
         parser.error("No Test262 cases matched")
 

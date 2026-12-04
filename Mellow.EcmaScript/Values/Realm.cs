@@ -2,6 +2,8 @@
 
 namespace Mellow.EcmaScript.Values
 {
+    using Mellow.EcmaScript.Syntax;
+
     /// <summary>
     /// The built-in prototypes a program sees: <c>Object.prototype</c>, <c>Function.prototype</c>,
     /// <c>Array.prototype</c>, <c>String.prototype</c>, <c>Number.prototype</c> and <c>Boolean.prototype</c>. Lists,
@@ -25,6 +27,8 @@ namespace Mellow.EcmaScript.Values
         private readonly Dictionary<TypedArrayKind, ObjectValue> typedArrayPrototypes = [];
         private ObjectValue? typedArrayPrototype;
         private readonly Dictionary<string, ObjectValue> errorPrototypes = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, ErrorConstructor> errorConstructors = new(StringComparer.Ordinal);
+        private readonly Dictionary<IteratorKind, ObjectValue> iteratorPrototypes = [];
 
         /// <summary>The realm of the program running on this thread, or the shared one.</summary>
         public static Realm Current => current ?? shared.Value;
@@ -59,6 +63,11 @@ namespace Mellow.EcmaScript.Values
             BigIntPrototype = new ObjectValue(ObjectPrototype);
             DatePrototype = new ObjectValue(ObjectPrototype);
             RegExpPrototype = new ObjectValue(ObjectPrototype);
+            PromisePrototype = new ObjectValue(ObjectPrototype);
+            AsyncIteratorPrototype = new ObjectValue(ObjectPrototype);
+            IteratorPrototype = new ObjectValue(ObjectPrototype);
+            IteratorHelperPrototype = new ObjectValue(IteratorPrototype);
+            WrappedIteratorPrototype = new ObjectValue(IteratorPrototype);
 
             Fill(ObjectPrototype, PrototypeMethods.Object, "Object");
             Fill(FunctionPrototype, PrototypeMethods.Function, "Function");
@@ -67,11 +76,14 @@ namespace Mellow.EcmaScript.Values
                 standards ? ArrayMethods.Get("values") : Iteration.IteratorMethod, enumerable: false);
             ArrayIntrinsicPrototype = standards ? new ListValue(ArrayPrototype, ObjectPrototype) : ArrayPrototype;
             Fill(StringPrototype, StringMethods.Names.Select(name => (NativeFunction)StringMethods.Get(name)), "String");
-            StringPrototype.DefineOwn(SymbolValue.Iterator, Iteration.IteratorMethod, enumerable: false);
+            StringPrototype.DefineOwn(SymbolValue.Iterator,
+                standards ? Iteration.StringIterator(this) : Iteration.IteratorMethod, enumerable: false);
             Fill(NumberPrototype, NumberMethods.Names.Select(name => (NativeFunction)NumberMethods.Get(name)), "Number");
             Fill(BooleanPrototype, PrototypeMethods.Boolean, "Boolean");
             if (standards)
             {
+                AsyncIteratorPrototype.DefineOwn(SymbolValue.AsyncIterator,
+                    new NativeFunction("[Symbol.asyncIterator]", (receiver, _) => receiver) { FunctionRealm = this }, enumerable: false);
                 SymbolValue.InitializePrototype(SymbolPrototype);
                 BigIntValue.InitializePrototype(BigIntPrototype);
                 Fill(DatePrototype, DateMethods.Names.Select(name => (NativeFunction)DateMethods.Get(name)), "Date");
@@ -90,9 +102,11 @@ namespace Mellow.EcmaScript.Values
             throw new ScriptException(new ErrorValue("TypeError", "Access to this property is restricted")));
         public ObjectValue ArrayPrototype { get; }
         internal IValue ArrayIntrinsicPrototype { get; }
+        internal IFunction? IntrinsicArrayConstructor { get; set; }
 
         internal ObjectValue NativeProperties(NativeFunction function) =>
-            nativeProperties.GetValue(function, native => native.CreateProperties(this));
+            function.FunctionRealm is { } owner && !ReferenceEquals(owner, this) ? owner.NativeProperties(function) :
+                nativeProperties.GetValue(function, native => native.CreateProperties(this));
         internal ObjectValue NamespaceProperties(NamespaceValue value) =>
             namespaceProperties.GetValue(value, space => space.CreateProperties(this));
         public ObjectValue StringPrototype { get; }
@@ -102,6 +116,23 @@ namespace Mellow.EcmaScript.Values
         internal ObjectValue BigIntPrototype { get; }
         internal ObjectValue DatePrototype { get; }
         internal ObjectValue RegExpPrototype { get; }
+        internal ObjectValue PromisePrototype { get; }
+        internal ObjectValue AsyncIteratorPrototype { get; }
+        internal ObjectValue IteratorPrototype { get; }
+        internal ObjectValue IteratorHelperPrototype { get; }
+        internal ObjectValue WrappedIteratorPrototype { get; }
+        internal ObjectValue BuiltInIteratorPrototype(IteratorKind kind)
+        {
+            if (!iteratorPrototypes.TryGetValue(kind, out ObjectValue? prototype))
+            {
+                prototype = new ObjectValue(IteratorPrototype);
+                IteratorValue.InitializePrototype(prototype, kind, this);
+                iteratorPrototypes.Add(kind, prototype);
+            }
+            return prototype;
+        }
+        internal IFunction? IntrinsicPromiseConstructor { get; set; }
+        internal Dictionary<FunctionFlavor, ObjectValue> ResumableFunctionPrototypes { get; } = [];
 
         internal ObjectValue TypedArrayPrototype(TypedArrayKind kind)
         {
@@ -121,11 +152,21 @@ namespace Mellow.EcmaScript.Values
         internal ObjectValue ErrorPrototype(string name)
         {
             if (errorPrototypes.TryGetValue(name, out ObjectValue? prototype)) return prototype;
-            if (Globals.Get(name) is not ErrorConstructor constructor) return ErrorPrototype("Error");
+            if (name != "AggregateError" && Globals.Get(name) is not ErrorConstructor) return ErrorPrototype("Error");
             prototype = new ObjectValue(name == "Error" ? ObjectPrototype : ErrorPrototype("Error"));
-            ErrorValue.InitializePrototype(prototype, name, constructor);
+            ErrorValue.InitializePrototype(prototype, name, ErrorIntrinsic(name));
             errorPrototypes.Add(name, prototype);
             return prototype;
+        }
+
+        internal ErrorConstructor ErrorIntrinsic(string name)
+        {
+            if (!errorConstructors.TryGetValue(name, out ErrorConstructor? constructor))
+            {
+                constructor = new ErrorConstructor(name, this);
+                errorConstructors.Add(name, constructor);
+            }
+            return constructor;
         }
 
         internal bool IsStandards { get; }

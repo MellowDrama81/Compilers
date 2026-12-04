@@ -15,24 +15,24 @@ namespace Mellow.EcmaScript.Builtins
             MapMethod("get", (map, args) => map.Entries.TryGetValue(Arguments.Get(args, 0), out IValue? value) ? value : UndefinedValue.Instance),
             MapMethod("set", (map, args) =>
             {
-                map.Entries[KeyComparer.Normalise(Arguments.Get(args, 0))] = Arguments.Get(args, 1);
+                map.Set(Arguments.Get(args, 0), Arguments.Get(args, 1));
                 return map;
             }),
             MapMethod("has", (map, args) => BooleanValue.From(map.Entries.ContainsKey(Arguments.Get(args, 0)))),
-            MapMethod("delete", (map, args) => BooleanValue.From(map.Entries.Remove(Arguments.Get(args, 0)))),
+            MapMethod("delete", (map, args) => BooleanValue.From(map.Remove(Arguments.Get(args, 0)))),
             MapMethod("clear", (map, args) =>
             {
-                map.Entries.Clear();
+                map.Clear();
                 return UndefinedValue.Instance;
             }),
-            MapMethod("keys", (map, args) => new IteratorValue(map.Entries.Keys.ToArray())),
-            MapMethod("values", (map, args) => new IteratorValue(map.Entries.Values.ToArray())),
-            MapMethod("entries", (map, args) => new IteratorValue(map.Entries.Select(Pair).ToArray())),
+            MapMethod("keys", (map, args) => new IteratorValue(map.IterationEntries().Select(entry => entry.Key), IteratorKind.Map)),
+            MapMethod("values", (map, args) => new IteratorValue(map.IterationEntries().Select(entry => entry.Value), IteratorKind.Map)),
+            MapMethod("entries", (map, args) => new IteratorValue(map.IterationEntries().Select(Pair), IteratorKind.Map)),
             // The callback receives (value, key, map), over a snapshot of the entries.
             MapMethod("forEach", (map, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "forEach");
-                foreach (KeyValuePair<IValue, IValue> entry in map.Entries.ToArray())
+                foreach (KeyValuePair<IValue, IValue> entry in map.IterationEntries())
                     callback.Call(UndefinedValue.Instance, new[] { entry.Value, entry.Key, map });
                 return UndefinedValue.Instance;
             }),
@@ -86,15 +86,15 @@ namespace Mellow.EcmaScript.Builtins
                 set.Clear();
                 return UndefinedValue.Instance;
             }),
-            SetMethod("values", (set, args) => new IteratorValue(set.Items.ToArray())),
+            SetMethod("values", (set, args) => new IteratorValue(set.Iterate(), IteratorKind.Set)),
             // As in JavaScript, a Set's keys are its values, and its entries are [value, value] pairs.
-            SetMethod("keys", (set, args) => new IteratorValue(set.Items.ToArray())),
-            SetMethod("entries", (set, args) => new IteratorValue(set.Items.Select(item => (IValue)new ListValue(new[] { item, item })).ToArray())),
-            // The callback receives (value, value, set), over a snapshot of the values.
+            SetMethod("keys", (set, args) => new IteratorValue(set.Iterate(), IteratorKind.Set)),
+            SetMethod("entries", (set, args) => new IteratorValue(set.Iterate().Select(item => (IValue)new ListValue(new[] { item, item })), IteratorKind.Set)),
+            // The callback receives (value, value, set).
             SetMethod("forEach", (set, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "forEach");
-                foreach (IValue item in set.Items.ToArray())
+                foreach (IValue item in set.Iterate())
                     callback.Call(UndefinedValue.Instance, new[] { item, item, set });
                 return UndefinedValue.Instance;
             }),

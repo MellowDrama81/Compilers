@@ -82,6 +82,8 @@
         public override string ToString() => $"Symbol({Description})";
     }
 
+    internal enum IteratorKind { Generic, Array, String, Map, Set }
+
     /// <summary>
     /// An iterator over a built-in iterable, as <c>list[Symbol.iterator]()</c> gives: <c>next()</c> gives
     /// <c>{value, done}</c>. It's iterable itself, as JavaScript's iterators are.
@@ -91,9 +93,7 @@
         private static readonly NativeFunction next = new NativeFunction("next", (thisValue, args) =>
         {
             IteratorValue iterator = thisValue as IteratorValue ?? throw new ScriptException(new ErrorValue("TypeError", "next called on something that isn't an iterator"));
-            if (iterator.items is not null && iterator.items.MoveNext()) return GeneratorValue.Result(iterator.items.Current, false);
-            iterator.Close();
-            return GeneratorValue.Result(UndefinedValue.Instance, true);
+            return iterator.Next();
         });
 
         private static readonly NativeFunction returnMethod = new NativeFunction("return", (thisValue, args) =>
@@ -103,10 +103,38 @@
         });
 
         private IEnumerator<IValue>? items;
+        private readonly IteratorKind kind;
 
-        public IteratorValue(IEnumerable<IValue> items)
+        public IteratorValue(IEnumerable<IValue> items) : this(items, IteratorKind.Generic) { }
+
+        internal IteratorValue(IEnumerable<IValue> items, IteratorKind kind)
         {
             this.items = items.GetEnumerator();
+            this.kind = kind;
+            if (Realm.Current.IsStandards) OwnPropertyStore = new ObjectValue(Realm.Current.BuiltInIteratorPrototype(kind));
+        }
+
+        internal ObjectValue? OwnPropertyStore { get; }
+
+        internal static void InitializePrototype(ObjectValue prototype, IteratorKind kind, Realm realm)
+        {
+            NativeFunction advance = new("next", (receiver, _) =>
+            {
+                using IDisposable scope = realm.Enter();
+                if (receiver is not IteratorValue iterator || iterator.kind != kind)
+                    throw new ScriptException(new ErrorValue("TypeError", "The iterator has an incompatible receiver"));
+                return iterator.Next();
+            }) { FunctionRealm = realm };
+            prototype.DefineDataProperty(new StringValue("next"), advance, true, false, true);
+            if (kind != IteratorKind.Generic)
+                prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue($"{kind} Iterator"), false, false, true);
+        }
+
+        private IValue Next()
+        {
+            if (items is not null && items.MoveNext()) return GeneratorValue.Result(items.Current, false);
+            Close();
+            return GeneratorValue.Result(UndefinedValue.Instance, true);
         }
 
         private void Close()
@@ -117,13 +145,17 @@
 
         public IValue this[IValue key]
         {
-            get => key is StringValue name ? name.Value switch
+            get => OwnPropertyStore is { } store ? store.Get(key, this) : key is StringValue name ? name.Value switch
             {
                 "next" => next,
                 "return" => returnMethod,
                 _ => Builtins.IteratorHelpers.Method(name.Value),
             } : key == SymbolValue.Iterator ? Iteration.ReturnThis : key == SymbolValue.ToStringTag ? new StringValue("Iterator") : UndefinedValue.Instance;
-            set => throw new Exception("An iterator's properties can't be set");
+            set
+            {
+                if (OwnPropertyStore?.TrySet(key, value, this) != true)
+                    throw new ScriptException(new ErrorValue("TypeError", "An iterator's property could not be set"));
+            }
         }
 
         public IEnumerable<IValue> Iterate()

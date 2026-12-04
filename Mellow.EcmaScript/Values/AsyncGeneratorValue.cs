@@ -56,7 +56,6 @@ namespace Mellow.EcmaScript.Values
         {
             foreach (NativeFunction method in new[] { next, returnMethod, throwMethod })
                 prototype.DefineOwn(new StringValue(method.Name), method, enumerable: false);
-            prototype.DefineOwn(SymbolValue.AsyncIterator, Iteration.ReturnThis, enumerable: false);
             prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue("AsyncGenerator"), false, false, true);
         }
 
@@ -111,7 +110,15 @@ namespace Mellow.EcmaScript.Values
                         default:
                             // return(value) awaits the value, as in JavaScript.
                             busy = true;
-                            PromiseValue.From(request.Value).Subscribe(
+                            PromiseValue awaitedReturn;
+                            try { awaitedReturn = PromiseValue.From(request.Value); }
+                            catch (ScriptException error)
+                            {
+                                busy = false;
+                                SettleRejected(error.Value);
+                                break;
+                            }
+                            awaitedReturn.Subscribe(
                                 value => { busy = false; Settle(GeneratorValue.Result(value, true)); Serve(); },
                                 reason => { busy = false; SettleRejected(reason); Serve(); });
                             return;
@@ -166,30 +173,53 @@ namespace Mellow.EcmaScript.Values
             }
 
             Suspension suspension = steps.Current;
+            if (suspension.Kind == SuspensionKind.DelegatedYield)
+            {
+                Yield(suspension, suspension.Value);
+                Serve();
+                return;
+            }
+
+            PromiseValue awaited;
+            try { awaited = PromiseValue.From(suspension.Value); }
+            catch (ScriptException error)
+            {
+                suspension.Resume(ResumeKind.Throw, error.Value);
+                Step();
+                return;
+            }
             if (suspension.Kind == SuspensionKind.Await)
             {
-                PromiseValue.From(suspension.Value).Subscribe(
+                awaited.Subscribe(
                     value => { suspension.Resume(ResumeKind.Next, value); Step(); },
                     reason => { suspension.Resume(ResumeKind.Throw, reason); Step(); });
                 return;
             }
 
             // A yielded value is awaited first; a rejection is thrown at the yield.
-            PromiseValue.From(suspension.Value).Subscribe(
-                value =>
-                {
-                    paused = suspension;
-                    state = State.SuspendedAtYield;
-                    busy = false;
-                    Settle(GeneratorValue.Result(value, false));
-                    Serve();
-                },
+            awaited.Subscribe(
+                value => { Yield(suspension, value); Serve(); },
                 reason => { suspension.Resume(ResumeKind.Throw, reason); Step(); });
+        }
+
+        private void Yield(Suspension suspension, IValue value)
+        {
+            paused = suspension;
+            state = State.SuspendedAtYield;
+            busy = false;
+            Settle(GeneratorValue.Result(value, false));
         }
 
         /// <summary>The body has returned <paramref name="value"/>, which is awaited before it's given as <c>{value, done: true}</c>.</summary>
         private void Complete(IValue value)
         {
+            if (realm is not null)
+            {
+                busy = false;
+                Settle(GeneratorValue.Result(value, true));
+                Serve();
+                return;
+            }
             PromiseValue.From(value).Subscribe(
                 result => { busy = false; Settle(GeneratorValue.Result(result, true)); Serve(); },
                 reason => { busy = false; SettleRejected(reason); Serve(); });

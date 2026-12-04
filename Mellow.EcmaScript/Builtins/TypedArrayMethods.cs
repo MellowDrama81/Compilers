@@ -139,9 +139,9 @@ namespace Mellow.EcmaScript.Builtins
             Method("join", (array, args) => new StringValue(Join(array, Arguments.Text(args, 0, ",")))),
             Method("toString", (array, args) => new StringValue(Join(array, ","))),
             Method("toLocaleString", (array, args) => new StringValue(Join(array, ","))),
-            Method("values", (array, args) => new IteratorValue(array.Iterate())),
-            Method("keys", (array, args) => new IteratorValue(Enumerable.Range(0, array.Length).Select(index => (IValue)new IntegerValue(index)))),
-            Method("entries", (array, args) => new IteratorValue(array.Iterate().Select((item, index) => (IValue)new ListValue(new[] { new IntegerValue(index), item })))),
+            Method("values", (array, args) => new IteratorValue(array.Iterate(), IteratorKind.Array)),
+            Method("keys", (array, args) => new IteratorValue(Enumerable.Range(0, array.Length).Select(index => (IValue)new IntegerValue(index)), IteratorKind.Array)),
+            Method("entries", (array, args) => new IteratorValue(array.Iterate().Select((item, index) => (IValue)new ListValue(new[] { new IntegerValue(index), item })), IteratorKind.Array)),
         }.ToDictionary(method => method.Name);
 
         public static IValue Get(string name) => methods.TryGetValue(name, out NativeFunction? method) ? method : UndefinedValue.Instance;

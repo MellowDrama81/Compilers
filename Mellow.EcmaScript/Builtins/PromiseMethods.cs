@@ -2,6 +2,8 @@
 
 namespace Mellow.EcmaScript.Builtins
 {
+    using Mellow.EcmaScript.Runtime;
+
     /// <summary>
     /// <c>new Promise((resolve, reject) => ...)</c>, and <c>Promise.resolve</c>, <c>reject</c>, <c>all</c>,
     /// <c>allSettled</c>, <c>race</c> and <c>any</c>, as in JavaScript. Unlike the older built-ins, <c>Promise</c> needs
@@ -11,19 +13,32 @@ namespace Mellow.EcmaScript.Builtins
     {
         public static PromiseConstructor Instance { get; } = new PromiseConstructor();
 
-        private PromiseConstructor()
-            : base("Promise", (thisValue, args) => throw new ScriptException(new ErrorValue("TypeError", "Promise constructor cannot be invoked without 'new'")), Members())
+        private readonly Realm? realm;
+
+        internal PromiseConstructor(Realm? realm = null)
+            : base("Promise", (thisValue, args) => throw new ScriptException(new ErrorValue("TypeError", "Promise constructor cannot be invoked without 'new'")),
+                realm is null ? Members() : StandardsMembers(realm))
         {
+            this.realm = realm;
+            FunctionRealm = realm;
             InstanceTest = value => value is PromiseValue;
+            if (realm is null) return;
+            Arity = 1;
+            PrototypeObject = () => realm.PromisePrototype;
+            realm.IntrinsicPromiseConstructor = this;
+            PromiseValue.InitializePrototype(realm, this);
         }
 
         /// <summary>Runs the executor straight away with the new promise's <c>resolve</c> and <c>reject</c>; if it throws, the promise is rejected.</summary>
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
         {
+            using IDisposable? scope = realm?.Enter();
             if (Arguments.Get(arguments, 0) is not IFunction executor)
                 throw new ScriptException(new ErrorValue("TypeError", $"Promise resolver {ValueFormatter.FormatNested(Arguments.Get(arguments, 0))} is not a function"));
 
-            PromiseValue promise = new PromiseValue();
+            IValue? prototype = realm is null ? null : newTarget[new StringValue("prototype")];
+            PromiseValue promise = new PromiseValue(PropertyAccess.IsObject(prototype) ? prototype :
+                realm is null ? null : CallOperations.RealmOf(newTarget).PromisePrototype);
             (NativeFunction resolve, NativeFunction reject) = promise.ResolvingFunctions();
             try
             {
@@ -49,6 +64,126 @@ namespace Mellow.EcmaScript.Builtins
 
         private static KeyValuePair<string, IValue> Member(string name, Func<IReadOnlyList<IValue>, IValue> implementation) =>
             new KeyValuePair<string, IValue>(name, new NativeFunction(name, (thisValue, args) => implementation(args)));
+
+        private enum Combinator { All, AllSettled, Any, Race }
+
+        private static IEnumerable<KeyValuePair<string, IValue>> StandardsMembers(Realm realm)
+        {
+            yield return Make("resolve", 1, (receiver, args) => PromiseCapability.ResolveWith(receiver, Arguments.Get(args, 0)));
+            yield return Make("reject", 1, (receiver, args) =>
+            {
+                PromiseCapability capability = PromiseCapability.Create(receiver);
+                capability.Fail(Arguments.Get(args, 0));
+                return capability.Promise;
+            });
+            yield return Make("all", 1, (receiver, args) => Combine(receiver, Arguments.Get(args, 0), Combinator.All));
+            yield return Make("allSettled", 1, (receiver, args) => Combine(receiver, Arguments.Get(args, 0), Combinator.AllSettled));
+            yield return Make("any", 1, (receiver, args) => Combine(receiver, Arguments.Get(args, 0), Combinator.Any));
+            yield return Make("race", 1, (receiver, args) => Combine(receiver, Arguments.Get(args, 0), Combinator.Race));
+            yield return Make("withResolvers", 0, (receiver, _) =>
+            {
+                PromiseCapability capability = PromiseCapability.Create(receiver);
+                ObjectValue result = Realm.NewObject();
+                result.DefineOwn(new StringValue("promise"), capability.Promise);
+                result.DefineOwn(new StringValue("resolve"), capability.Resolve);
+                result.DefineOwn(new StringValue("reject"), capability.Reject);
+                return result;
+            });
+            yield return Make("try", 1, (receiver, args) =>
+            {
+                PromiseCapability capability = PromiseCapability.Create(receiver);
+                IValue value;
+                try
+                {
+                    if (Arguments.Get(args, 0) is not IFunction callback)
+                        throw EnvironmentRecord.Error("TypeError", "Promise.try requires a callable");
+                    value = callback.Call(UndefinedValue.Instance, args.Skip(1).ToArray());
+                }
+                catch (ScriptException error)
+                {
+                    capability.Fail(error.Value);
+                    return capability.Promise;
+                }
+                capability.Fulfill(value);
+                return capability.Promise;
+            });
+
+            KeyValuePair<string, IValue> Make(string name, int arity, Func<IValue, IReadOnlyList<IValue>, IValue> body) =>
+                new(name, new NativeFunction(name, (receiver, args) =>
+                {
+                    using IDisposable scope = realm.Enter();
+                    return body(receiver, args);
+                }) { Arity = arity, FunctionRealm = realm });
+        }
+
+        private static IValue Combine(IValue constructor, IValue iterable, Combinator mode)
+        {
+            PromiseCapability capability = PromiseCapability.Create(constructor);
+            IteratorRecord? iterator = null;
+            List<IValue> values = [];
+            int remaining = 1;
+            try
+            {
+                if (PropertyAccess.Get(constructor, new StringValue("resolve"), constructor) is not IFunction resolve)
+                    throw EnvironmentRecord.Error("TypeError", "The promise constructor's resolve method is not callable");
+                iterator = IteratorRecord.Open(iterable);
+                while (iterator.TryStep(out IValue item))
+                {
+                    int index = values.Count;
+                    if (mode != Combinator.Race) values.Add(UndefinedValue.Instance);
+                    IValue promise = resolve.Call(constructor, [item]);
+                    if (mode == Combinator.Race)
+                        PromiseCapability.InvokeThen(promise, capability.Resolve, capability.Reject);
+                    else
+                    {
+                        remaining++;
+                        bool settled = false;
+                        IFunction fulfilled = mode == Combinator.Any ? capability.Resolve : Element(fulfilled: true);
+                        IFunction rejected = mode == Combinator.All ? capability.Reject : Element(fulfilled: false);
+                        PromiseCapability.InvokeThen(promise, fulfilled, rejected);
+
+                        NativeFunction Element(bool fulfilled) => new("", (_, args) =>
+                        {
+                            if (settled) return UndefinedValue.Instance;
+                            settled = true;
+                            IValue value = Arguments.Get(args, 0);
+                            values[index] = mode == Combinator.AllSettled ? Outcome(fulfilled, value) : value;
+                            FinishElement();
+                            return UndefinedValue.Instance;
+                        }) { Arity = 1 };
+                    }
+                }
+                if (mode != Combinator.Race) FinishElement();
+            }
+            catch (ScriptException error)
+            {
+                iterator?.CloseAfterThrow();
+                capability.Fail(error.Value);
+            }
+            return capability.Promise;
+
+            void FinishElement()
+            {
+                if (--remaining != 0) return;
+                ListValue list = new(values);
+                if (mode != Combinator.Any)
+                {
+                    capability.Fulfill(list);
+                    return;
+                }
+                ErrorValue aggregate = new("AggregateError", "All promises were rejected");
+                ObjectOperations.Define(aggregate, new StringValue("errors"), new PropertyDescriptor(false, true, list, true));
+                capability.Fail(aggregate);
+            }
+        }
+
+        private static ObjectValue Outcome(bool fulfilled, IValue value)
+        {
+            ObjectValue result = Realm.NewObject();
+            result.DefineOwn(new StringValue("status"), new StringValue(fulfilled ? "fulfilled" : "rejected"));
+            result.DefineOwn(new StringValue(fulfilled ? "value" : "reason"), value);
+            return result;
+        }
 
         /// <summary>The promises for each item of the argument (anything iterable); items that aren't promises count as fulfilled.</summary>
         private static PromiseValue[] Promises(IReadOnlyList<IValue> args, string method) =>

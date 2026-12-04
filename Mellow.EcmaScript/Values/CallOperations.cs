@@ -3,8 +3,27 @@ using Mellow.EcmaScript.Operators;
 
 namespace Mellow.EcmaScript.Values;
 
+internal interface IRealmFunction
+{
+    Realm Realm { get; }
+}
+
+internal readonly record struct FunctionInvocation(IFunction Function, IValue Receiver, IReadOnlyList<IValue> Arguments)
+{
+    public IValue Call() => Function.Call(Receiver, Arguments);
+}
+
 internal static class CallOperations
 {
+    internal static Realm RealmOf(IFunction function) => function switch
+    {
+        IRealmFunction owned => owned.Realm,
+        NativeFunction { FunctionRealm: { } owner } => owner,
+        BoundFunction bound => RealmOf(bound.Target),
+        FunctionProxyValue proxy => RealmOf((IFunction)proxy.Target),
+        _ => Realm.Current,
+    };
+
     public static bool IsConstructor(IValue value) => value switch
     {
         BoundFunction bound => IsConstructor(bound.Target),
@@ -13,7 +32,7 @@ internal static class CallOperations
             function.Kind is FunctionKind.Normal or FunctionKind.Class,
         NativeFunction { Name: "BigInt" or "Symbol" } => false,
         IConstructor => true,
-        NativeFunction native => Globals.IsNativeConstructor(native),
+        NativeFunction native => native.IsRealmConstructor || Globals.IsNativeConstructor(native),
         _ => false,
     };
 
@@ -23,13 +42,18 @@ internal static class CallOperations
     public static IValue Construct(IFunction constructor, IReadOnlyList<IValue> arguments, IFunction newTarget)
     {
         if (constructor is IConstructor constructible) return constructible.Construct(arguments, newTarget);
+        if (constructor is NativeFunction { Name: "Object", IsRealmConstructor: true } && !ReferenceEquals(constructor, newTarget))
+        {
+            IValue prototype = newTarget[new StringValue("prototype")];
+            return new ObjectValue(PropertyAccess.IsObject(prototype) ? prototype : RealmOf(newTarget).ObjectPrototype);
+        }
         if (constructor is NativeFunction { Name: "String" } && Arguments.Get(arguments, 0) is SymbolValue)
             throw new ScriptException(new ErrorValue("TypeError", "Cannot convert a Symbol value to a string"));
         IValue value = constructor.Call(UndefinedValue.Instance, arguments);
         if (constructor is NativeFunction { Name: "Array" } && value is ListValue list)
         {
             IValue prototype = newTarget[new StringValue("prototype")];
-            if (PropertyAccess.IsObject(prototype)) list.ArrayPrototype = prototype;
+            list.ArrayPrototype = PropertyAccess.IsObject(prototype) ? prototype : RealmOf(newTarget).ArrayIntrinsicPrototype;
         }
         if (constructor is NativeFunction { Name: "RegExp" } && value is RegexValue regex)
         {

@@ -68,7 +68,8 @@ namespace Mellow.EcmaScript.Builtins
             Member("defineProperty", args =>
             {
                 IValue target = Object(args, "defineProperty");
-                if (target is not (ProxyValue or ListValue { IsExotic: true }) && ObjectOperations.Store(target) is null) return BooleanValue.False;
+                if (target is not (ProxyValue or ListValue { IsExotic: true } or ModuleNamespaceValue { IsStandard: true }) &&
+                    ObjectOperations.Store(target) is null) return BooleanValue.False;
                 if (Realm.Current.IsStandards)
                     return BooleanValue.From(ObjectOperations.Define(target, Key(args), Arguments.Get(args, 2), throwing: false));
                 try

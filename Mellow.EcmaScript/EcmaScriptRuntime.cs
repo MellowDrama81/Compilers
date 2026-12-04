@@ -26,11 +26,18 @@ public sealed partial class EcmaScriptRuntime
             {
                 "eval" => eval,
                 "Function" => new DynamicFunctionConstructor(this),
-                _ => Globals.Get(name),
+                "Promise" => new PromiseConstructor(realm),
+                "Iterator" => new StandardsIteratorConstructor(realm),
+                "Object" or "Array" => ((NativeFunction)Globals.Get(name)).InRealm(realm),
+                _ => Globals.Get(name) is ErrorConstructor ? realm.ErrorIntrinsic(name) : Globals.Get(name),
             };
             DefineGlobal(name, value, name is not ("NaN" or "Infinity"));
         }
         DefineGlobal("globalThis", GlobalObject, mutable: true);
+        DefineGlobal("AggregateError", realm.ErrorIntrinsic("AggregateError"), mutable: true);
+        realm.ObjectPrototype.DefineOwn(new StringValue("constructor"), GlobalObject[new StringValue("Object")], enumerable: false);
+        realm.IntrinsicArrayConstructor = (IFunction)GlobalObject[new StringValue("Array")];
+        realm.ArrayPrototype.DefineOwn(new StringValue("constructor"), realm.IntrinsicArrayConstructor, enumerable: false);
         DefineGlobal("undefined", UndefinedValue.Instance, mutable: false);
         realm.FunctionPrototype.DefineDataProperty(new StringValue("length"), new IntegerValue(0), false, false, true);
         realm.FunctionPrototype.DefineDataProperty(new StringValue("name"), new StringValue(""), false, false, true);
@@ -72,17 +79,39 @@ public sealed partial class EcmaScriptRuntime
         Execute(Parser.Parse<ScriptRoot>(source, new ParseOptions(sourceName)));
 
     /// <summary>Evaluates a parsed Script, returning its completion value.</summary>
-    public IValue Execute(ScriptRoot script)
+    public IValue Execute(ScriptRoot script) => ExecuteScript(script);
+
+    private IValue ExecuteScript(ScriptRoot script, ModuleGraph? modules = null, string? referrer = null)
+    {
+        using IDisposable scope = realm.Enter();
+        using IDisposable loop = EventLoop.Begin();
+        IValue result = RunScript(script, modules, referrer);
+        EventLoop.Current.RunUntilIdle();
+        return result;
+    }
+
+    internal IValue RunScript(ScriptRoot script, ModuleGraph? modules = null, string? referrer = null)
     {
         ArgumentNullException.ThrowIfNull(script);
         using IDisposable scope = realm.Enter();
-        using IDisposable loop = EventLoop.Begin();
-        Frame frame = GlobalFrame(script.Tree.Text, SyntaxDirectives.UseStrict(script.Statements) is not null);
+        Frame frame = GlobalFrame(script.Tree.Text, SyntaxDirectives.UseStrict(script.Statements) is not null)
+            with { Modules = modules, Referrer = referrer };
         object[] statements = script.Statements.ToArray();
         frame = InstantiateBody(statements, frame);
-        IValue result = ExecuteList(statements, frame).Value ?? UndefinedValue.Instance;
-        EventLoop.Current.RunUntilIdle();
-        return result;
+        return ExecuteList(statements, frame).Value ?? UndefinedValue.Instance;
+    }
+
+    internal IValue EvaluateHostScript(IValue source)
+    {
+        using IDisposable scope = realm.Enter();
+        try
+        {
+            return RunScript(Parser.Parse<ScriptRoot>(source.AsString()));
+        }
+        catch (Exception exception) when (exception is ParseException or EcmaSyntaxException)
+        {
+            throw EnvironmentRecord.Error("SyntaxError", exception.Message);
+        }
     }
 
     private void DefineGlobal(string name, IValue value, bool mutable) =>
@@ -94,7 +123,8 @@ public sealed partial class EcmaScriptRuntime
     private sealed record Frame(EnvironmentRecord Lexical, EnvironmentRecord Variable, string Source, bool Strict,
         IValue ThisValue, IValue NewTarget, IValue? HomeObject, bool InFunction,
         ClassConstruction? Construction = null, bool InFieldInitializer = false,
-        IReadOnlySet<FunctionDeclarationSyntax>? LegacyBlockFunctions = null)
+        IReadOnlySet<FunctionDeclarationSyntax>? LegacyBlockFunctions = null, bool CanTailCall = false,
+        ModuleGraph? Modules = null, string? Referrer = null, ObjectValue? ImportMeta = null, bool AsyncGenerator = false)
     {
         public IValue GetThis() => (Construction?.Receiver ?? ThisValue) is IValue value and not UninitialisedThis
             ? value : throw UninitialisedThis.Error();

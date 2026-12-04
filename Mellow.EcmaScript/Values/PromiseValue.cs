@@ -2,6 +2,8 @@
 
 namespace Mellow.EcmaScript.Values
 {
+    using Mellow.EcmaScript.Operators;
+
     /// <summary>
     /// A promise, as in JavaScript: a value that may not be ready yet. It starts pending, and is later fulfilled with a
     /// value or rejected with a reason, once. <c>then</c>, <c>catch</c> and <c>finally</c> register callbacks, which run
@@ -21,7 +23,67 @@ namespace Mellow.EcmaScript.Values
 
         private State state = State.Pending;
         private IValue result = UndefinedValue.Instance;
-        private List<(Action<IValue> Fulfilled, Action<IValue> Rejected)>? reactions = new();
+        private sealed record Reaction(Action<IValue> Fulfilled, Action<IValue> Rejected, Realm? Realm);
+        private List<Reaction>? reactions = new();
+        private readonly Realm? realm;
+
+        public PromiseValue() : this(null) { }
+
+        internal PromiseValue(IValue? prototype)
+        {
+            if (!Realm.Current.IsStandards) return;
+            realm = Realm.Current;
+            OwnPropertyStore = new ObjectValue(prototype ?? realm.PromisePrototype);
+        }
+
+        internal ObjectValue? OwnPropertyStore { get; }
+
+        internal static void InitializePrototype(Realm realm, IFunction constructor)
+        {
+            ObjectValue prototype = realm.PromisePrototype;
+            prototype.DefineDataProperty(new StringValue("constructor"), constructor, true, false, true);
+            prototype.DefineDataProperty(new StringValue("then"), StandardMethod("then", 2, realm, (receiver, args) =>
+                receiver is PromiseValue promise ? promise.ThenStandard(constructor, Arguments.Get(args, 0), Arguments.Get(args, 1))
+                    : throw new ScriptException(new ErrorValue("TypeError", "The value is not a promise"))), true, false, true);
+            prototype.DefineDataProperty(new StringValue("catch"), StandardMethod("catch", 1, realm, (receiver, args) =>
+                PromiseCapability.InvokeThen(receiver, UndefinedValue.Instance, Arguments.Get(args, 0))), true, false, true);
+            prototype.DefineDataProperty(new StringValue("finally"), StandardMethod("finally", 1, realm, (receiver, args) =>
+                FinallyStandard(receiver, constructor, Arguments.Get(args, 0))), true, false, true);
+            prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue("Promise"), false, false, true);
+        }
+
+        private static NativeFunction StandardMethod(string name, int arity, Realm realm,
+            Func<IValue, IReadOnlyList<IValue>, IValue> body) => new(name, (receiver, args) =>
+        {
+            using IDisposable scope = realm.Enter();
+            return body(receiver, args);
+        }) { Arity = arity, FunctionRealm = realm };
+
+        private IValue ThenStandard(IFunction fallback, IValue fulfilled, IValue rejected)
+        {
+            PromiseCapability derived = PromiseCapability.Create(PromiseCapability.SpeciesConstructor(this, fallback));
+            Subscribe(value => RunReaction(fulfilled, value, derived.Fulfill, derived.Fail),
+                reason => RunReaction(rejected, reason, derived.Fail, derived.Fail, derived.Fulfill));
+            return derived.Promise;
+        }
+
+        private static IValue FinallyStandard(IValue receiver, IFunction fallback, IValue callback)
+        {
+            if (!PropertyAccess.IsObject(receiver))
+                throw new ScriptException(new ErrorValue("TypeError", "Promise.prototype.finally requires an object"));
+            IValue constructor = PromiseCapability.SpeciesConstructor(receiver, fallback);
+            if (callback is not IFunction function) return PromiseCapability.InvokeThen(receiver, callback, callback);
+            NativeFunction fulfilled = new("", (_, args) => After(Arguments.Get(args, 0), false)) { Arity = 1 };
+            NativeFunction rejected = new("", (_, args) => After(Arguments.Get(args, 0), true)) { Arity = 1 };
+            return PromiseCapability.InvokeThen(receiver, fulfilled, rejected);
+
+            IValue After(IValue value, bool throwing)
+            {
+                IValue next = PromiseCapability.ResolveWith(constructor, function.Call(UndefinedValue.Instance, []));
+                NativeFunction restore = new("", (_, _) => throwing ? throw new ScriptException(value) : value);
+                return PromiseCapability.InvokeThen(next, restore);
+            }
+        }
 
         /// <summary>Set once resolve or reject has been called, even if the promise is still following another.</summary>
         private bool resolved;
@@ -39,6 +101,8 @@ namespace Mellow.EcmaScript.Values
         /// <summary>A promise for <paramref name="value"/>: the value itself if it's a promise, or one fulfilled with it.</summary>
         public static PromiseValue From(IValue value)
         {
+            if (Realm.Current.IntrinsicPromiseConstructor is IFunction constructor)
+                return (PromiseValue)PromiseCapability.ResolveWith(constructor, value);
             if (value is PromiseValue promise) return promise;
             PromiseValue created = new PromiseValue();
             created.Resolve(value);
@@ -67,18 +131,18 @@ namespace Mellow.EcmaScript.Values
                 return;
             }
 
-            if (value is PromiseValue other)
+            if (realm is null && value is PromiseValue other)
             {
                 EventLoop.Current.Enqueue(() => other.Subscribe(v => Settle(State.Fulfilled, v), r => Settle(State.Rejected, r)));
                 return;
             }
 
-            if (value is ObjectValue or FunctionValue)
+            if (realm is not null ? PropertyAccess.IsObject(value) : value is ObjectValue or FunctionValue)
             {
                 IValue then;
                 try
                 {
-                    then = value[new StringValue("then")];
+                    then = PropertyAccess.Get(value, new StringValue("then"), value);
                 }
                 catch (Exception exception)
                 {
@@ -88,7 +152,7 @@ namespace Mellow.EcmaScript.Values
 
                 if (then is IFunction thenFunction)
                 {
-                    EventLoop.Current.Enqueue(() =>
+                    Enqueue(() =>
                     {
                         (NativeFunction resolve, NativeFunction reject) = Follower();
                         try
@@ -99,7 +163,7 @@ namespace Mellow.EcmaScript.Values
                         {
                             reject.Call(UndefinedValue.Instance, new[] { ScriptException.ToValue(exception) });
                         }
-                    });
+                    }, realm);
                     return;
                 }
             }
@@ -119,28 +183,38 @@ namespace Mellow.EcmaScript.Values
         /// first call of either counts.
         /// </summary>
         internal (NativeFunction Resolve, NativeFunction Reject) ResolvingFunctions() =>
-            (new NativeFunction("resolve", (thisValue, args) => { Resolve(Arguments.Get(args, 0)); return UndefinedValue.Instance; }),
-             new NativeFunction("reject", (thisValue, args) => { Reject(Arguments.Get(args, 0)); return UndefinedValue.Instance; }));
+            (new NativeFunction(realm is null ? "resolve" : "", (thisValue, args) =>
+             {
+                 using IDisposable? scope = realm?.Enter();
+                 Resolve(Arguments.Get(args, 0));
+                 return UndefinedValue.Instance;
+             }) { Arity = 1, FunctionRealm = realm },
+             new NativeFunction(realm is null ? "reject" : "", (thisValue, args) =>
+             {
+                 using IDisposable? scope = realm?.Enter();
+                 Reject(Arguments.Get(args, 0));
+                 return UndefinedValue.Instance;
+             }) { Arity = 1, FunctionRealm = realm });
 
         /// <summary>Functions that settle this promise directly, for a thenable it's following to call.</summary>
         private (NativeFunction Resolve, NativeFunction Reject) Follower()
         {
             bool called = false;
-            return (new NativeFunction("resolve", (thisValue, args) =>
+            return (new NativeFunction(realm is null ? "resolve" : "", (thisValue, args) =>
                     {
                         if (called) return UndefinedValue.Instance;
                         called = true;
                         resolved = false;
                         Resolve(Arguments.Get(args, 0));
                         return UndefinedValue.Instance;
-                    }),
-                    new NativeFunction("reject", (thisValue, args) =>
+                    }) { Arity = 1, FunctionRealm = realm },
+                    new NativeFunction(realm is null ? "reject" : "", (thisValue, args) =>
                     {
                         if (called) return UndefinedValue.Instance;
                         called = true;
                         Settle(State.Rejected, Arguments.Get(args, 0));
                         return UndefinedValue.Instance;
-                    }));
+                    }) { Arity = 1, FunctionRealm = realm });
         }
 
         private void Settle(State outcome, IValue value)
@@ -148,10 +222,9 @@ namespace Mellow.EcmaScript.Values
             if (state != State.Pending) return;
             state = outcome;
             result = value;
-            List<(Action<IValue> Fulfilled, Action<IValue> Rejected)> waiting = reactions!;
+            List<Reaction> waiting = reactions!;
             reactions = null;
-            foreach ((Action<IValue> fulfilled, Action<IValue> rejected) in waiting)
-                Schedule(fulfilled, rejected);
+            foreach (Reaction reaction in waiting) Schedule(reaction);
             if (outcome == State.Rejected && !handled) EventLoop.Current.TrackRejection(this);
         }
 
@@ -161,21 +234,31 @@ namespace Mellow.EcmaScript.Values
         /// </summary>
         internal void Subscribe(Action<IValue> fulfilled, Action<IValue> rejected)
         {
-            if (!handled)
-            {
-                handled = true;
-                if (state == State.Rejected) EventLoop.Current.ForgetRejection(this);
-            }
-
-            if (state == State.Pending) reactions!.Add((fulfilled, rejected));
-            else Schedule(fulfilled, rejected);
+            MarkHandled();
+            Reaction reaction = new(fulfilled, rejected, Realm.Current.IsStandards ? Realm.Current : null);
+            if (state == State.Pending) reactions!.Add(reaction);
+            else Schedule(reaction);
         }
 
-        private void Schedule(Action<IValue> fulfilled, Action<IValue> rejected)
+        internal void MarkHandled()
+        {
+            if (handled) return;
+            handled = true;
+            if (state == State.Rejected) EventLoop.Current.ForgetRejection(this);
+        }
+
+        private void Schedule(Reaction reaction)
         {
             IValue value = result;
-            EventLoop.Current.Enqueue(state == State.Fulfilled ? () => fulfilled(value) : () => rejected(value));
+            Action<IValue> callback = state == State.Fulfilled ? reaction.Fulfilled : reaction.Rejected;
+            Enqueue(() => callback(value), reaction.Realm);
         }
+
+        private static void Enqueue(Action callback, Realm? realm) => EventLoop.Current.Enqueue(() =>
+        {
+            using IDisposable? scope = realm?.Enter();
+            callback();
+        });
 
         /// <summary><c>promise.then(onFulfilled, onRejected)</c>: a new promise for what the callback returns or throws.</summary>
         public PromiseValue Then(IValue onFulfilled, IValue onRejected)
@@ -189,6 +272,10 @@ namespace Mellow.EcmaScript.Values
 
         /// <summary>Calls <paramref name="callback"/> with <paramref name="value"/>, resolving with its result, or passes the value on if it isn't a function.</summary>
         private void Handle(IValue callback, IValue value, Action<IValue> passOn)
+            => RunReaction(callback, value, passOn, Reject, Resolve);
+
+        private static void RunReaction(IValue callback, IValue value, Action<IValue> passOn, Action<IValue> reject,
+            Action<IValue>? resolve = null)
         {
             if (callback is not IFunction function)
             {
@@ -203,10 +290,10 @@ namespace Mellow.EcmaScript.Values
             }
             catch (Exception exception)
             {
-                Reject(ScriptException.ToValue(exception));
+                reject(ScriptException.ToValue(exception));
                 return;
             }
-            Resolve(returned);
+            (resolve ?? passOn)(returned);
         }
 
         /// <summary>
@@ -239,20 +326,24 @@ namespace Mellow.EcmaScript.Values
 
         public IValue this[IValue key]
         {
-            get => key is StringValue name ? name.Value switch
+            get => OwnPropertyStore is { } store ? store.Get(key, this) : key is StringValue name ? name.Value switch
             {
                 "then" => thenMethod,
                 "catch" => catchMethod,
                 "finally" => finallyMethod,
                 _ => UndefinedValue.Instance,
             } : UndefinedValue.Instance;
-            set => throw new Exception("A promise's properties can't be set");
+            set
+            {
+                if (OwnPropertyStore?.TrySet(key, value, this) != true)
+                    throw new ScriptException(new ErrorValue("TypeError", "A promise's property could not be set"));
+            }
         }
 
         private static NativeFunction Method(string name, Func<PromiseValue, IReadOnlyList<IValue>, IValue> implementation) =>
             new NativeFunction(name, (thisValue, args) => implementation(
                 thisValue as PromiseValue ?? throw new ScriptException(new ErrorValue("TypeError", $"{name} called on something that isn't a promise")),
-                args));
+                args)) { Arity = name == "then" ? 2 : 1 };
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
 

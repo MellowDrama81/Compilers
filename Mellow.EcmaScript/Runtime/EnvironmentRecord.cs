@@ -37,7 +37,7 @@ internal class EnvironmentRecord(EnvironmentRecord? outer)
 
     public void Initialize(string name, IValue value) => bindings[name].Value = value;
 
-    public virtual IValue Get(string name) => bindings[name].Value ?? throw Uninitialized(name);
+    public virtual IValue Get(string name, bool strict = false) => bindings[name].Value ?? throw Uninitialized(name);
 
     public virtual void Set(string name, IValue value, bool strict)
     {
@@ -86,7 +86,13 @@ internal class ObjectEnvironment(EnvironmentRecord? outer, IValue target, bool w
         return !PropertyAccess.IsObject(unscopables) || !unscopables[key].AsBool();
     }
 
-    public override IValue Get(string name) => target[new StringValue(name)];
+    public override IValue Get(string name, bool strict = false)
+    {
+        StringValue key = new(name);
+        if (Operations.In(key, target)) return PropertyAccess.Get(target, key, target);
+        if (strict) throw new UndeclaredException(name);
+        return UndefinedValue.Instance;
+    }
 
     public override void Set(string name, IValue value, bool strict)
     {
@@ -101,11 +107,11 @@ internal class ObjectEnvironment(EnvironmentRecord? outer, IValue target, bool w
 internal sealed class GlobalEnvironment(ObjectValue global) : EnvironmentRecord(null)
 {
     private readonly ObjectEnvironment objects = new(null, global);
-    private readonly HashSet<string> varNames = new(StringComparer.Ordinal);
 
     public override bool HasBinding(string name) => HasOwnBinding(name) || objects.HasBinding(name);
 
-    public override IValue Get(string name) => HasOwnBinding(name) ? base.Get(name) : objects.Get(name);
+    public override IValue Get(string name, bool strict = false) =>
+        HasOwnBinding(name) ? base.Get(name, strict) : objects.Get(name, strict);
 
     public override void Set(string name, IValue value, bool strict)
     {
@@ -118,7 +124,7 @@ internal sealed class GlobalEnvironment(ObjectValue global) : EnvironmentRecord(
     public void ValidateLexical(string name)
     {
         StringValue key = new(name);
-        if (HasOwnBinding(name) || varNames.Contains(name) || global.HasOwn(key) && !global.IsConfigurable(key))
+        if (HasOwnBinding(name) || global.HasOwn(key) && !global.IsConfigurable(key))
             throw Error("SyntaxError", $"Conflicting global declaration '{name}'");
     }
 
@@ -138,7 +144,6 @@ internal sealed class GlobalEnvironment(ObjectValue global) : EnvironmentRecord(
         StringValue key = new(name);
         if (!global.HasOwn(key))
             global.DefineDataProperty(key, initialValue, writable: true, enumerable: true, configurable: deletable);
-        varNames.Add(name);
     }
 
     public void CreateFunction(string name, IFunction function, bool deletable)
@@ -148,13 +153,10 @@ internal sealed class GlobalEnvironment(ObjectValue global) : EnvironmentRecord(
             global.DefineDataProperty(key, function, writable: true, enumerable: true, configurable: deletable);
         else
             global.TrySet(key, function, global);
-        varNames.Add(name);
     }
 
     public bool DeleteVar(string name)
     {
-        if (!global.TryDelete(new StringValue(name))) return false;
-        varNames.Remove(name);
-        return true;
+        return global.TryDelete(new StringValue(name));
     }
 }

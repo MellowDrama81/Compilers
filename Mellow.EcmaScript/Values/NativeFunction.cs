@@ -18,15 +18,44 @@ namespace Mellow.EcmaScript.Values
 
         public string Name { get; }
         internal int Arity { get; init; }
+        internal Realm? FunctionRealm { get; init; }
+        internal bool IsRealmConstructor { get; init; }
+
+        internal NativeFunction InRealm(Realm realm)
+        {
+            return new NativeFunction(Name, Invoke,
+                members?.Select(entry => new KeyValuePair<string, IValue>(entry.Key,
+                    entry.Value.GetType() == typeof(NativeFunction) ? ((NativeFunction)entry.Value).InRealm(realm) : entry.Value)))
+            {
+                Arity = Arity,
+                FunctionRealm = realm,
+                IsRealmConstructor = Builtins.Globals.IsNativeConstructor(this),
+                InstanceTest = InstanceTest,
+                PrototypeObject = PrototypeObject is null ? null : GetPrototype,
+            };
+
+            IValue Invoke(IValue receiver, IReadOnlyList<IValue> args)
+            {
+                using IDisposable scope = realm.Enter();
+                return implementation(receiver, args);
+            }
+
+            IValue GetPrototype()
+            {
+                using IDisposable scope = realm.Enter();
+                return PrototypeObject!();
+            }
+        }
 
         internal ObjectValue CreateProperties(Realm realm)
         {
-            ObjectValue result = new(realm.FunctionPrototype);
+            ObjectValue result = new(this is Builtins.ErrorConstructor && FunctionRealm is not null && Name != "Error"
+                ? realm.ErrorIntrinsic("Error") : realm.FunctionPrototype);
             result.DefineDataProperty(new StringValue("length"), new IntegerValue(Arity), false, false, true);
             result.DefineDataProperty(new StringValue("name"), new StringValue(Name), false, false, true);
             if (PrototypeObject is not null)
                 result.DefineDataProperty(new StringValue("prototype"), PrototypeObject(), false, false, false);
-            if (Name == "Array" && PrototypeObject is not null)
+            if (Name is "Array" or "Promise" && PrototypeObject is not null)
                 result.DefineAccessor(SymbolValue.Species, arraySpecies, null, enumerable: false);
             if (members is not null)
                 foreach ((string name, IValue value) in members)

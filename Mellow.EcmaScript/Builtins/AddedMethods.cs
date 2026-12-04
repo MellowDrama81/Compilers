@@ -113,20 +113,32 @@ namespace Mellow.EcmaScript.Builtins
             Method("toLocaleString", (list, args) => ((IFunction)Get("join")).Call(list, Array.Empty<IValue>())),
 
             // Iterators over the indexes, the items, and [index, item] pairs.
-            Method("keys", (list, args) => new IteratorValue(Enumerable.Range(0, list.Items.Count).Select(i => (IValue)new IntegerValue(i)))),
-            new NativeFunction("values", (receiver, _) => new IteratorValue(ArrayValues(Conversions.ToObject(receiver)))),
-            Method("entries", (list, args) => new IteratorValue(list.Iterate().Select((item, i) => (IValue)new ListValue(new[] { new IntegerValue(i), item })))),
+            ArrayMethod("keys", 0, (list, _) => new IteratorValue(Enumerable.Range(0, list.Items.Count).Select(i => (IValue)new IntegerValue(i))),
+                (receiver, _) => new IteratorValue(ArrayItems(receiver, ArrayIteration.Keys), IteratorKind.Array)),
+            new NativeFunction("values", (receiver, _) => new IteratorValue(ArrayItems(Conversions.ToObject(receiver), ArrayIteration.Values), IteratorKind.Array)),
+            ArrayMethod("entries", 0, (list, _) => new IteratorValue(list.Iterate().Select((item, i) => (IValue)new ListValue(new[] { new IntegerValue(i), item }))),
+                (receiver, _) => new IteratorValue(ArrayItems(receiver, ArrayIteration.Entries), IteratorKind.Array)),
         };
 
-        private static IEnumerable<IValue> ArrayValues(IValue receiver)
+        private enum ArrayIteration { Keys, Values, Entries }
+
+        private static IEnumerable<IValue> ArrayItems(IValue receiver, ArrayIteration mode)
         {
-            if (receiver is ListValue list)
+            if (mode == ArrayIteration.Values && receiver is ListValue list && !Realm.Current.IsStandards)
             {
                 foreach (IValue item in list.Iterate()) yield return item;
                 yield break;
             }
-            for (int index = 0; index < receiver[new StringValue("length")].AsLong(); index++)
-                yield return receiver[new StringValue(index.ToString(CultureInfo.InvariantCulture))];
+            for (long index = 0; index < ReadLength(receiver); index++)
+            {
+                IValue key = new IntegerValue(index);
+                if (mode == ArrayIteration.Keys) yield return key;
+                else
+                {
+                    IValue value = Read(receiver, ElementKey(index));
+                    yield return mode == ArrayIteration.Entries ? new ListValue([key, value]) : value;
+                }
+            }
         }
 
         private static void Flatten(IEnumerable<IValue> items, double depth, List<IValue> result)

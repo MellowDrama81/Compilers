@@ -120,20 +120,42 @@ namespace Mellow.EcmaScript
     /// </summary>
     public sealed class ModuleNamespaceValue : IValue
     {
-        private readonly ModuleRecord module;
+        private readonly SortedDictionary<string, Func<IValue>> exports;
 
-        internal ModuleNamespaceValue(ModuleRecord module)
+        internal ModuleNamespaceValue(ModuleRecord module) : this(module.Exports, standards: false) { }
+
+        internal ModuleNamespaceValue(SortedDictionary<string, Func<IValue>> exports, bool standards)
         {
-            this.module = module;
+            this.exports = exports;
+            IsStandard = standards;
         }
 
+        internal bool IsStandard { get; }
+        internal IEnumerable<IValue> Keys => exports.Keys.Select(name => (IValue)new StringValue(name));
+        internal bool Has(IValue key) => key is StringValue name && exports.ContainsKey(name.Value) ||
+            IsStandard && ReferenceEquals(key, SymbolValue.ToStringTag);
+
         internal IEnumerable<KeyValuePair<IValue, IValue>> OwnProperties =>
-            module.Exports.ToArray().Select(export => new KeyValuePair<IValue, IValue>(new StringValue(export.Key), export.Value()));
+            exports.ToArray().Select(export => new KeyValuePair<IValue, IValue>(new StringValue(export.Key), export.Value()));
 
         public IValue this[IValue key]
         {
-            get => key is StringValue name && module.Exports.TryGetValue(name.Value, out Func<IValue>? read) ? read() : UndefinedValue.Instance;
+            get => key is StringValue name && exports.TryGetValue(name.Value, out Func<IValue>? read) ? read() :
+                IsStandard && ReferenceEquals(key, SymbolValue.ToStringTag) ? new StringValue("Module") : UndefinedValue.Instance;
             set => throw new ScriptException(new ErrorValue("TypeError", $"Cannot assign to read only property '{ValueFormatter.FormatKey(key)}' of a module namespace"));
+        }
+
+        internal PropertyDescriptor? GetOwnDescriptor(IValue key) =>
+            !Has(key) ? null : key is SymbolValue ? new(false, false, this[key], false) : new(true, false, this[key], true);
+
+        internal bool TryDefine(IValue key, PropertyDescriptor descriptor)
+        {
+            PropertyDescriptor? current = GetOwnDescriptor(key);
+            return current is { } property && !descriptor.IsAccessor &&
+                (descriptor.Configurable is null or false) &&
+                (descriptor.Enumerable is null || descriptor.Enumerable == property.Enumerable) &&
+                (descriptor.Writable is null || descriptor.Writable == property.Writable) &&
+                (descriptor.Value is null || Operators.Operations.SameValue(descriptor.Value, property.Value!));
         }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);

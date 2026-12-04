@@ -10,43 +10,59 @@ namespace Mellow.EcmaScript.Builtins
     /// </summary>
     internal sealed class ErrorConstructor : NativeFunction, IConstructor
     {
-        public ErrorConstructor(string name) : this(name, new ObjectValue(UndefinedValue.Instance)) { }
+        public ErrorConstructor(string name, Realm? realm = null) : this(name, realm, new ObjectValue(UndefinedValue.Instance)) { }
 
-        private ErrorConstructor(string name, ObjectValue prototype)
-            : base(name, (thisValue, args) => Create(name, args))
+        private ErrorConstructor(string name, Realm? realm, ObjectValue prototype)
+            : base(name, (thisValue, args) => CreateInRealm(name, args, realm))
         {
             prototype.DefineOwn(new StringValue("constructor"), this, enumerable: false);
-            PrototypeObject = () => Realm.Current.IsStandards ? Realm.Current.ErrorPrototype(Name) : prototype;
+            FunctionRealm = realm;
+            PrototypeObject = () => realm?.ErrorPrototype(Name) ?? prototype;
             InstanceTest = value => value is ErrorValue error && (name == "Error" || error.Type == name);
-            Arity = 1;
+            Arity = name == "AggregateError" ? 2 : 1;
         }
 
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
         {
+            using IDisposable? scope = FunctionRealm?.Enter();
             ErrorValue error = Create(Name, arguments);
             if (!ReferenceEquals(newTarget, this))
             {
                 if (Realm.Current.IsStandards)
                 {
                     IValue prototype = newTarget[new StringValue("prototype")];
-                    if (PropertyAccess.IsObject(prototype)) error.OwnPropertyStore.Prototype = prototype;
+                    error.OwnPropertyStore.Prototype = PropertyAccess.IsObject(prototype)
+                        ? prototype : CallOperations.RealmOf(newTarget).ErrorPrototype(Name);
                 }
                 else error.Prototype = FunctionValue.PrototypeFor(newTarget);
             }
             return error;
         }
 
+        private static IValue CreateInRealm(string name, IReadOnlyList<IValue> args, Realm? realm)
+        {
+            using IDisposable? scope = realm?.Enter();
+            return Create(name, args);
+        }
+
         private static ErrorValue Create(string name, IReadOnlyList<IValue> args)
         {
-            IValue message = Arguments.Get(args, 0);
+            int offset = name == "AggregateError" ? 1 : 0;
+            IValue message = Arguments.Get(args, offset);
             string? text = message is UndefinedValue ? null : message.AsString();
-            IValue options = Arguments.Get(args, 1);
+            IValue options = Arguments.Get(args, offset + 1);
             StringValue key = new("cause");
             bool hasCause = Realm.Current.IsStandards ? PropertyAccess.IsObject(options) && Operations.In(key, options)
                 : options is ObjectValue obj && obj.HasOwn(key);
             IValue? cause = hasCause ? PropertyAccess.Get(options, key, options) : null;
             if (!Realm.Current.IsStandards && cause is UndefinedValue) cause = null;
-            return new ErrorValue(name, text, cause);
+            ErrorValue error = new(name, text, cause);
+            if (offset != 0)
+            {
+                ListValue errors = new(Iteration.Values(Arguments.Get(args, 0), "AggregateError errors"));
+                ObjectOperations.Define(error, new StringValue("errors"), new PropertyDescriptor(false, true, errors, true));
+            }
+            return error;
         }
     }
 }

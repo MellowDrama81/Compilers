@@ -393,7 +393,7 @@ namespace Mellow.EcmaScript.Builtins
             prototype.DefineAccessor(SymbolValue.ToStringTag, new NativeFunction("get [Symbol.toStringTag]", (receiver, _) =>
                 receiver is TypedArrayValue array ? new StringValue(BinaryData.Name(array.Kind)) : UndefinedValue.Instance),
                 null, enumerable: false);
-            prototype.DefineOwn(SymbolValue.Iterator, Iteration.IteratorMethod, enumerable: false);
+            prototype.DefineOwn(SymbolValue.Iterator, TypedArrayMethods.Get("values"), enumerable: false);
 
             void AddGetter(string name, Func<TypedArrayValue, IValue> read) =>
                 prototype.DefineAccessor(new StringValue(name), new NativeFunction($"get {name}", (receiver, _) =>

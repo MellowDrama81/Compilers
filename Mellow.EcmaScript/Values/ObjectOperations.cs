@@ -18,6 +18,8 @@ namespace Mellow.EcmaScript.Values
             Builtins.BoundFunction bound => bound.OwnPropertyStore,
             GeneratorValue generator => generator.OwnPropertyStore,
             AsyncGeneratorValue generator => generator.OwnPropertyStore,
+            PromiseValue promise => promise.OwnPropertyStore,
+            IteratorValue iterator => iterator.OwnPropertyStore,
             NativeFunction native when Realm.Current.IsStandards => Realm.Current.NativeProperties(native),
             NamespaceValue ns when Realm.Current.IsStandards => Realm.Current.NamespaceProperties(ns),
             DateValue date when Realm.Current.IsStandards => date.OwnPropertyStore,
@@ -30,6 +32,7 @@ namespace Mellow.EcmaScript.Values
         public static bool Set(IValue value, IValue key, IValue item, IValue receiver)
         {
             if (value is ProxyValue proxy) return proxy.Set(key, item, receiver);
+            if (value is ModuleNamespaceValue { IsStandard: true }) return false;
             if (value is ListValue { IsExotic: true } list) return list.TrySet(key, item, receiver);
             if (value is Builtins.TypedArrayValue { IsExotic: true } typed) return typed.TrySet(key, item, receiver);
             if (Store(value) is ObjectValue store) return store.TrySet(key, item, receiver);
@@ -39,6 +42,7 @@ namespace Mellow.EcmaScript.Values
         }
 
         public static bool Delete(IValue value, IValue key) =>
+            value is ModuleNamespaceValue { IsStandard: true } module ? !module.Has(key) :
             value is ListValue { IsExotic: true } list ? list.TryDelete(key) :
             value is Builtins.TypedArrayValue { IsExotic: true } typed ? typed.TryDelete(key) :
             Store(value) is ObjectValue store ? store.TryDelete(key) : Operations.Delete(value, PropertyAccess.IndexedKey(value, key));
@@ -71,6 +75,7 @@ namespace Mellow.EcmaScript.Values
         internal static PropertyDescriptor? GetOwnDescriptor(IValue value, IValue key) => value switch
         {
             ProxyValue proxy => proxy.GetOwnPropertyDescriptor(key),
+            ModuleNamespaceValue { IsStandard: true } module => module.GetOwnDescriptor(key),
             ListValue list => list.GetOwnDescriptor(key),
             Builtins.TypedArrayValue { IsExotic: true } typed => typed.GetOwnDescriptor(key),
             _ => Store(value)?.GetOwnDescriptor(key),
@@ -107,6 +112,7 @@ namespace Mellow.EcmaScript.Values
             bool defined = value switch
             {
                 ListValue { IsExotic: true } list => list.TryDefine(key, descriptor),
+                ModuleNamespaceValue { IsStandard: true } module => module.TryDefine(key, descriptor),
                 Builtins.TypedArrayValue { IsExotic: true } typed => typed.TryDefine(key, descriptor),
                 _ => Store(value)?.TryDefineProperty(key, descriptor) ??
                     throw new ScriptException(new ErrorValue("TypeError", "Object.defineProperty called on non-object")),
@@ -123,6 +129,8 @@ namespace Mellow.EcmaScript.Values
         public static bool SetPrototype(IValue value, IValue prototype, bool throwing)
         {
             if (value is ProxyValue proxy) return proxy.SetPrototype(prototype);
+            if (value is ModuleNamespaceValue { IsStandard: true })
+                return CanSetPrototype(value, NullValue.Instance, prototype, throwing);
             if (value is ListValue { IsExotic: true } list)
             {
                 if (!CanSetPrototype(list, list.ArrayPrototype, prototype, throwing)) return false;
@@ -152,6 +160,7 @@ namespace Mellow.EcmaScript.Values
         public static bool IsExtensible(IValue value) => value switch
         {
             ProxyValue proxy => proxy.IsExtensible(),
+            ModuleNamespaceValue { IsStandard: true } => false,
             ListValue list => list.Integrity == ListIntegrity.None,
             _ => Store(value)?.IsExtensible ?? PropertyAccess.IsObject(value),
         };

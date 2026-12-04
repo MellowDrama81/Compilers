@@ -71,6 +71,10 @@ public sealed partial class EcmaScriptRuntime
                 return Reference.Property(owner, MemberKey(member.Name, member.Key, frame), frame.Strict);
             case InvocationSyntax invocation:
                 return Invoke(invocation, frame);
+            case ImportCallSyntax import:
+                return ImportModule(import, frame);
+            case ImportMetaSyntax:
+                return frame.ImportMeta!;
             case NewSyntax construct:
                 IValue constructor = Evaluate(construct.Callee, frame);
                 IReadOnlyList<IValue> arguments = EvaluateArguments(construct.Arguments, frame);
@@ -104,6 +108,8 @@ public sealed partial class EcmaScriptRuntime
                 return ReadObject(obj, frame);
             case TemplateSyntax template:
                 return ReadTemplate(template.Parts, frame);
+            case TaggedTemplateSyntax tagged:
+                return InvokeTag(tagged, frame);
             default:
                 throw Unsupported(expression);
         }
@@ -221,10 +227,11 @@ public sealed partial class EcmaScriptRuntime
         _ => throw new InvalidOperationException($"Unknown binary operator '{operation}'."),
     };
 
-    private IValue EvaluateUnary(UnarySyntax unary, Frame frame)
+    private IValue EvaluateUnary(UnarySyntax unary, Frame frame) =>
+        ApplyUnary(unary.Operator.Value!, EvaluateReference(unary.Argument, frame));
+
+    private static IValue ApplyUnary(string operation, object target)
     {
-        object target = EvaluateReference(unary.Argument, frame);
-        string operation = unary.Operator.Value!;
         if (operation == "delete") return BooleanValue.From(target is not Reference reference || reference.Delete());
         if (operation == "typeof" && target is Reference { IsUnresolvable: true }) return new StringValue("undefined");
         IValue value = GetValue(target);
@@ -241,9 +248,11 @@ public sealed partial class EcmaScriptRuntime
         };
     }
 
-    private IValue EvaluateUpdate(UpdateSyntax update, Frame frame)
+    private IValue EvaluateUpdate(UpdateSyntax update, Frame frame) =>
+        ApplyUpdate(update, RequireReference(update.Argument, frame));
+
+    private static IValue ApplyUpdate(UpdateSyntax update, Reference reference)
     {
-        Reference reference = RequireReference(update.Argument, frame);
         IValue previous = Operations.ToNumeric(reference.Get());
         IValue one = previous is BigIntValue ? new BigIntValue(BigInteger.One) : new IntegerValue(1);
         IValue value = update.Operator.Value == "++" ? Operations.Add(previous, one) : Operations.Subtract(previous, one);
@@ -275,23 +284,33 @@ public sealed partial class EcmaScriptRuntime
             IValue key = PropertyKey(property.Name!, frame);
             if (property.Method is ObjectMethodSyntax method)
             {
-                IFunction function = CreateFunction(method.Parameters, method.Body, frame, NameForKey(key), homeObject: result,
-                    method: true, namePrefix: method.Accessor?.Value, sourceText: frame.Source[method.Start..method.Body.End],
-                    flavor: method.Flavor);
-                if (method.Accessor is Token accessor)
-                    result.DefineAccessor(key, accessor.Value == "get" ? function : null, accessor.Value == "set" ? function : null);
-                else
-                    result.DefineOwn(key, function);
+                DefineObjectMethod(result, key, method, frame);
                 continue;
             }
             IValue value = EvaluateNamed(property.Value!, frame, NameForKey(key));
-            if (property.IsDataProperty && property.Name!.Name is not null && key is StringValue { Value: "__proto__" })
-            {
-                if (value is NullValue || PropertyAccess.IsObject(value)) result.Prototype = value;
-            }
-            else result.DefineOwn(key, value);
+            DefineObjectProperty(result, key, property, value);
         }
         return result;
+    }
+
+    private void DefineObjectMethod(ObjectValue target, IValue key, ObjectMethodSyntax method, Frame frame)
+    {
+        IFunction function = CreateFunction(method.Parameters, method.Body, frame, NameForKey(key), homeObject: target,
+            method: true, namePrefix: method.Accessor?.Value, sourceText: frame.Source[method.Start..method.Body.End],
+            flavor: method.Flavor);
+        if (method.Accessor is Token accessor)
+            target.DefineAccessor(key, accessor.Value == "get" ? function : null, accessor.Value == "set" ? function : null);
+        else
+            target.DefineOwn(key, function);
+    }
+
+    private static void DefineObjectProperty(ObjectValue target, IValue key, ObjectPropertySyntax property, IValue value)
+    {
+        if (property.IsDataProperty && property.Name!.Name is not null && key is StringValue { Value: "__proto__" })
+        {
+            if (value is NullValue || PropertyAccess.IsObject(value)) target.Prototype = value;
+        }
+        else target.DefineOwn(key, value);
     }
 
     private IValue PropertyKey(PropertyNameSyntax name, Frame frame) => name.Name is not Token token
@@ -321,66 +340,39 @@ public sealed partial class EcmaScriptRuntime
         return new StringValue(text.ToString());
     }
 
-    private void Bind(IExpressionSyntax pattern, IValue value, Frame frame, EnvironmentRecord? environment)
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TemplatePartsSyntax, ListValue> templateObjects = new();
+
+    private object InvokeTag(TaggedTemplateSyntax tagged, Frame frame, bool tail = false)
     {
-        if (pattern is AssignmentSyntax { Operator.Value: "=" } assignment)
-        {
-            if (value is UndefinedValue) value = Evaluate(assignment.Right, frame);
-            Bind(assignment.Left, value, frame, environment);
-        }
-        else if (pattern is ObjectSyntax obj)
-        {
-            if (Operations.IsNullish(value)) throw EnvironmentRecord.Error("TypeError", "Cannot destructure null or undefined");
-            HashSet<IValue> keys = [];
-            foreach (ObjectPropertySyntax property in obj.Properties)
-            {
-                if (property.Spread is not null)
-                {
-                    ObjectValue rest = Realm.NewObject();
-                    CopyProperties(rest, value, keys);
-                    Bind(property.Value!, rest, frame, environment);
-                    continue;
-                }
-                IValue key = PropertyKey(property.Name!, frame);
-                keys.Add(key);
-                IValue item = PropertyAccess.Get(value, key, value);
-                if (property.InitializedName is IdentifierSyntax name)
-                    Bind(name, item is UndefinedValue ? Evaluate(property.Value!, frame) : item, frame, environment);
-                else Bind(property.Value!, item, frame, environment);
-            }
-        }
-        else if (pattern is ArraySyntax array)
-        {
-            using IEnumerator<IValue> iterator = Iteration.Values(value, "destructuring", "destructuring").GetEnumerator();
-            bool finished = false;
-            IValue Next()
-            {
-                if (!finished && iterator.MoveNext()) return iterator.Current;
-                finished = true;
-                return UndefinedValue.Instance;
-            }
-            foreach (ArrayElementSyntax element in array.Elements)
-            {
-                if (element.Argument is { Spread: not null } rest)
-                {
-                    List<IValue> remaining = [];
-                    for (IValue item = Next(); !finished; item = Next()) remaining.Add(item);
-                    Bind(rest.Value, new ListValue(remaining), frame, environment);
-                }
-                else
-                {
-                    IValue item = Next();
-                    if (element.Argument is ArgumentSyntax argument) Bind(argument.Value, item, frame, environment);
-                }
-            }
-        }
-        else if (environment is not null && pattern is IdentifierSyntax name)
-            environment.Initialize(name.Token.Value!, value);
-        else
-            RequireReference(pattern, frame).Set(value);
+        object tag = EvaluateReference(tagged.Tag, frame);
+        IValue value = GetValue(tag);
+        IValue receiver = (tag as Reference)?.ThisValue ?? UndefinedValue.Instance;
+        TemplatePartsSyntax template = tagged.Template;
+        List<IValue> arguments = [templateObjects.GetValue(template, parts => CreateTemplateObject(parts, frame.Source))];
+        if (template.Substitution is not null) arguments.Add(Evaluate(template.Substitution, frame));
+        for (TemplateRest? rest = template.Rest; rest?.Substitution is not null; rest = rest.Rest)
+            arguments.Add(Evaluate(rest.Substitution, frame));
+        return InvokeCallable(value, receiver, arguments, tail);
     }
 
-    private Reference RequireReference(IExpressionSyntax expression, Frame frame) =>
-        EvaluateReference(expression, frame) as Reference ??
+    private static ListValue CreateTemplateObject(TemplatePartsSyntax template, string source)
+    {
+        Token[] parts = template.Tokens().ToArray();
+        ListValue strings = new(parts.Select(part => part.Value is string text ? (IValue)new StringValue(text) : UndefinedValue.Instance));
+        ListValue raw = new(parts.Select(part =>
+        {
+            int delimiterLength = part.Kind is TokenKind.TemplateHead or TokenKind.TemplateMiddle ? 2 : 1;
+            return (IValue)new StringValue(source[(part.Start + 1)..(part.End - delimiterLength)]
+                .Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
+        }));
+        ObjectOperations.SetIntegrityLevel(raw, ListIntegrity.Frozen);
+        ObjectOperations.Define(strings, new StringValue("raw"), new PropertyDescriptor(false, false, raw, false));
+        ObjectOperations.SetIntegrityLevel(strings, ListIntegrity.Frozen);
+        return strings;
+    }
+
+    private Reference RequireReference(IExpressionSyntax expression, Frame frame) => RequireReference(EvaluateReference(expression, frame));
+
+    private static Reference RequireReference(object target) => target as Reference ??
         throw EnvironmentRecord.Error("ReferenceError", "Invalid assignment target");
 }
