@@ -306,15 +306,28 @@ namespace Mellow.EcmaScript.Builtins
             {
                 lock (source.Buffer.SyncRoot)
                 {
-                    byte[] data = source.Buffer.Data;
-                    if (snapshot) Array.Copy(data, from, data, to, bytes);
-                    else for (int index = 0; index < bytes; index++) data[to + index] = data[from + index];
+                    if (source.Buffer.SharedMemory is SharedBufferMemory shared)
+                    {
+                        int step = snapshot && from < to ? -1 : 1;
+                        int first = step == 1 ? 0 : bytes - 1;
+                        for (int index = first; index >= 0 && index < bytes; index += step)
+                        {
+                            ulong value = shared.ReadBits(from + index, 1);
+                            shared.UpdateBits(to + index, 1, _ => value);
+                        }
+                    }
+                    else
+                    {
+                        byte[] data = source.Buffer.Data;
+                        if (snapshot) Array.Copy(data, from, data, to, bytes);
+                        else for (int index = 0; index < bytes; index++) data[to + index] = data[from + index];
+                    }
                 }
                 return;
             }
             byte[] copy;
-            lock (source.Buffer.SyncRoot) copy = source.Buffer.Data.AsSpan(from, bytes).ToArray();
-            lock (target.Buffer.SyncRoot) copy.CopyTo(target.Buffer.Data, to);
+            lock (source.Buffer.SyncRoot) copy = source.Buffer.ReadBytes(from, bytes);
+            lock (target.Buffer.SyncRoot) target.Buffer.WriteBytes(to, copy);
         }
 
         private static IValue Call(IFunction callback, IValue thisArg, IValue item, int index, TypedArrayValue array) =>

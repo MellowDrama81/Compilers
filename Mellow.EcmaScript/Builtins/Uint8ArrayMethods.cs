@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Mellow.EcmaScript.Operators;
 using Mellow.EcmaScript.Values;
 
@@ -5,6 +6,10 @@ namespace Mellow.EcmaScript.Builtins;
 
 internal static class Uint8ArrayMethods
 {
+    private static ReadOnlySpan<byte> Bytes(TypedArrayValue array) =>
+        array.Buffer.IsShared ? array.Buffer.ReadBytes(array.ViewOffset, array.Length) :
+            array.Buffer.Data.AsSpan(array.ViewOffset, array.Length);
+
     private const string base64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     private const string base64Url = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -39,7 +44,7 @@ internal static class Uint8ArrayMethods
             lock (array.Buffer.SyncRoot)
             {
                 array.Validate();
-                return new StringValue(Convert.ToHexStringLower(array.Buffer.Data.AsSpan(array.ViewOffset, array.Length)));
+                return new StringValue(Convert.ToHexStringLower(Bytes(array)));
             }
         });
         Add(prototype, "toBase64", 0, (receiver, args) =>
@@ -52,7 +57,7 @@ internal static class Uint8ArrayMethods
             lock (array.Buffer.SyncRoot)
             {
                 array.Validate();
-                encoded = Convert.ToBase64String(array.Buffer.Data.AsSpan(array.ViewOffset, array.Length));
+                encoded = Convert.ToBase64String(Bytes(array));
             }
             if (omitPadding) encoded = encoded.TrimEnd('=');
             if (alphabet == base64Url) encoded = encoded.Replace('+', '-').Replace('/', '_');
@@ -110,7 +115,7 @@ internal static class Uint8ArrayMethods
 
     private static ObjectValue Store(TypedArrayValue array, Decoded decoded)
     {
-        lock (array.Buffer.SyncRoot) decoded.Bytes.CopyTo(array.Buffer.Data, array.ViewOffset);
+        lock (array.Buffer.SyncRoot) array.Buffer.WriteBytes(array.ViewOffset, CollectionsMarshal.AsSpan(decoded.Bytes));
         decoded.CheckError();
         ObjectValue result = Realm.NewObject();
         result.DefineOwn(new StringValue("read"), new IntegerValue(decoded.Read));

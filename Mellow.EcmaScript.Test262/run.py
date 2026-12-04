@@ -30,7 +30,7 @@ HOST_ISSUES = {
     "IsHTMLDDA": "T262-05",
     "AbstractModuleSource": "T262-06",
 }
-# These feature tags describe proposals outside the published 17th edition.
+# These feature tags describe draft behavior beyond the target published editions.
 AFTER_EDITION = frozenset("""
     Intl.Era-monthcode canonical-tz ShadowRealm Temporal decorators explicit-resource-management
     source-phase-imports source-phase-imports-module-source import-defer export-defer
@@ -75,6 +75,8 @@ def exclusions(suite, file, source, flags, features, includes, negative, standar
     proposals = sorted(AFTER_EDITION.intersection(features))
     if proposals:
         return "scope-post-edition", ", ".join(proposals)
+    if standards_runtime and "caller" in features and "noStrict" in flags and negative is None:
+        return "scope-optional-caller", "The profile does not provide the optional sloppy function caller extension"
     if not standards_runtime and negative and negative["phase"] == "resolution":
         return "T262-07", "Module resolution is currently interleaved with evaluation"
     if not standards_runtime and {"CanBlockIsTrue", "CanBlockIsFalse"}.intersection(flags):

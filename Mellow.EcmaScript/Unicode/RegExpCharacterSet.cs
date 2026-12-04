@@ -7,13 +7,18 @@ internal sealed class RegExpCharacterSet
 {
     private static readonly Lazy<int[][]> legacyFoldingGroups = new(() => Enumerable.Range(0, 65536)
         .GroupBy(CanonicalizeLegacy).Where(group => group.Count() > 1).Select(group => group.ToArray()).ToArray());
+    private static readonly Lazy<Dictionary<int, int[]>> unicodeFoldingGroups = new(() =>
+        RegExpUnicodeData.FoldingGroups.SelectMany(group => group.Select(member => (member, group)))
+            .ToDictionary(entry => entry.member, entry => entry.group));
 
     private readonly (int Start, int End)[] ranges;
     private readonly HashSet<string> strings;
+    private readonly bool foldedStrings;
     internal bool CanMatchEmpty => strings.Contains("");
     internal bool HasStrings => strings.Count != 0;
 
-    internal RegExpCharacterSet(IEnumerable<(int Start, int End)> ranges, IEnumerable<string>? strings = null)
+    internal RegExpCharacterSet(IEnumerable<(int Start, int End)> ranges, IEnumerable<string>? strings = null,
+        bool foldedStrings = false)
     {
         List<(int Start, int End)> merged = [];
         foreach ((int start, int end) in ranges.OrderBy(range => range.Start))
@@ -24,12 +29,14 @@ internal sealed class RegExpCharacterSet
         }
         this.ranges = merged.ToArray();
         this.strings = strings is null ? new(StringComparer.Ordinal) : new(strings, StringComparer.Ordinal);
+        this.foldedStrings = foldedStrings;
     }
 
     internal static RegExpCharacterSet Empty { get; } = new([]);
     internal static RegExpCharacterSet Range(int start, int end) => new([(start, end)]);
 
-    internal RegExpCharacterSet Union(RegExpCharacterSet other) => new(ranges.Concat(other.ranges), strings.Concat(other.strings));
+    internal RegExpCharacterSet Union(RegExpCharacterSet other) =>
+        new(ranges.Concat(other.ranges), strings.Concat(other.strings), foldedStrings || other.foldedStrings);
 
     internal RegExpCharacterSet Intersect(RegExpCharacterSet other)
     {
@@ -44,11 +51,11 @@ internal sealed class RegExpCharacterSet
             if (end < otherEnd) left++;
             else right++;
         }
-        return new RegExpCharacterSet(overlap, strings.Intersect(other.strings));
+        return new RegExpCharacterSet(overlap, strings.Intersect(other.strings), foldedStrings);
     }
 
     internal RegExpCharacterSet Subtract(RegExpCharacterSet other, int maximum) => new(
-        Intersect(other.Complement(maximum)).ranges, strings.Except(other.strings));
+        Intersect(other.Complement(maximum)).ranges, strings.Except(other.strings), foldedStrings);
 
     internal RegExpCharacterSet Complement(int maximum)
     {
@@ -68,7 +75,13 @@ internal sealed class RegExpCharacterSet
         IEnumerable<int[]> groups = unicode ? RegExpUnicodeData.FoldingGroups : legacyFoldingGroups.Value;
         IEnumerable<(int, int)> additions = groups.Where(group => group.Any(Contains))
             .SelectMany(group => group.Select(member => (member, member)));
-        return new RegExpCharacterSet(ranges.Concat(additions), strings);
+        if (!unicode || strings.Count == 0)
+            return new RegExpCharacterSet(ranges.Concat(additions), strings);
+        // Canonicalize before set operations, then emit each character's whole
+        // equivalence class without enumerating every casing of a long string.
+        IEnumerable<string> canonicalStrings = strings.Select(text => string.Concat(CodePoints(text).Select(code =>
+            CodePointText(unicodeFoldingGroups.Value.TryGetValue(code, out int[]? group) ? group[0] : code))));
+        return new RegExpCharacterSet(ranges.Concat(additions), canonicalStrings, foldedStrings: true);
     }
 
     internal bool Contains(int value)
@@ -96,7 +109,8 @@ internal sealed class RegExpCharacterSet
     {
         List<string> alternatives = [];
         alternatives.AddRange(strings.Where(text => text.Length != 0)
-            .OrderByDescending(CodePointCount).ThenBy(text => text, StringComparer.Ordinal).Select(LiteralText));
+            .OrderByDescending(text => CodePoints(text).Count()).ThenBy(text => text, StringComparer.Ordinal)
+            .Select(StringPattern));
         if (!unicode) AppendClass(0, 0xFFFF);
         else
         {
@@ -108,6 +122,15 @@ internal sealed class RegExpCharacterSet
         }
         if (strings.Contains("")) alternatives.Add("");
         return alternatives.Count == 0 ? "(?!)" : "(?-i:" + string.Join('|', alternatives) + ")";
+
+        string StringPattern(string text) => string.Concat(CodePoints(text).Select(code =>
+        {
+            if (foldedStrings && unicodeFoldingGroups.Value.TryGetValue(code, out int[]? group))
+                return new RegExpCharacterSet(group.Select(member => (member, member))).Pattern(unicode);
+            if (code is >= 0xD800 and <= 0xDFFF)
+                return Range(code, code).Pattern(unicode);
+            return LiteralText(CodePointText(code));
+        }));
 
         void AppendClass(int firstLow, int firstHigh, int secondLow = 1, int secondHigh = 0)
         {
@@ -157,12 +180,20 @@ internal sealed class RegExpCharacterSet
     private static string LiteralText(string text) => string.Concat(text.Select(character =>
         @"\u" + ((int)character).ToString("X4", CultureInfo.InvariantCulture)));
 
-    private static int CodePointCount(string text)
+    private static string CodePointText(int code) =>
+        code <= 0xFFFF ? ((char)code).ToString() : char.ConvertFromUtf32(code);
+
+    private static IEnumerable<int> CodePoints(string text)
     {
-        int count = 0;
-        for (int i = 0; i < text.Length; i++, count++)
-            if (char.IsSurrogatePair(text, i)) i++;
-        return count;
+        for (int index = 0; index < text.Length; index++)
+        {
+            if (!char.IsSurrogatePair(text, index)) yield return text[index];
+            else
+            {
+                yield return char.ConvertToUtf32(text, index);
+                index++;
+            }
+        }
     }
 
     private static string Class(int start, int end)

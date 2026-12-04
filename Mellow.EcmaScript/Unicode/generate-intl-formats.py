@@ -131,7 +131,13 @@ def read_locale(root):
                         if "type" not in value.attrib:
                             continue
                         key = "date/names/" + name + "/" + element + "/" + context.attrib["type"] + "/" + width.attrib["type"]
-                        add(key + "/" + value.attrib["type"] + "/" + value.get("alt", "standard"), value)
+                        variant = value.get("alt", value.get("yeartype", "standard"))
+                        add(key + "/" + value.attrib["type"] + "/" + variant, value)
+        for context in calendar.findall("./monthPatterns/monthPatternContext"):
+            for width in context.findall("monthPatternWidth"):
+                key = f"date/monthPattern/{name}/{context.attrib['type']}/{width.attrib['type']}"
+                for pattern in width.findall("monthPattern"):
+                    add(key + "/" + pattern.attrib["type"], pattern)
         for width in calendar.findall("./eras/*"):
             for era in width.findall("era"):
                 add("date/era/" + name + "/" + width.tag + "/" + era.attrib["type"] + "/" + era.get("alt", "standard"), era)
@@ -142,8 +148,11 @@ def build(archive):
     entries = {}
     parents = {}
     metazones = {}
+    japanese_eras = {}
     with ZipFile(archive) as core:
         supplemental = ElementTree.fromstring(core.read("common/supplemental/supplementalData.xml"))
+        for era in supplemental.findall("./calendarData/calendar[@type='japanese']/eras/era"):
+            japanese_eras["date/japaneseEra/" + era.attrib["type"]] = era.attrib["start"]
         for element in supplemental.findall("./parentLocales/parentLocale"):
             if element.get("component") is None:
                 for locale in element.attrib["locales"].split():
@@ -171,6 +180,7 @@ def build(archive):
                     values["date/period/range/" + period] = rule.attrib["from"] + "-" + rule.attrib["before"]
             for locale in rules.attrib["locales"].split():
                 entries.setdefault(locale.replace("_", "-"), {}).update(values)
+    entries.setdefault("root", {}).update(japanese_eras)
     return {"locales": entries, "parents": parents, "metazones": metazones}
 
 

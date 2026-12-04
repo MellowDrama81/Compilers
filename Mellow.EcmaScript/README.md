@@ -6,6 +6,8 @@ A small JavaScript-like scripting language, built with [Mellow.Compilers](../Mel
 
 Mellow.EcmaScript uses .NET and the in-repository Mellow.Compilers project. The [Test262 runner](../Mellow.EcmaScript.Test262/README.md) measures the native parser and interpreter against ECMAScript.
 
+The embedded locale and text data use CLDR 48 and Unicode 17. See the [Unicode data license](Syntax/Unicode-LICENSE.txt). Named time-zone transitions use [IANA tzdb 2026b](https://www.iana.org/time-zones).
+
 Use `EcmaScriptParser.ParseScript`, `ParseModule`, `ParseEval`, or `ParseDynamicFunction` to parse ECMAScript 2026 source. Each method returns syntax trees with locations in the original input. Call `tree.SpanOf(node)` to obtain a node's UTF-16 offset and its line and column. The parsers use the first-party Mellow.Compilers grammar and Unicode 17.0 data. Test262 exercises this grammar through `--constructor-syntax`. `Interpreter.Run` uses the original execution grammar.
 
 Mellow.Compilers runs the tokenizer and the constructor grammar. Mellow.EcmaScript supplies ECMAScript's lexical productions, terminal conditions, syntax classes, and early-error rules.

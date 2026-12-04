@@ -414,7 +414,10 @@ internal sealed class RegExpTranslation(string pattern, string flags)
             while (Current is not ('|' or '}'))
                 points.Add(ClassOperand(mode).CodePoint!.Value);
             if (points.Count == 1) single.Add((points[0], points[0]));
-            else multiple.Add(string.Concat(points.Select(code => code <= 0xFFFF ? ((char)code).ToString() : char.ConvertFromUtf32(code))));
+            else if (!points.Zip(points.Skip(1)).Any(pair =>
+                pair.First is >= 0xD800 and <= 0xDBFF && pair.Second is >= 0xDC00 and <= 0xDFFF))
+                // A high and low surrogate cannot occur as separate adjacent input code points.
+                multiple.Add(string.Concat(points.Select(code => code <= 0xFFFF ? ((char)code).ToString() : char.ConvertFromUtf32(code))));
         }
         while (Consume('|'));
         position++;

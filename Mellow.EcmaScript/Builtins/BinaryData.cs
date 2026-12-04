@@ -37,9 +37,8 @@ namespace Mellow.EcmaScript.Builtins
         internal static ScriptException TypeError(string message) => new ScriptException(new ErrorValue("TypeError", message));
 
         /// <summary>Reads an element's bytes at <paramref name="offset"/> as a value.</summary>
-        internal static IValue Read(TypedArrayKind kind, byte[] data, int offset, bool littleEndian)
+        internal static IValue Read(TypedArrayKind kind, ReadOnlySpan<byte> bytes, bool littleEndian)
         {
-            Span<byte> bytes = data.AsSpan(offset, Size(kind));
             return kind switch
             {
                 TypedArrayKind.Int8 => new IntegerValue((sbyte)bytes[0]),
@@ -102,10 +101,9 @@ namespace Mellow.EcmaScript.Builtins
             };
         }
 
-        /// <summary>Writes a value <see cref="Convert"/> gave at <paramref name="offset"/>.</summary>
-        internal static void Write(byte[] data, int offset, object converted, bool littleEndian)
+        /// <summary>Writes the bytes of a value returned by <see cref="Convert"/>.</summary>
+        internal static void Write(Span<byte> bytes, object converted, bool littleEndian)
         {
-            Span<byte> bytes = data.AsSpan(offset);
             switch (converted)
             {
                 case sbyte b: bytes[0] = unchecked((byte)b); break;
@@ -203,7 +201,7 @@ namespace Mellow.EcmaScript.Builtins
                     {
                         int? requested = Arguments.IsMissing(args, 2) ? null : Index(args[2], "typed array length");
                         buffer.CheckAttached();
-                        int bytes = buffer.Data.Length;
+                        int bytes = buffer.ByteLength;
                         if (requested is int count)
                         {
                             if ((long)offset + (long)count * size > bytes)
@@ -220,14 +218,14 @@ namespace Mellow.EcmaScript.Builtins
                     int length;
                     if (Arguments.IsMissing(args, 2))
                     {
-                        if (buffer.Data.Length % size != 0) throw RangeError($"byte length of {Name(kind)} should be a multiple of {size}");
-                        if (offset > buffer.Data.Length) throw RangeError($"Start offset {offset} is outside the bounds of the buffer");
-                        length = (buffer.Data.Length - offset) / size;
+                        if (buffer.ByteLength % size != 0) throw RangeError($"byte length of {Name(kind)} should be a multiple of {size}");
+                        if (offset > buffer.ByteLength) throw RangeError($"Start offset {offset} is outside the bounds of the buffer");
+                        length = (buffer.ByteLength - offset) / size;
                     }
                     else
                     {
                         length = Index(Arguments.Get(args, 2), "typed array length");
-                        if ((long)offset + (long)length * size > buffer.Data.Length) throw RangeError($"Invalid typed array length: {length}");
+                        if ((long)offset + (long)length * size > buffer.ByteLength) throw RangeError($"Invalid typed array length: {length}");
                     }
                     return new TypedArrayValue(kind, buffer, offset, length);
                 }
@@ -306,9 +304,9 @@ namespace Mellow.EcmaScript.Builtins
         {
             ArrayBufferValue buffer = Arguments.Get(args, 0) as ArrayBufferValue ?? throw TypeError("First argument to DataView constructor must be an ArrayBuffer");
             int offset = Index(Arguments.Get(args, 1), "DataView offset");
-            if (offset > buffer.Data.Length) throw RangeError($"Start offset {offset} is outside the bounds of the buffer");
-            int length = Arguments.IsMissing(args, 2) ? buffer.Data.Length - offset : Index(Arguments.Get(args, 2), "DataView length");
-            if ((long)offset + length > buffer.Data.Length) throw RangeError($"Invalid DataView length {length}");
+            if (offset > buffer.ByteLength) throw RangeError($"Start offset {offset} is outside the bounds of the buffer");
+            int length = Arguments.IsMissing(args, 2) ? buffer.ByteLength - offset : Index(Arguments.Get(args, 2), "DataView length");
+            if ((long)offset + length > buffer.ByteLength) throw RangeError($"Invalid DataView length {length}");
             return new DataViewValue(buffer, offset, length);
         }) { InstanceTest = value => value is DataViewValue };
 
@@ -319,11 +317,15 @@ namespace Mellow.EcmaScript.Builtins
     public sealed class ArrayBufferValue : IValue
     {
         public ArrayBufferValue(byte[] data)
-            : this(data, null, false, Realm.Current.IsStandards ? Realm.Current.BinaryIntrinsics.BufferPrototype : null)
+            : this(data, null, Realm.Current.IsStandards ? Realm.Current.BinaryIntrinsics.BufferPrototype : null)
         { }
 
-        internal ArrayBufferValue(byte[] data, long? maxLength, bool shared, IValue? prototype)
-            : this(new BackingStore(data), maxLength, shared, prototype)
+        internal ArrayBufferValue(byte[] data, long? maxLength, IValue? prototype)
+            : this(new BackingStore { Bytes = data }, maxLength, false, prototype)
+        { }
+
+        internal ArrayBufferValue(SharedBufferMemory data, long? maxLength, IValue prototype)
+            : this(new BackingStore { Shared = data }, maxLength, true, prototype)
         { }
 
         private ArrayBufferValue(BackingStore memory, long? maxLength, bool shared, IValue? prototype)
@@ -334,16 +336,20 @@ namespace Mellow.EcmaScript.Builtins
             if (prototype is not null) OwnPropertyStore = new ObjectValue(prototype);
         }
 
-        internal sealed class BackingStore(byte[] data)
+        internal sealed class BackingStore
         {
-            internal volatile byte[]? Bytes = data;
+            internal volatile byte[]? Bytes;
+            internal SharedBufferMemory? Shared { get; init; }
         }
 
         internal BackingStore Memory { get; }
-        public byte[] Data => Memory.Bytes ?? [];
+        /// <summary>The backing bytes of an ArrayBuffer, or a snapshot of a SharedArrayBuffer.</summary>
+        public byte[] Data => SharedMemory is null ? Memory.Bytes ?? [] : ReadBytes(0, ByteLength);
+        internal SharedBufferMemory? SharedMemory => Memory.Shared;
+        internal int ByteLength => SharedMemory?.ByteLength ?? Memory.Bytes?.Length ?? 0;
         internal long? MaxLength { get; }
         internal bool IsShared { get; }
-        internal bool IsDetached => Memory.Bytes is null;
+        internal bool IsDetached => !IsShared && Memory.Bytes is null;
         internal ObjectValue? OwnPropertyStore { get; }
         internal object SyncRoot => Memory;
 
@@ -370,29 +376,74 @@ namespace Mellow.EcmaScript.Builtins
             lock (SyncRoot)
             {
                 CheckAttached();
-                byte[] current = Data;
-                if (length > MaxLength || IsShared && length < current.Length)
+                int currentLength = ByteLength;
+                if (length > MaxLength || IsShared && length < currentLength)
                     throw BinaryData.RangeError("Invalid new buffer length");
-                if (length == current.Length) return;
+                if (length == currentLength) return;
+                if (SharedMemory is SharedBufferMemory shared)
+                {
+                    StandardsBinaryData.CheckLength(length, MaxLength);
+                    try { shared.Grow((int)length); }
+                    catch (OutOfMemoryException) { throw BinaryData.RangeError("Unable to grow the buffer"); }
+                    return;
+                }
+                byte[] current = Data;
                 byte[] resized = StandardsBinaryData.Allocate(length, MaxLength);
                 Array.Copy(current, resized, Math.Min(resized.Length, current.Length));
                 Memory.Bytes = resized;
             }
         }
 
+        internal IValue ReadElement(TypedArrayKind kind, int offset, bool littleEndian)
+        {
+            int size = BinaryData.Size(kind);
+            if (SharedMemory is not SharedBufferMemory shared)
+                return BinaryData.Read(kind, Data.AsSpan(offset, size), littleEndian);
+            Span<byte> bytes = stackalloc byte[size];
+            shared.CopyTo(offset, bytes);
+            return BinaryData.Read(kind, bytes, littleEndian);
+        }
+
+        internal void WriteElement(TypedArrayKind kind, int offset, object converted, bool littleEndian)
+        {
+            int size = BinaryData.Size(kind);
+            if (SharedMemory is not SharedBufferMemory shared)
+            {
+                BinaryData.Write(Data.AsSpan(offset, size), converted, littleEndian);
+                return;
+            }
+            Span<byte> bytes = stackalloc byte[size];
+            BinaryData.Write(bytes, converted, littleEndian);
+            shared.CopyFrom(offset, bytes);
+        }
+
+        internal byte[] ReadBytes(int offset, int count)
+        {
+            if (SharedMemory is not SharedBufferMemory shared) return Data.AsSpan(offset, count).ToArray();
+            byte[] bytes = new byte[count];
+            shared.CopyTo(offset, bytes);
+            return bytes;
+        }
+
+        internal void WriteBytes(int offset, ReadOnlySpan<byte> bytes)
+        {
+            if (SharedMemory is SharedBufferMemory shared) shared.CopyFrom(offset, bytes);
+            else bytes.CopyTo(Data.AsSpan(offset));
+        }
+
         private static readonly NativeFunction slice = new NativeFunction("slice", (thisValue, args) =>
         {
             ArrayBufferValue buffer = thisValue as ArrayBufferValue ?? throw BinaryData.TypeError("slice called on something that isn't an ArrayBuffer");
-            int start = Arguments.Position(args, 0, buffer.Data.Length, 0);
-            int end = Arguments.Position(args, 1, buffer.Data.Length, buffer.Data.Length);
-            return new ArrayBufferValue(buffer.Data.AsSpan(start, Math.Max(0, end - start)).ToArray());
+            int start = Arguments.Position(args, 0, buffer.ByteLength, 0);
+            int end = Arguments.Position(args, 1, buffer.ByteLength, buffer.ByteLength);
+            return new ArrayBufferValue(buffer.ReadBytes(start, Math.Max(0, end - start)));
         });
 
         public IValue this[IValue key]
         {
             get => OwnPropertyStore is not null ? OwnPropertyStore.Get(key, this) : key switch
             {
-                StringValue { Value: "byteLength" } => new IntegerValue(Data.Length),
+                StringValue { Value: "byteLength" } => new IntegerValue(ByteLength),
                 StringValue { Value: "slice" } => slice,
                 StringValue { Value: "constructor" } => BinaryData.ArrayBufferConstructor,
                 _ when key == SymbolValue.ToStringTag => new StringValue("ArrayBuffer"),
@@ -403,7 +454,7 @@ namespace Mellow.EcmaScript.Builtins
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
 
-        public override string ToString() => $"ArrayBuffer {{ byteLength: {Data.Length} }}";
+        public override string ToString() => $"ArrayBuffer {{ byteLength: {ByteLength} }}";
     }
 
     /// <summary>
@@ -430,11 +481,11 @@ namespace Mellow.EcmaScript.Builtins
         internal ObjectValue? OwnPropertyStore { get; }
         public ArrayBufferValue Buffer { get; }
         public int ByteOffset { get { _ = ByteLength; return byteOffset; } }
-        public int ByteLength => Length(Buffer.Data);
+        public int ByteLength => Length();
 
-        private int Length(byte[] bytes)
+        private int Length()
         {
-            int available = bytes.Length - byteOffset;
+            int available = Buffer.ByteLength - byteOffset;
             if (Buffer.IsDetached || available < 0 || byteLength is int length && length > available)
                 throw BinaryData.TypeError("The DataView is outside the bounds of its buffer");
             return byteLength ?? available;
@@ -453,31 +504,24 @@ namespace Mellow.EcmaScript.Builtins
             int offset = BinaryData.Index(Arguments.Get(args, 0), "offset");
             bool littleEndian = Arguments.Get(args, 1).AsBool();
             lock (view.Buffer.SyncRoot)
-            {
-                byte[] bytes = view.Buffer.Data;
-                return BinaryData.Read(kind, bytes, view.Offset(bytes, offset, kind), littleEndian);
-            }
+                return view.Buffer.ReadElement(kind, view.Offset(offset, kind), littleEndian);
         }) { Arity = 1 };
 
         private static NativeFunction Setter(TypedArrayKind kind) => new NativeFunction("set" + kind, (thisValue, args) =>
         {
             DataViewValue view = This(thisValue, "set" + kind);
             int offset = BinaryData.Index(Arguments.Get(args, 0), "offset");
-            byte[] bytes = view.Buffer.Data;
-            if (view.OwnPropertyStore is null) view.Offset(bytes, offset, kind);
+            if (view.OwnPropertyStore is null) view.Offset(offset, kind);
             object converted = BinaryData.Convert(kind, Arguments.Get(args, 1));
             bool littleEndian = Arguments.Get(args, 2).AsBool();
             lock (view.Buffer.SyncRoot)
-            {
-                bytes = view.Buffer.Data;
-                BinaryData.Write(bytes, view.Offset(bytes, offset, kind), converted, littleEndian);
-            }
+                view.Buffer.WriteElement(kind, view.Offset(offset, kind), converted, littleEndian);
             return UndefinedValue.Instance;
         }) { Arity = 2 };
 
-        private int Offset(byte[] bytes, int offset, TypedArrayKind kind)
+        private int Offset(int offset, TypedArrayKind kind)
         {
-            if ((long)offset + BinaryData.Size(kind) > Length(bytes)) throw BinaryData.RangeError("Offset is outside the bounds of the DataView");
+            if ((long)offset + BinaryData.Size(kind) > Length()) throw BinaryData.RangeError("Offset is outside the bounds of the DataView");
             return byteOffset + offset;
         }
 
@@ -536,13 +580,13 @@ namespace Mellow.EcmaScript.Builtins
         internal int ViewOffset { get; }
         internal int? FixedLength { get; }
         internal bool HasFixedIndices => FixedLength.HasValue && (Buffer.IsShared || Buffer.MaxLength is null);
-        internal bool IsOutOfBounds => LengthIn(Buffer.Data) < 0;
+        internal bool IsOutOfBounds => ViewLength() < 0;
         internal void Validate()
         {
             if (IsOutOfBounds) throw BinaryData.TypeError("The typed array is outside the bounds of its buffer");
         }
         public int ByteOffset => IsOutOfBounds ? 0 : ViewOffset;
-        public int Length => Math.Max(LengthIn(Buffer.Data), 0);
+        public int Length => Math.Max(ViewLength(), 0);
         public int ElementSize => BinaryData.Size(Kind);
 
         internal bool IsExotic => properties is not null || Realm.Current.IsStandards;
@@ -572,9 +616,9 @@ namespace Mellow.EcmaScript.Builtins
                     null, enumerable: false);
         }
 
-        private int LengthIn(byte[] bytes)
+        private int ViewLength()
         {
-            int available = bytes.Length - ViewOffset;
+            int available = Buffer.ByteLength - ViewOffset;
             if (Buffer.IsDetached || available < 0) return -1;
             int count = available / ElementSize;
             return FixedLength is int length ? length <= count ? length : -1 : count;
@@ -584,9 +628,8 @@ namespace Mellow.EcmaScript.Builtins
         {
             lock (Buffer.SyncRoot)
             {
-                byte[] bytes = Buffer.Data;
-                return index >= 0 && index < LengthIn(bytes)
-                    ? BinaryData.Read(Kind, bytes, ViewOffset + index * ElementSize, BitConverter.IsLittleEndian)
+                return index >= 0 && index < ViewLength()
+                    ? Buffer.ReadElement(Kind, ViewOffset + index * ElementSize, BitConverter.IsLittleEndian)
                     : UndefinedValue.Instance;
             }
         }
@@ -601,9 +644,8 @@ namespace Mellow.EcmaScript.Builtins
         {
             lock (Buffer.SyncRoot)
             {
-                byte[] bytes = Buffer.Data;
-                if (index >= 0 && index < LengthIn(bytes))
-                    BinaryData.Write(bytes, ViewOffset + index * ElementSize, converted, BitConverter.IsLittleEndian);
+                if (index >= 0 && index < ViewLength())
+                    Buffer.WriteElement(Kind, ViewOffset + index * ElementSize, converted, BitConverter.IsLittleEndian);
             }
         }
 

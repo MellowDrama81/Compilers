@@ -8,6 +8,13 @@ namespace Mellow.EcmaScript.Builtins;
 internal sealed partial class StandardsIntl
 {
     private static readonly string[] dayCodes = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    private static readonly Lazy<((long Year, int Month, int Day) Start, int Era)[]> japaneseEras = new(() =>
+        IntlFormats.Prefix("root", "date/japaneseEra/").Select(entry =>
+        {
+            string[] date = entry.Value.Split('-');
+            return ((long.Parse(date[0], CultureInfo.InvariantCulture), int.Parse(date[1], CultureInfo.InvariantCulture),
+                int.Parse(date[2], CultureInfo.InvariantCulture)), int.Parse(entry.Key, CultureInfo.InvariantCulture));
+        }).OrderByDescending(entry => entry.Item1).ToArray());
 
     private static string BuildDatePattern(string locale, string calendar, Dictionary<string, string> fields,
         string? dateStyle, string? timeStyle, string cycle, string matcher)
@@ -204,6 +211,8 @@ internal sealed partial class StandardsIntl
 
     private static string? ReadCalendar(string locale, string calendar, string family, string suffix) =>
         IntlFormats.Read(locale, "date/" + family + "/" + calendar + suffix) ??
+        (calendar.StartsWith("islamic-", StringComparison.Ordinal)
+            ? IntlFormats.Read(locale, "date/" + family + "/islamic" + suffix) : null) ??
         (calendar == "gregorian" ? null : IntlFormats.Read(locale, "date/" + family + "/gregorian" + suffix));
 
     private sealed record DateToken(char? Symbol, string Text)
@@ -249,29 +258,67 @@ internal sealed partial class StandardsIntl
         double localTime = time + offset.TotalMilliseconds;
         var date = DateValue.Components(localTime);
         Calendar calendar = ConcreteCalendar(format.Calendar);
-        long year = date.Year <= 0 ? 1 - date.Year : date.Year;
+        long year = date.Year;
         int month = date.Month + 1;
         int day = date.Day;
         int era = date.Year <= 0 ? 0 : 1;
         bool leapMonth = false;
-        if (format.Calendar is not ("gregory" or "iso8601") && localTime is >= -62135596800000d and <= 253402300799999d)
+        if (format.Calendar == "buddhist")
+        {
+            year += 543;
+            era = 0;
+        }
+        else if (format.Calendar == "roc")
+        {
+            year -= 1911;
+            era = year > 0 ? 1 : 0;
+        }
+        else if (format.Calendar is "islamic-civil" or "islamic-tbla" ||
+            format.Calendar.StartsWith("islamic", StringComparison.Ordinal) && !WithinCalendar(calendar, localTime))
+        {
+            (year, month, day) = IslamicTabularDate(localTime, format.Calendar == "islamic-tbla");
+            era = year > 0 ? 0 : 1;
+        }
+        else if (format.Calendar == "hebrew")
+        {
+            (year, month, day, leapMonth) = HebrewDate(localTime);
+            era = 0;
+        }
+        else if (format.Calendar == "japanese")
+        {
+            var localDate = (year, month, day);
+            var selectedEra = japaneseEras.Value.FirstOrDefault(entry => localDate.CompareTo(entry.Start) >= 0);
+            era = selectedEra.Start.Year == 0 ? -1 : selectedEra.Era;
+            if (era >= 0) year -= selectedEra.Start.Year - 1;
+        }
+        else if (format.Calendar == "persian" && !WithinCalendar(calendar, localTime))
+        {
+            (year, month, day) = PersianCycleDate(localTime, calendar);
+            era = 0;
+        }
+        else if (calendar is EastAsianLunisolarCalendar lunar)
+        {
+            if (WithinCalendar(lunar, localTime))
+            {
+                DateTime instant = DateTimeOffset.FromUnixTimeMilliseconds((long)localTime).DateTime;
+                year = lunar.GetYear(instant);
+                month = lunar.GetMonth(instant);
+                day = lunar.GetDayOfMonth(instant);
+                era = lunar.GetEra(instant);
+                int leap = lunar.GetLeapMonth((int)year, era);
+                leapMonth = leap != 0 && month == leap;
+                if (leap != 0 && month >= leap) month--;
+            }
+            else
+                (year, month, day, leapMonth) = EastAsianCalendar.GetDate(localTime, date.Year, format.Calendar == "dangi");
+        }
+        else if (format.Calendar is not ("gregory" or "iso8601") && WithinCalendar(calendar, localTime))
         {
             DateTime instant = DateTimeOffset.FromUnixTimeMilliseconds((long)localTime).DateTime;
-            if (calendar is EastAsianLunisolarCalendar && (instant < calendar.MinSupportedDateTime || instant > calendar.MaxSupportedDateTime))
-                calendar = format.Calendar == "chinese" ? new KoreanLunisolarCalendar() : new ChineseLunisolarCalendar();
-            if (instant >= calendar.MinSupportedDateTime && instant <= calendar.MaxSupportedDateTime)
-            {
-                year = calendar.GetYear(instant);
-                month = calendar.GetMonth(instant);
-                day = calendar.GetDayOfMonth(instant);
-                era = calendar.GetEra(instant);
-                if (calendar is EastAsianLunisolarCalendar lunar)
-                {
-                    int leap = lunar.GetLeapMonth((int)year, era);
-                    leapMonth = leap != 0 && month == leap;
-                    if (leap != 0 && month >= leap) month--;
-                }
-            }
+            year = calendar.GetYear(instant);
+            month = calendar.GetMonth(instant);
+            day = calendar.GetDayOfMonth(instant);
+            era = 0;
         }
         string resource = CalendarResource(format.Calendar);
         List<FormatPart> parts = [];
@@ -284,8 +331,10 @@ internal sealed partial class StandardsIntl
             switch (symbol)
             {
                 case 'y' or 'Y':
-                    value = DigitsFor(width == 2 ? year % 100 : year, width == 2 ? 2 : 1);
-                    if (calendar is EastAsianLunisolarCalendar) field = "relatedYear";
+                    bool related = calendar is EastAsianLunisolarCalendar;
+                    long displayYear = !related && year <= 0 ? 1 - year : year;
+                    value = DigitsFor(width == 2 ? displayYear % 100 : displayYear, width == 2 ? 2 : 1);
+                    if (related) field = "relatedYear";
                     break;
                 case 'u' or 'r':
                     value = DigitsFor(symbol == 'r' && calendar is EastAsianLunisolarCalendar ? year : date.Year, width == 2 ? 2 : 1);
@@ -299,7 +348,7 @@ internal sealed partial class StandardsIntl
                     field = "yearName";
                     break;
                 case 'M' or 'L':
-                    value = width < 3 ? DigitsFor(month, width) : MonthName(symbol, width, month, leapMonth);
+                    value = MonthValue(symbol, width, month, leapMonth);
                     break;
                 case 'd':
                     value = DigitsFor(day, width);
@@ -350,19 +399,37 @@ internal sealed partial class StandardsIntl
         string? DateName(string family, string context, string width, string key) =>
             ReadCalendar(format.BaseLocale, resource, "names", $"/{family}/{context}/{width}/{key}/standard");
 
-        string MonthName(char symbol, int width, int number, bool leap)
+        string MonthValue(char symbol, int width, int number, bool leap)
         {
-            string text = DateName("months", symbol == 'L' ? "stand-alone" : "format", NameWidth(width),
-                number.ToString(CultureInfo.InvariantCulture)) ?? DigitsFor(number, 1);
-            return leap ? "闰" + text : text;
+            string context = symbol == 'L' ? "stand-alone" : "format";
+            string nameWidth = NameWidth(width);
+            string key = number.ToString(CultureInfo.InvariantCulture);
+            string text = width < 3 ? DigitsFor(number, width) :
+                ReadCalendar(format.BaseLocale, resource, "names",
+                    $"/months/{context}/{nameWidth}/{key}/{(format.Calendar == "hebrew" && leap && number == 7 ? "leap" : "standard")}") ??
+                DigitsFor(number, 1);
+            if (!leap || calendar is not EastAsianLunisolarCalendar) return text;
+            string pattern = (width < 3 ? LeapTemplate("numeric", "all") :
+                LeapTemplate(context, nameWidth) ?? LeapTemplate("format", "wide")) ?? "{0}bis";
+            return pattern.Replace("{0}", text, StringComparison.Ordinal);
+
+            string? LeapTemplate(string patternContext, string patternWidth) =>
+                IntlFormats.Read(format.BaseLocale, $"date/monthPattern/{resource}/{patternContext}/{patternWidth}/leap") ??
+                (resource == "dangi" ? IntlFormats.Read(format.BaseLocale,
+                    $"date/monthPattern/chinese/{patternContext}/{patternWidth}/leap") : null);
         }
 
         string EraName(int width)
         {
             string collection = width >= 5 ? "eraNarrow" : width == 4 ? "eraNames" : "eraAbbr";
-            int id = format.Calendar == "japanese" ? era + 231 : era;
-            return ReadCalendar(format.BaseLocale, resource, "era",
-                "/" + collection + "/" + id.ToString(CultureInfo.InvariantCulture) + "/standard") ?? (era == 0 ? "BC" : "AD");
+            int id = format.Calendar == "japanese" && era < 0 ? date.Year > 0 ? 1 : 0 : era;
+            string suffix = "/" + id.ToString(CultureInfo.InvariantCulture) + "/standard";
+            string family = resource == "japanese" && era < 0 ? "gregorian" :
+                resource.StartsWith("islamic-", StringComparison.Ordinal) ? "islamic" : resource;
+            string prefix = "date/era/" + family + "/";
+            return IntlFormats.Read(format.BaseLocale, prefix + collection + suffix) ??
+                IntlFormats.Read(format.BaseLocale, prefix + "eraAbbr" + suffix) ??
+                (era == 0 ? "BC" : "AD");
         }
 
         string DayPeriod(char symbol, int width, int hour, int minute, int second, int milliseconds)
@@ -394,18 +461,96 @@ internal sealed partial class StandardsIntl
 
     private static string NameWidth(int width) => width >= 5 ? "narrow" : width == 4 ? "wide" : "abbreviated";
 
+    private static bool WithinCalendar(Calendar calendar, double time) =>
+        time >= new DateTimeOffset(calendar.MinSupportedDateTime, TimeSpan.Zero).ToUnixTimeMilliseconds() &&
+        time <= new DateTimeOffset(calendar.MaxSupportedDateTime, TimeSpan.Zero).ToUnixTimeMilliseconds();
+
+    private static (long Year, int Month, int Day) IslamicTabularDate(double time, bool astronomicalEpoch)
+    {
+        long epoch = DateValue.DaysFromCivil(622, 7, astronomicalEpoch ? 18 : 19);
+        long days = (long)Math.Floor(time / DateValue.MsPerDay) - epoch;
+        long year = (long)Math.Floor((30 * days + 10646) / 10631.0);
+        int dayOfYear = (int)(days - (354 * (year - 1) + (long)Math.Floor((3 + 11 * year) / 30.0)));
+        int month = 1;
+        while (month < 12)
+        {
+            int monthLength = month % 2 == 1 ? 30 : 29;
+            if (dayOfYear < monthLength) break;
+            dayOfYear -= monthLength;
+            month++;
+        }
+        return (year, month, dayOfYear + 1);
+    }
+
+    private static (long Year, int Month, int Day, bool LeapYear) HebrewDate(double time)
+    {
+        const long epoch = -2092590;
+        long days = (long)Math.Floor(time / DateValue.MsPerDay) - epoch;
+        long year = (long)Math.Floor(days / (235.0 * 765433 / (19 * 25920))) + 1;
+        while (NewYear(year) > days) year--;
+        while (NewYear(year + 1) <= days) year++;
+        long start = NewYear(year);
+        int yearLength = (int)(NewYear(year + 1) - start);
+        bool leap = yearLength >= 383;
+        int day = (int)(days - start);
+        for (int month = 1; month < 13; month++)
+        {
+            int length = month switch
+            {
+                2 => yearLength % 10 == 5 ? 30 : 29,
+                3 => yearLength % 10 == 3 ? 29 : 30,
+                6 => leap ? 30 : 0,
+                1 or 5 or 8 or 10 or 12 => 30,
+                _ => 29,
+            };
+            if (day < length) return (year, month, day + 1, leap);
+            day -= length;
+        }
+        return (year, 13, day + 1, leap);
+
+        // Molad of Tishri and the postponements described in Calendrical Calculations.
+        static long NewYear(long year)
+        {
+            long previous = Candidate(year - 1);
+            long current = Candidate(year);
+            long next = Candidate(year + 1);
+            return current + (next - current == 356 ? 2 : current - previous == 382 ? 1 : 0);
+        }
+
+        static long Candidate(long year)
+        {
+            long months = (long)Math.Floor((235 * year - 234) / 19.0);
+            long day = (long)Math.Floor((12084 + months * 765433) / 25920.0);
+            long weekday = ((day + 1) * 3 % 7 + 7) % 7;
+            return weekday < 3 ? day + 1 : day;
+        }
+    }
+
+    private static (long Year, int Month, int Day) PersianCycleDate(double time, Calendar calendar)
+    {
+        // Extend the year cycle from the nearest date the astronomical calendar
+        // can provide. This keeps adjacent dates continuous across its limit.
+        DateTime boundary = time < 0 ? calendar.MinSupportedDateTime : calendar.MaxSupportedDateTime;
+        long boundaryDay = DateValue.DaysFromCivil(boundary.Year, boundary.Month, boundary.Day);
+        long boundaryInCycle = YearStart(calendar.GetYear(boundary)) + calendar.GetDayOfYear(boundary) - 1;
+        long days = (long)Math.Floor(time / DateValue.MsPerDay) - boundaryDay + boundaryInCycle;
+        long year = (long)Math.Floor(days / (365 + 8 / 33.0)) + 1;
+        if (YearStart(year) > days) year--;
+        else if (YearStart(year + 1) <= days) year++;
+        int dayOfYear = (int)(days - YearStart(year));
+        return dayOfYear < 186 ? (year, dayOfYear / 31 + 1, dayOfYear % 31 + 1) :
+            (year, (dayOfYear - 186) / 30 + 7, (dayOfYear - 186) % 30 + 1);
+
+        static long YearStart(long year) => 365 * (year - 1) + (long)Math.Floor((8 * year + 21) / 33.0);
+    }
+
     private static Calendar ConcreteCalendar(string calendar) => calendar switch
     {
-        "buddhist" => new ThaiBuddhistCalendar(),
         "chinese" => new ChineseLunisolarCalendar(),
         "dangi" => new KoreanLunisolarCalendar(),
-        "hebrew" => new HebrewCalendar(),
-        "islamic" or "islamic-civil" => new HijriCalendar { HijriAdjustment = 0 },
-        "islamic-tbla" => new HijriCalendar { HijriAdjustment = -1 },
+        "islamic" => new HijriCalendar { HijriAdjustment = 0 },
         "islamic-umalqura" => new UmAlQuraCalendar(),
-        "japanese" => new JapaneseCalendar(),
         "persian" => new PersianCalendar(),
-        "roc" => new TaiwanCalendar(),
         _ => new GregorianCalendar(),
     };
 

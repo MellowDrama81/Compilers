@@ -100,4 +100,6 @@ Every temporary exclusion has a local issue ID in the individual and aggregate r
 
 The `canonical-tz` feature tag expects `Intl.DateTimeFormat.resolvedOptions().timeZone` to preserve an input alias. ECMA-402 13th edition specifies the primary identifier, including `UTC` for the UTC aliases. [CreateDateTimeFormat](https://tc39.es/ecma402/2026/#sec-createdatetimeformat)
 
+`scope-optional-caller` identifies the positive, sloppy-mode cases tagged `caller`. The standards runtime uses the required inherited restricted accessors and omits the optional legacy property on individual sloppy functions. The syntax gate still parses these cases, and the runtime still checks the required restrictions. [Restrictions on the caller extension](https://tc39.es/ecma262/2026/multipage/error-handling-and-language-extensions.html#sec-forbidden-extensions)
+
 T262-08 tracks shared helper parse failures or timeouts. These are reported as blocked measurements, with the helper name in each affected row and the preflight details in the summary. Fixing the parser or its performance should allow the runner to evaluate those cases through the upstream helper.

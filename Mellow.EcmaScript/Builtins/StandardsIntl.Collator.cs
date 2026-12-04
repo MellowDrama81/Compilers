@@ -107,8 +107,11 @@ internal sealed partial class StandardsIntl
         {
             return left.Length == 0 ? -1 : 1;
         }
-        if (settings.Numeric && NumericComparison(left, right, settings.CompareInfo, options) is int numeric)
-            return Math.Sign(numeric);
+        if (settings.Numeric)
+        {
+            left = CollationDigits(left);
+            right = CollationDigits(right);
+        }
         if (settings.CaseFirst != "false" && settings.Sensitivity is "case" or "variant" &&
             settings.CompareInfo.Compare(left, right, options | CompareOptions.IgnoreCase) == 0)
         {
@@ -142,35 +145,42 @@ internal sealed partial class StandardsIntl
         return result.ToString();
     }
 
-    private static int? NumericComparison(string left, string right, CompareInfo compare, CompareOptions options)
+    private static string CollationDigits(string value)
     {
-        int index = 0, other = 0;
-        bool sawDigits = false;
-        while (index < left.Length && other < right.Length)
+        StringBuilder? result = null;
+        int copied = 0;
+        for (int index = 0; index < value.Length;)
         {
-            int leftStart = index, rightStart = other;
-            while (index < left.Length && !char.IsDigit(left[index])) index++;
-            while (other < right.Length && !char.IsDigit(right[other])) other++;
-            if (index == left.Length || other == right.Length)
-                return sawDigits ? compare.Compare(left.AsSpan(leftStart), right.AsSpan(rightStart), options) : null;
-            int prefix = compare.Compare(left.AsSpan(leftStart, index - leftStart), right.AsSpan(rightStart, other - rightStart), options);
-            if (prefix != 0) return prefix;
-            leftStart = index;
-            rightStart = other;
-            while (index < left.Length && char.IsDigit(left[index])) index++;
-            while (other < right.Length && char.IsDigit(right[other])) other++;
-            while (leftStart < index && char.GetNumericValue(left[leftStart]) == 0) leftStart++;
-            while (rightStart < other && char.GetNumericValue(right[rightStart]) == 0) rightStart++;
-            int length = (index - leftStart).CompareTo(other - rightStart);
-            if (length != 0) return length;
-            while (leftStart < index)
+            if (CharUnicodeInfo.GetDecimalDigitValue(value, index) < 0)
             {
-                int comparison = char.GetNumericValue(left[leftStart++]).CompareTo(char.GetNumericValue(right[rightStart++]));
-                if (comparison != 0) return comparison;
+                index += Width(index);
+                continue;
             }
-            sawDigits = true;
+
+            result ??= new StringBuilder(value.Length);
+            result.Append(value, copied, index - copied);
+            while (index < value.Length && CharUnicodeInfo.GetDecimalDigitValue(value, index) == 0)
+                index += Width(index);
+            int significant = index;
+            int digits = 0;
+            while (index < value.Length && CharUnicodeInfo.GetDecimalDigitValue(value, index) >= 0)
+            {
+                index += Width(index);
+                digits++;
+            }
+
+            // A length prefix lets the platform compare numeric magnitude at
+            // the same collation level as letters, before case or accents.
+            string length = Math.Max(1, digits).ToString(CultureInfo.InvariantCulture);
+            result.Append('1', length.Length).Append('0').Append(length);
+            if (digits == 0) result.Append('0');
+            for (int position = significant; position < index; position += Width(position))
+                result.Append((char)('0' + CharUnicodeInfo.GetDecimalDigitValue(value, position)));
+            copied = index;
         }
-        return sawDigits ? (left.Length - index).CompareTo(right.Length - other) : null;
+        return result?.Append(value, copied, value.Length - copied).ToString() ?? value;
+
+        int Width(int index) => char.IsSurrogatePair(value, index) ? 2 : 1;
     }
 
     private sealed record Collation(string Locale, CompareInfo CompareInfo, string Usage, string Kind, string Sensitivity,

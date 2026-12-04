@@ -2,7 +2,7 @@
 
 ## Where to resume
 
-Continue **Phase 4 — standard libraries**. The target is ECMAScript 2026, ECMA-262 17th edition, for Script and Module code, with the corresponding ECMA-402 13th edition requirements for `Intl`. Preserve the existing embedding API while adding standards-mode execution. Keep Mellow.EcmaScript free of third-party libraries. Mellow.Compilers owns generic tokenization and parsing, and Mellow.EcmaScript supplies ECMAScript grammar and language semantics. [Test262 scope and runner](Mellow.EcmaScript.Test262/README.md) · [Mellow.Compilers](Mellow.Compilers/README.md)
+Continue **Phase 5 — release and verification**. The target is ECMAScript 2026, ECMA-262 17th edition, for Script and Module code, with the corresponding ECMA-402 13th edition requirements for `Intl`. Preserve the existing embedding API while adding standards-mode execution. Keep Mellow.EcmaScript free of third-party libraries. Mellow.Compilers owns generic tokenization and parsing, and Mellow.EcmaScript supplies ECMAScript grammar and language semantics. [Test262 scope and runner](Mellow.EcmaScript.Test262/README.md) · [Mellow.Compilers](Mellow.Compilers/README.md)
 
 Commit `c22ed27` contains the project rename and the shared parser work. The runtime checkpoint builds on that parser and adds the standards execution path.
 
@@ -14,6 +14,7 @@ Commit `c22ed27` contains the project rename and the shared parser work. The run
 | **1 — Standards parser and early errors** | The full syntax gate classified 102,578 variants. All 83,946 in-scope variants passed, including 8,075 expected parse errors. The other 18,632 were staging or post-edition exclusions. The refactor passed 3,130 unit tests across Mellow.Compilers and Mellow.EcmaScript. A later audit reran the 233 native frontend tests successfully. [Syntax gate](artifacts/test262-shared-grammar/summary.json) · [Frontend tests](Mellow.EcmaScript.Tests/NativeSyntaxTests.cs) |
 | **2 — Runtime foundations** | The standards Script evaluator and compatibility API passed the repository tests. The focused runtime reports below cover the exit gate and account for the remaining module, library and optional extension cases. |
 | **3 — Execution protocols** | All targeted module, Promise, iterator, generator, async and Script host variants within Phase 3 scope passed. The focused runs also identified resizable ArrayBuffer cases for Phase 4. The full syntax gate passed. |
+| **4 — Standard libraries** | All 39,558 applicable variants passed across 99 runtime groups. The inventory covers 996 clause annotations. The latest calendar and collation changes were verified against their full affected groups. [Runtime gate](artifacts/test262-phase4-revised-acceptance/summary.json) · [Clause inventory](artifacts/test262-phase4-revised-acceptance/inventory.json) |
 
 Use `Parser.Parse<ScriptRoot>`, `Parser.Parse<ModuleRoot>`, or `Parser.Parse<EvalRoot>` for syntax trees and source spans. `EcmaScriptParser` also provides these goals and a dynamic-function API that parses parameter and body fragments separately. `EcmaScriptRuntime.Execute(ScriptRoot)` runs standards Script code in a persistent realm. The compatibility API continues through `Interpreter` and `ModuleLoader`. [Root grammars](Mellow.EcmaScript/EcmaRoots.cs) · [Parser API](Mellow.EcmaScript/EcmaScriptParser.cs) · [Standards runtime](Mellow.EcmaScript/EcmaScriptRuntime.cs)
 
@@ -57,7 +58,27 @@ The standards module graph separates loading, linking and evaluation. Imports an
 - Treat RegExp execution, binary data and shared memory, and ECMA-402 as separate workstreams. Verify Unicode matching and flags, ArrayBuffer and typed array semantics, SharedArrayBuffer and Atomics, and locale negotiation and formatting behavior.
 - Track host facilities separately. Node APIs, the DOM, timers, and `structuredClone` are host integrations. Document which optional Annex B behaviors the execution profile supports.
 
-**Exit gate.** Complete the required ECMA-262 and ECMA-402 runtime groups and resolve required-clause gaps. Validate intrinsic behavior, descriptors, defaults, and boundary cases.
+The standards runtime includes the standard collection, JSON, numeric, string, date, RegExp, binary-data, and Intl families. Internationalization data comes from CLDR 48, Unicode 17, and IANA tzdb 2026b. The runtime embeds those data sets and uses .NET functionality where appropriate. Shared buffers use stable pages and overlapping atomic integer accesses operate on the same storage words across growth. The C# `ArrayBufferValue.Data` property exposes a byte snapshot for shared buffers.
+
+The legacy profile includes HTML-style Script comments, sloppy block functions, legacy numeric and string escapes, global `escape` and `unescape`, Object's legacy accessor methods, String HTML wrapper and `substr` methods, Date's legacy year methods and `toGMTString`, and RegExp's legacy syntax, `compile`, and static accessors. Sloppy functions use the required inherited restrictions on `caller` and `arguments`. The standalone host has no `document.all`, and the Test262 agent, realm, GC, and detachment hooks live in the runner. [Annex B](https://tc39.es/ecma262/2026/multipage/additional-ecmascript-features-for-web-browsers.html)
+
+The repository exposes timers, `queueMicrotask`, and `structuredClone` as host helpers. Node and browser APIs are outside the library acceptance scope. Mellow.EcmaScript has a project reference to Mellow.Compilers and no package references.
+
+| Check | Evidence |
+| --- | --- |
+| Built-ins, Intl and Annex B built-ins | All 39,558 applicable variants passed, with no harness blocks. The other 14,637 cases cover 14,598 post-edition variants, 21 optional sloppy `caller` variants, and 18 browser `document.all` variants. The linked calendar and collation reruns cover the subsequent changes and reproduce the gate's outcomes for each affected case. [Runtime gate](artifacts/test262-phase4-revised-acceptance/summary.json) |
+| Binary data and shared memory | 5,598 passed and 128 were outside the profile. This run includes resizable buffers, DataView, typed arrays, Uint8Array encoding, and the focused Function source changes. [Binary data and Atomics](artifacts/test262-phase4-shared-block/summary.json) |
+| RegExp Unicode sets | All 304 variants passed after fixing case folding for strings inside `v` character classes. [Unicode-set rerun](artifacts/test262-phase4-v-sets/summary.json) |
+| Date and DateTimeFormat | 1,536 passed and 164 were outside the profile after the calendar changes. Repository tests cover historic and future dates, local era transitions, Adar and Adar II, leap-month labels, and the Date range limits. [Calendar rerun](artifacts/test262-phase4-calendar-edges/summary.json) |
+| Intl collation and String | All 194 variants passed after the numeric collation fix, including the core `String.prototype.localeCompare` group. A repository regression covers supplementary decimal digits and case ordering when numeric runs compare equal. [Intl collation rerun](artifacts/test262-phase4-collation/summary.json) · [Core localeCompare rerun](artifacts/test262-phase4-localecompare/summary.json) |
+| Full syntax | 83,938 passed and 18,640 were outside the profile. [Syntax gate](artifacts/test262-phase4-syntax-gate/summary.json) |
+| Repository tests | 3,090 interpreter and 159 compiler tests passed. |
+
+A direct audit confirmed all 42 global constructor properties from ECMA-262 §19.3, the other specified global properties, and the constructor and function properties of `Intl`. It checked namespace methods, constants, and tags on `Math`, `JSON`, `Atomics`, `Reflect`, and `Intl`, including their types and descriptor flags. [Global object](https://tc39.es/ecma262/2026/multipage/global-object.html) · [Intl object](https://tc39.es/ecma402/2026/#intl-object)
+
+DateTimeFormat uses Gregorian-derived year arithmetic for Buddhist and ROC dates, calendar arithmetic for Hebrew and the Islamic tabular variants, and CLDR era boundaries for Japanese dates. Chinese and Dangi have an astronomical approximation outside the .NET tables, and the Persian calendar uses a 33-year cycle from the nearest supported boundary. Named zones use the embedded IANA rules. Extreme calendar dates outside modern reference data are approximate. [ECMA-402 calendar conversion](https://tc39.es/ecma402/2026/#sec-tolocaltime)
+
+The Phase 4 exit gate passed. The full runtime run includes 3,790 RegExp and RegExp string iterator variants, the binary-data and Atomics families, and all applicable ECMA-402 groups. Phase 5 owns the full-language runtime gate and CI integration.
 
 ## Phase 5 — Release and verification
 
@@ -82,4 +103,10 @@ For Phase 2 execution checks, run the standards evaluator with `--standards-runt
 
 ```powershell
 python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-phase2-runtime --standards-runtime --select '^test/(language/(global-code|block-scope|identifier-resolution|function-code|arguments-object|eval-code|statements/(let|const|variable|function)|types)|built-ins/(Object|Reflect|Array|Proxy|Function)/)' --sample-per-group 3 --jobs 4
+```
+
+The Phase 4 runtime gate covers the standard-library groups, Annex B built-ins, and ECMA-402. Its timeout accommodates the exhaustive RegExp escape and Unicode cases.
+
+```powershell
+python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-phase4-runtime --standards-runtime --select '^test/(built-ins|annexB/built-ins|intl402)/' --jobs 12 --timeout 250
 ```

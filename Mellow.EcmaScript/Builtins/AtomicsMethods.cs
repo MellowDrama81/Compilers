@@ -1,5 +1,5 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using Mellow.EcmaScript.Operators;
 using Mellow.EcmaScript.Values;
@@ -26,7 +26,12 @@ internal static class AtomicsMethods
         Add("and", 3, args => Modify(args, (left, right) => left & right));
         Add("or", 3, args => Modify(args, (left, right) => left | right));
         Add("xor", 3, args => Modify(args, (left, right) => left ^ right));
-        Add("isLockFree", 1, args => BooleanValue.From(TypedArrayMethods.Integer(Arguments.Get(args, 0)) is 1 or 2 or 4 or 8));
+        Add("isLockFree", 1, args => BooleanValue.From(TypedArrayMethods.Integer(Arguments.Get(args, 0)) switch
+        {
+            4 => true,
+            1 or 2 or 8 => Environment.Is64BitProcess,
+            _ => false,
+        }));
         Add("notify", 3, Notify);
         Add("wait", 4, args => Wait(args, asynchronous: false));
         Add("waitAsync", 4, args => Wait(args, asynchronous: true));
@@ -60,19 +65,20 @@ internal static class AtomicsMethods
         return (array, ByteIndex(array, Arguments.Get(args, 1)));
     }
 
-    private static byte[] Revalidate(TypedArrayValue array, int index)
+    private static void Revalidate(TypedArrayValue array, int index)
     {
         array.Validate();
-        byte[] bytes = array.Buffer.Data;
-        if ((long)index + array.ElementSize > bytes.Length)
+        if ((long)index + array.ElementSize > array.Buffer.ByteLength)
             throw BinaryData.RangeError("The atomic index is outside the buffer");
-        return bytes;
     }
 
     private static IValue Load(IReadOnlyList<IValue> args)
     {
         (TypedArrayValue array, int index) = Access(args);
-        lock (array.Buffer.SyncRoot) return Read(array, Revalidate(array, index), index);
+        Revalidate(array, index);
+        if (array.Buffer.SharedMemory is SharedBufferMemory shared)
+            return Decode(array, shared.ReadBits(index, array.ElementSize));
+        return array.Buffer.ReadElement(array.Kind, index, BitConverter.IsLittleEndian);
     }
 
     private static IValue Store(IReadOnlyList<IValue> args)
@@ -81,59 +87,61 @@ internal static class AtomicsMethods
         IValue value = Arguments.Get(args, 2);
         IValue numeric = BinaryData.IsBigInt(array.Kind) ? new BigIntValue(BinaryData.ToBigInt(value))
             : Operations.FromDouble(TypedArrayMethods.Integer(value) + 0.0);
-        object converted = BinaryData.Convert(array.Kind, numeric);
-        lock (array.Buffer.SyncRoot)
-            BinaryData.Write(Revalidate(array, index), index, converted, BitConverter.IsLittleEndian);
+        ulong bits = Encode(array, numeric);
+        Update(array, index, _ => bits);
         return numeric;
     }
 
     private static IValue CompareExchange(IReadOnlyList<IValue> args)
     {
         (TypedArrayValue array, int index) = Access(args);
-        object expected = BinaryData.Convert(array.Kind, Arguments.Get(args, 2));
-        object replacement = BinaryData.Convert(array.Kind, Arguments.Get(args, 3));
-        lock (array.Buffer.SyncRoot)
-        {
-            byte[] bytes = Revalidate(array, index);
-            IValue previous = Read(array, bytes, index);
-            if (Equals(expected, BinaryData.Convert(array.Kind, previous)))
-                BinaryData.Write(bytes, index, replacement, BitConverter.IsLittleEndian);
-            return previous;
-        }
+        ulong expected = Encode(array, Arguments.Get(args, 2));
+        ulong replacement = Encode(array, Arguments.Get(args, 3));
+        return Decode(array, Update(array, index, previous => previous == expected ? replacement : previous));
     }
 
-    private static IValue Modify(IReadOnlyList<IValue> args, Func<BigInteger, BigInteger, BigInteger> operation)
+    private static IValue Modify(IReadOnlyList<IValue> args, Func<ulong, ulong, ulong> operation)
     {
         (TypedArrayValue array, int index) = Access(args);
-        object converted = BinaryData.Convert(array.Kind, Arguments.Get(args, 2));
-        lock (array.Buffer.SyncRoot)
-        {
-            byte[] bytes = Revalidate(array, index);
-            IValue previous = Read(array, bytes, index);
-            BigInteger result = operation(AsInteger(previous), AsInteger(converted));
-            IValue value = BinaryData.IsBigInt(array.Kind) ? new BigIntValue(result) : new IntegerValue((long)result);
-            BinaryData.Write(bytes, index, BinaryData.Convert(array.Kind, value), BitConverter.IsLittleEndian);
-            return previous;
-        }
+        ulong operand = NativeBits(Encode(array, Arguments.Get(args, 2)), array.ElementSize);
+        ulong previous = Update(array, index, bits =>
+            NativeBits(operation(NativeBits(bits, array.ElementSize), operand), array.ElementSize));
+        return Decode(array, previous);
     }
 
-    private static BigInteger AsInteger(IValue value) => value is BigIntValue big ? big.Value : new BigInteger(value.AsLong());
-
-    private static BigInteger AsInteger(object value) => value switch
+    private static ulong Update(TypedArrayValue array, int index, Func<ulong, ulong> update)
     {
-        sbyte signedByte => signedByte,
-        byte unsignedByte => unsignedByte,
-        short signedShort => signedShort,
-        ushort unsignedShort => unsignedShort,
-        int signedInt => signedInt,
-        uint unsignedInt => unsignedInt,
-        long signedLong => signedLong,
-        ulong unsignedLong => unsignedLong,
-        _ => throw new InvalidOperationException("Expected a converted atomic integer"),
-    };
+        Revalidate(array, index);
+        int size = array.ElementSize;
+        if (array.Buffer.SharedMemory is SharedBufferMemory shared)
+            return shared.UpdateBits(index, size, update);
+        Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+        bytes.Clear();
+        Span<byte> field = array.Buffer.Data.AsSpan(index, size);
+        field.CopyTo(bytes);
+        ulong previous = BinaryPrimitives.ReadUInt64LittleEndian(bytes);
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes, update(previous));
+        bytes[..size].CopyTo(field);
+        return previous;
+    }
 
-    private static IValue Read(TypedArrayValue array, byte[] bytes, int index) =>
-        BinaryData.Read(array.Kind, bytes, index, BitConverter.IsLittleEndian);
+    private static ulong Encode(TypedArrayValue array, IValue value)
+    {
+        Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+        bytes.Clear();
+        BinaryData.Write(bytes, BinaryData.Convert(array.Kind, value), BitConverter.IsLittleEndian);
+        return BinaryPrimitives.ReadUInt64LittleEndian(bytes);
+    }
+
+    private static IValue Decode(TypedArrayValue array, ulong bits)
+    {
+        Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes, bits);
+        return BinaryData.Read(array.Kind, bytes, BitConverter.IsLittleEndian);
+    }
+
+    private static ulong NativeBits(ulong bits, int size) => BitConverter.IsLittleEndian ? bits :
+        BinaryPrimitives.ReverseEndianness(bits) >> ((sizeof(ulong) - size) * 8);
 
     private static IValue Wait(IReadOnlyList<IValue> args, bool asynchronous)
     {
@@ -141,7 +149,7 @@ internal static class AtomicsMethods
         ArrayBufferValue buffer = array.Buffer;
         if (!buffer.IsShared) throw BinaryData.TypeError("Atomics.wait requires shared memory");
         int index = ByteIndex(array, Arguments.Get(args, 1));
-        object expected = BinaryData.Convert(array.Kind, Arguments.Get(args, 2));
+        ulong expected = Encode(array, Arguments.Get(args, 2));
         double timeout = Operations.ToArithmetic(Arguments.Get(args, 3)).AsDouble();
         timeout = double.IsNaN(timeout) ? double.PositiveInfinity : Math.Max(0, timeout);
         EventLoop loop = EventLoop.Current;
@@ -149,7 +157,7 @@ internal static class AtomicsMethods
 
         lock (buffer.SyncRoot)
         {
-            if (!Equals(expected, BinaryData.Convert(array.Kind, Read(array, buffer.Data, index))))
+            if (buffer.SharedMemory!.ReadBits(index, array.ElementSize) != expected)
                 return asynchronous ? WaitResult(false, notEqual) : notEqual;
             if (timeout == 0) return asynchronous ? WaitResult(false, timedOut) : timedOut;
             Dictionary<int, LinkedList<Waiter>> lists = waiters.GetOrCreateValue(buffer.Memory);

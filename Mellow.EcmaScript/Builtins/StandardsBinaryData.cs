@@ -78,18 +78,21 @@ internal sealed class StandardsBinaryData
                 long? maxLength = maximum is UndefinedValue ? null : BinaryData.ToIndex(maximum, "maximum buffer length");
                 if (length > maxLength) throw BinaryData.RangeError("Buffer length exceeds its maximum");
                 IValue resultPrototype = PrototypeFrom(target, binary => shared ? binary.SharedPrototype : binary.BufferPrototype);
-                return new ArrayBufferValue(Allocate(length, maxLength), maxLength, shared, resultPrototype);
+                if (!shared) return new ArrayBufferValue(Allocate(length, maxLength), maxLength, resultPrototype);
+                CheckLength(length, maxLength);
+                try { return new ArrayBufferValue(new SharedBufferMemory((int)length), maxLength, resultPrototype); }
+                catch (OutOfMemoryException) { throw BinaryData.RangeError("Unable to allocate the buffer"); }
             });
 
         void FillBufferPrototype(ObjectValue prototype, NativeFunction constructor, bool shared)
         {
             InitializePrototype(prototype, constructor);
             AddSpecies(constructor);
-            AddGetter(prototype, "byteLength", receiver => new IntegerValue(Buffer(receiver, shared).Data.Length));
+            AddGetter(prototype, "byteLength", receiver => new IntegerValue(Buffer(receiver, shared).ByteLength));
             AddGetter(prototype, "maxByteLength", receiver =>
             {
                 ArrayBufferValue buffer = Buffer(receiver, shared);
-                return new IntegerValue(buffer.IsDetached ? 0 : buffer.MaxLength ?? buffer.Data.Length);
+                return new IntegerValue(buffer.IsDetached ? 0 : buffer.MaxLength ?? buffer.ByteLength);
             });
             AddGetter(prototype, shared ? "growable" : "resizable", receiver =>
                 BooleanValue.From(Buffer(receiver, shared).MaxLength.HasValue));
@@ -143,10 +146,15 @@ internal sealed class StandardsBinaryData
 
     internal static byte[] Allocate(long length, long? maxLength)
     {
-        if (length > maxLength || length > Array.MaxLength || maxLength > Array.MaxLength)
-            throw BinaryData.RangeError("Invalid buffer length");
+        CheckLength(length, maxLength);
         try { return new byte[(int)length]; }
         catch (OutOfMemoryException) { throw BinaryData.RangeError("Unable to allocate the buffer"); }
+    }
+
+    internal static void CheckLength(long length, long? maxLength)
+    {
+        if (length > maxLength || length > Array.MaxLength || maxLength > Array.MaxLength)
+            throw BinaryData.RangeError("Invalid buffer length");
     }
 
     private static ArrayBufferValue Buffer(IValue receiver, bool shared) =>
@@ -166,30 +174,31 @@ internal sealed class StandardsBinaryData
     {
         ArrayBufferValue source = Buffer(receiver, shared);
         source.CheckAttached();
-        int length = source.Data.Length;
+        int length = source.ByteLength;
         int start = Arguments.Position(args, 0, length, 0);
         int end = Arguments.Position(args, 1, length, length);
         int count = Math.Max(end - start, 0);
         IFunction constructor = CallOperations.SpeciesConstructor(source, fallback);
         ArrayBufferValue result = Buffer(CallOperations.Construct(constructor, [new IntegerValue(count)], constructor), shared);
         result.CheckAttached();
-        if (ReferenceEquals(source.Memory, result.Memory) || result.Data.Length < count)
+        if (ReferenceEquals(source.Memory, result.Memory) || result.ByteLength < count)
             throw BinaryData.TypeError("Invalid result from buffer species constructor");
         source.CheckAttached();
-        byte[] bytes = source.Data;
-        if (start < bytes.Length) Array.Copy(bytes, start, result.Data, 0, Math.Min(bytes.Length - start, count));
+        count = Math.Clamp(source.ByteLength - start, 0, count);
+        if (shared) result.WriteBytes(0, source.ReadBytes(start, count));
+        else if (count > 0) Array.Copy(source.Data, start, result.Data, 0, count);
         return result;
     }
 
     private ArrayBufferValue Transfer(IValue receiver, IReadOnlyList<IValue> args, bool preserveResizable)
     {
         ArrayBufferValue source = Buffer(receiver, false);
-        long length = Arguments.IsMissing(args, 0) ? source.Data.Length : BinaryData.ToIndex(args[0], "new buffer length");
+        long length = Arguments.IsMissing(args, 0) ? source.ByteLength : BinaryData.ToIndex(args[0], "new buffer length");
         source.CheckAttached();
         long? maxLength = preserveResizable ? source.MaxLength : null;
         byte[] bytes = Allocate(length, maxLength);
-        Array.Copy(source.Data, bytes, Math.Min(bytes.Length, source.Data.Length));
-        ArrayBufferValue result = new(bytes, maxLength, false, BufferPrototype);
+        Array.Copy(source.Data, bytes, Math.Min(bytes.Length, source.ByteLength));
+        ArrayBufferValue result = new(bytes, maxLength, BufferPrototype);
         source.Detach();
         return result;
     }
@@ -200,7 +209,7 @@ internal sealed class StandardsBinaryData
             throw BinaryData.TypeError("DataView requires an ArrayBuffer or SharedArrayBuffer");
         int offset = BinaryData.Index(Arguments.Get(args, 1), "DataView offset");
         buffer.CheckAttached();
-        int initialLength = buffer.Data.Length;
+        int initialLength = buffer.ByteLength;
         if (offset > initialLength) throw BinaryData.RangeError("DataView offset exceeds the buffer length");
         int? length = Arguments.IsMissing(args, 2)
             ? buffer.MaxLength is null ? initialLength - offset : null
@@ -208,7 +217,7 @@ internal sealed class StandardsBinaryData
         if ((long)offset + length > initialLength) throw BinaryData.RangeError("DataView exceeds the buffer length");
         IValue prototype = PrototypeFrom(target, binary => binary.ViewPrototype);
         buffer.CheckAttached();
-        int currentLength = buffer.Data.Length;
+        int currentLength = buffer.ByteLength;
         if (offset > currentLength || (long)offset + length > currentLength)
             throw BinaryData.RangeError("DataView exceeds the buffer length");
         return new DataViewValue(buffer, offset, length, prototype);

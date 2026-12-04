@@ -123,10 +123,15 @@ namespace Mellow.EcmaScript.Values
             string accessor = Name.StartsWith("get ", StringComparison.Ordinal) || Name.StartsWith("set ", StringComparison.Ordinal)
                 ? Name[..4] : "";
             string name = Name[accessor.Length..];
-            if (name.Length > 0 && (!char.IsAsciiLetter(name[0]) && name[0] is not ('_' or '$') ||
-                name.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('_' or '$'))))
-                name = Builtins.Json.Quote(name);
+            bool wellKnownSymbol = name.StartsWith("[Symbol.", StringComparison.Ordinal) && name.EndsWith(']') &&
+                IsIdentifier(name[8..^1]);
+            if (name.Length > 0 && !wellKnownSymbol && !IsIdentifier(name))
+                name = $"[{Builtins.Json.Quote(name)}]";
             return $"function {accessor}{name}() {{ [native code] }}";
+
+            static bool IsIdentifier(string text) =>
+                text.Length != 0 && (char.IsAsciiLetter(text[0]) || text[0] is '_' or '$') &&
+                text.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '$');
         }
     }
 
