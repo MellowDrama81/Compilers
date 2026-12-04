@@ -19,7 +19,7 @@ def build(directory):
     keys = {}
     types = {}
     values = {}
-    time_zones = {}
+    zone_aliases = {}
     for file in sorted((directory / "common" / "bcp47").glob("*.xml")):
         for key in ElementTree.parse(file).findall(".//key"):
             name = key.attrib["name"]
@@ -31,6 +31,10 @@ def build(directory):
                 code = entry.attrib["name"]
                 preferred = entry.get("preferred", code).lower()
                 alternative_names = entry.get("alias", "").split()
+                if name == "tz" and alternative_names:
+                    primary_zone = entry.get("iana", alternative_names[0])
+                    for identifier in alternative_names:
+                        zone_aliases[identifier] = primary_zone
                 if code.islower():
                     if code != preferred:
                         key_types[code] = preferred
@@ -38,7 +42,7 @@ def build(directory):
                         key_types[alternative.lower()] = preferred
                     if entry.get("deprecated") != "true":
                         current_values.append(code)
-    time_zones, regional_time_zones = zones(directory / "tz2026b")
+    time_zones, regional_time_zones = zones(directory / "tz2026b", zone_aliases)
 
     return {
         "languageAliases": {code.lower(): details["_replacement"] for code, details in aliases["languageAlias"].items()},
@@ -67,7 +71,7 @@ def build(directory):
     }
 
 
-def zones(directory):
+def zones(directory, aliases):
     available = {}
     for filename in ("africa", "antarctica", "asia", "australasia", "europe",
                      "northamerica", "southamerica", "etcetera", "backward"):
@@ -86,6 +90,10 @@ def zones(directory):
             available[zone] = zone
     resolved = {}
     for identifier, target in available.items():
+        # CLDR supplies territory-aware aliases for Links that cross national boundaries.
+        cldr_primary = aliases.get(identifier)
+        if target != identifier and cldr_primary is not None and available.get(cldr_primary) == cldr_primary:
+            target = cldr_primary
         while target in available and available[target] != target:
             target = available[target]
         resolved[identifier] = "UTC" if target in ("Etc/UTC", "Etc/GMT", "GMT") else target

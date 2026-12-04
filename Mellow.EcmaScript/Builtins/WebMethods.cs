@@ -17,9 +17,48 @@ namespace Mellow.EcmaScript.Builtins
         public static NativeFunction EncodeURI { get; } = Function("encodeURI", text => Encode(text, Unreserved + Reserved));
         public static NativeFunction DecodeURIComponent { get; } = Function("decodeURIComponent", text => Decode(text, ""));
         public static NativeFunction DecodeURI { get; } = Function("decodeURI", text => Decode(text, Reserved));
+        public static NativeFunction Escape { get; } = Function("escape", EscapeCodeUnits);
+        public static NativeFunction Unescape { get; } = Function("unescape", UnescapeCodeUnits);
 
         private static NativeFunction Function(string name, Func<string, string> implementation) =>
-            new NativeFunction(name, (thisValue, args) => new StringValue(implementation(Conversions.ToPrimitive(Arguments.Get(args, 0), PrimitiveHint.String).AsString())));
+            new NativeFunction(name, (_, args) => new StringValue(implementation(
+                Conversions.ToPrimitive(Arguments.Get(args, 0), PrimitiveHint.String).AsString()))) { Arity = 1 };
+
+        private static string EscapeCodeUnits(string text)
+        {
+            StringBuilder result = new(text.Length);
+            foreach (char unit in text)
+            {
+                if (char.IsAsciiLetterOrDigit(unit) || "@*_+-./".Contains(unit)) result.Append(unit);
+                else result.Append(unit < 256 ? "%" : "%u").Append(((int)unit).ToString(unit < 256 ? "X2" : "X4",
+                    System.Globalization.CultureInfo.InvariantCulture));
+            }
+            return result.ToString();
+        }
+
+        private static string UnescapeCodeUnits(string text)
+        {
+            StringBuilder result = new(text.Length);
+            for (int index = 0; index < text.Length; index++)
+            {
+                if (text[index] == '%' && index + 2 < text.Length)
+                {
+                    bool wide = text[index + 1] == 'u';
+                    int width = wide ? 4 : 2;
+                    int start = index + (wide ? 2 : 1);
+                    if (start + width <= text.Length && text.AsSpan(start, width).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0 &&
+                        ushort.TryParse(text.AsSpan(start, width), System.Globalization.NumberStyles.HexNumber,
+                            System.Globalization.CultureInfo.InvariantCulture, out ushort unit))
+                    {
+                        result.Append((char)unit);
+                        index = start + width - 1;
+                        continue;
+                    }
+                }
+                result.Append(text[index]);
+            }
+            return result.ToString();
+        }
 
         private static ScriptException Malformed() => new ScriptException(new ErrorValue("URIError", "URI malformed"));
 
@@ -204,24 +243,36 @@ namespace Mellow.EcmaScript.Builtins
     {
         private readonly WeakReference<IValue> target;
 
-        internal WeakRefValue(IValue target)
+        internal WeakRefValue(IValue target, IValue? prototype = null)
         {
             this.target = new WeakReference<IValue>(target);
+            if (prototype is not null) OwnPropertyStore = new ObjectValue(prototype);
         }
 
-        private static readonly NativeFunction deref = new NativeFunction("deref", (thisValue, args) =>
-            thisValue is WeakRefValue reference
-                ? reference.target.TryGetTarget(out IValue? value) ? value : UndefinedValue.Instance
-                : throw new ScriptException(new ErrorValue("TypeError", "deref called on something that isn't a WeakRef")));
+        internal ObjectValue? OwnPropertyStore { get; }
+
+        internal static NativeFunction DerefMethod { get; } = new("deref", (receiver, _) =>
+        {
+            if (receiver is not WeakRefValue reference)
+                throw new ScriptException(new ErrorValue("TypeError", "Expected a WeakRef receiver"));
+            if (!reference.target.TryGetTarget(out IValue? value)) return UndefinedValue.Instance;
+            if (Realm.Current.IsStandards) EventLoop.Current.KeepObject(value);
+            return value;
+        });
 
         public static NativeFunction Constructor { get; } = new NativeFunction("WeakRef", (thisValue, args) =>
             new WeakRefValue(WeakCollections.CheckKey(Arguments.Get(args, 0), "WeakRef"))) { InstanceTest = value => value is WeakRefValue };
 
         public IValue this[IValue key]
         {
-            get => key is StringValue { Value: "deref" } ? deref
+            get => OwnPropertyStore is { } store ? store.Get(key, this) : key is StringValue { Value: "deref" } ? DerefMethod
                 : key == SymbolValue.ToStringTag ? new StringValue("WeakRef") : UndefinedValue.Instance;
-            set => throw new Exception("A WeakRef's properties can't be set");
+            set
+            {
+                if (OwnPropertyStore is null) throw new Exception("A WeakRef's properties can't be set");
+                if (!OwnPropertyStore.TrySet(key, value, this))
+                    throw new ScriptException(new ErrorValue("TypeError", "Cannot assign a WeakRef property"));
+            }
         }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
@@ -231,25 +282,33 @@ namespace Mellow.EcmaScript.Builtins
 
     /// <summary>
     /// <c>new FinalizationRegistry(callback)</c>: <c>register(target, heldValue, unregisterToken?)</c> and
-    /// <c>unregister(token)</c>. As JavaScript allows, the callback is never guaranteed to run; here it doesn't, since
-    /// a script can't rely on when (or whether) the garbage collector reclaims an object.
+    /// <c>unregister(token)</c>. Standards-mode cleanup runs on the owning agent after collection.
     /// </summary>
     public sealed class FinalizationRegistryValue : IValue
     {
         private readonly List<(WeakReference<IValue> Target, IValue Held, WeakReference<IValue>? Token)> registrations =
             new List<(WeakReference<IValue>, IValue, WeakReference<IValue>?)>();
 
-        private FinalizationRegistryValue(IFunction callback)
+        internal FinalizationRegistryValue(IFunction callback, IValue? prototype = null)
         {
             Callback = callback;
+            if (prototype is not null)
+            {
+                OwnPropertyStore = new ObjectValue(prototype);
+                owner = Realm.Current;
+            }
         }
+
+        private readonly Realm? owner;
+        private bool tracked;
+        internal ObjectValue? OwnPropertyStore { get; }
 
         public IFunction Callback { get; }
 
         public static NativeFunction Constructor { get; } = new NativeFunction("FinalizationRegistry", (thisValue, args) =>
             new FinalizationRegistryValue(Arguments.Function(args, 0, "FinalizationRegistry"))) { InstanceTest = value => value is FinalizationRegistryValue };
 
-        private static readonly NativeFunction register = new NativeFunction("register", (thisValue, args) =>
+        internal static NativeFunction RegisterMethod { get; } = new("register", (thisValue, args) =>
         {
             FinalizationRegistryValue registry = This(thisValue, "register");
             IValue target = WeakCollections.CheckKey(Arguments.Get(args, 0), "FinalizationRegistry.register");
@@ -258,32 +317,57 @@ namespace Mellow.EcmaScript.Builtins
                 throw new ScriptException(new ErrorValue("TypeError", "The target and the held value of a registration can't be the same"));
             IValue token = Arguments.Get(args, 2);
             WeakReference<IValue>? tokenReference = token is UndefinedValue ? null : new WeakReference<IValue>(WeakCollections.CheckKey(token, "FinalizationRegistry.register"));
-            registry.registrations.RemoveAll(entry => !entry.Target.TryGetTarget(out _));
+            if (registry.owner is null) registry.registrations.RemoveAll(entry => !entry.Target.TryGetTarget(out _));
+            else if (!registry.tracked)
+            {
+                EventLoop.Current.TrackFinalization(registry);
+                registry.tracked = true;
+            }
             registry.registrations.Add((new WeakReference<IValue>(target), held, tokenReference));
             return UndefinedValue.Instance;
-        });
+        }) { Arity = 2 };
 
-        private static readonly NativeFunction unregister = new NativeFunction("unregister", (thisValue, args) =>
+        internal static NativeFunction UnregisterMethod { get; } = new("unregister", (thisValue, args) =>
         {
             FinalizationRegistryValue registry = This(thisValue, "unregister");
             IValue token = WeakCollections.CheckKey(Arguments.Get(args, 0), "FinalizationRegistry.unregister");
             int removed = registry.registrations.RemoveAll(entry => entry.Token is not null && entry.Token.TryGetTarget(out IValue? held) && ReferenceEquals(held, token));
             return BooleanValue.From(removed > 0);
-        });
+        }) { Arity = 1 };
+
+        internal bool HasCollectedRegistrations => registrations.Any(entry => !entry.Target.TryGetTarget(out _));
+
+        internal void Cleanup()
+        {
+            using IDisposable realm = owner!.Enter();
+            while (true)
+            {
+                int index = registrations.FindIndex(entry => !entry.Target.TryGetTarget(out _));
+                if (index < 0) return;
+                IValue held = registrations[index].Held;
+                registrations.RemoveAt(index);
+                Callback.Call(UndefinedValue.Instance, [held]);
+            }
+        }
 
         private static FinalizationRegistryValue This(IValue thisValue, string name) => thisValue as FinalizationRegistryValue
             ?? throw new ScriptException(new ErrorValue("TypeError", $"{name} called on something that isn't a FinalizationRegistry"));
 
         public IValue this[IValue key]
         {
-            get => key switch
+            get => OwnPropertyStore is { } store ? store.Get(key, this) : key switch
             {
-                StringValue { Value: "register" } => register,
-                StringValue { Value: "unregister" } => unregister,
+                StringValue { Value: "register" } => RegisterMethod,
+                StringValue { Value: "unregister" } => UnregisterMethod,
                 _ when key == SymbolValue.ToStringTag => new StringValue("FinalizationRegistry"),
                 _ => UndefinedValue.Instance,
             };
-            set => throw new Exception("A FinalizationRegistry's properties can't be set");
+            set
+            {
+                if (OwnPropertyStore is null) throw new Exception("A FinalizationRegistry's properties can't be set");
+                if (!OwnPropertyStore.TrySet(key, value, this))
+                    throw new ScriptException(new ErrorValue("TypeError", "Cannot assign a FinalizationRegistry property"));
+            }
         }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);

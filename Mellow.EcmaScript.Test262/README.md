@@ -98,4 +98,6 @@ Every temporary exclusion has a local issue ID in the individual and aggregate r
 
 `scope-staging` and `scope-post-edition` identify suite material outside this baseline profile. They do not count as measured failures.
 
+The `canonical-tz` feature tag expects `Intl.DateTimeFormat.resolvedOptions().timeZone` to preserve an input alias. ECMA-402 13th edition specifies the primary identifier, including `UTC` for the UTC aliases. [CreateDateTimeFormat](https://tc39.es/ecma402/2026/#sec-createdatetimeformat)
+
 T262-08 tracks shared helper parse failures or timeouts. These are reported as blocked measurements, with the helper name in each affected row and the preflight details in the summary. Fixing the parser or its performance should allow the runner to evaluate those cases through the upstream helper.

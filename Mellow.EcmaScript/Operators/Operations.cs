@@ -255,6 +255,8 @@ namespace Mellow.EcmaScript.Operators
                 if (!IsNullish(method)) throw new ScriptException(new ErrorValue("TypeError", "Symbol.hasInstance is not callable"));
             }
 
+            if (Realm.Current.IsStandards && type is IFunction) return OrdinaryHasInstance(type, value);
+
             switch (type)
             {
                 case NativeFunction native when !Realm.Current.IsStandards || native.PrototypeObject is null:
@@ -274,6 +276,19 @@ namespace Mellow.EcmaScript.Operators
                 default:
                     throw new ScriptException(new ErrorValue("TypeError", $"Right-hand side of 'instanceof' is not callable: {ValueFormatter.FormatNested(type)}"));
             }
+        }
+
+        internal static bool OrdinaryHasInstance(IValue target, IValue value)
+        {
+            if (target is not IFunction function) return false;
+            if (function is BoundFunction bound) return InstanceOf(value, bound.Target);
+            if (!PropertyAccess.IsObject(value)) return false;
+            IValue prototype = PropertyAccess.Get(function, new StringValue("prototype"), function);
+            if (!PropertyAccess.IsObject(prototype))
+                throw new ScriptException(new ErrorValue("TypeError", "Function has a non-object prototype in instanceof"));
+            for (IValue current = PropertyAccess.PrototypeOf(value); PropertyAccess.IsObject(current); current = PropertyAccess.PrototypeOf(current))
+                if (ReferenceEquals(current, prototype)) return true;
+            return false;
         }
 
         /// <summary>
@@ -450,7 +465,7 @@ namespace Mellow.EcmaScript.Operators
         internal static IValue ToArithmetic(IValue value) => value switch
         {
             IntegerValue or NumberValue => value,
-            DateValue date => date.TimeValue,
+            DateValue date when !Realm.Current.IsStandards => date.TimeValue,
             BooleanValue boolean => new IntegerValue(boolean.Value ? 1 : 0),
             NullValue => new IntegerValue(0),
             StringValue text => FromDouble(StringToNumber(text.Value)),
@@ -540,7 +555,7 @@ namespace Mellow.EcmaScript.Operators
 
             if (text.Length > 2 && text[0] == '0' && "xXoObB".IndexOf(text[1]) >= 0)
             {
-                return BigIntConstructor.Parse(text) is BigInteger integer ? (double)integer : double.NaN;
+                return BigIntConstructor.Parse(text) is BigInteger integer ? NumberValue.RoundBinaryInteger(integer) : double.NaN;
             }
 
             return decimalText.IsMatch(text)
@@ -548,12 +563,16 @@ namespace Mellow.EcmaScript.Operators
                 : double.NaN;
         }
 
-        internal static string TrimNumericText(string text)
+        internal static string TrimNumericText(string text) => TrimWhitespace(text, leading: true, trailing: true);
+
+        internal static string TrimWhitespace(string text, bool leading, bool trailing)
         {
             bool IsSpace(char character) => EcmaLexicalReader.IsWhiteSpace(character) || SourceText.IsLineTerminator(character);
             int start = 0, end = text.Length;
-            while (start < end && IsSpace(text[start])) start++;
-            while (end > start && IsSpace(text[end - 1])) end--;
+            if (leading)
+                while (start < end && IsSpace(text[start])) start++;
+            if (trailing)
+                while (end > start && IsSpace(text[end - 1])) end--;
             return text[start..end];
         }
 

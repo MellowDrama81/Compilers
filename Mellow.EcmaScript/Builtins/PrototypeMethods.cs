@@ -45,12 +45,23 @@ namespace Mellow.EcmaScript.Builtins
             }) { Arity = 1 },
             new NativeFunction("toString", (thisValue, args) => new StringValue($"[object {Tag(thisValue)}]")),
             new NativeFunction("toLocaleString", (thisValue, args) =>
-                thisValue[new StringValue("toString")] is IFunction toString ? toString.Call(thisValue, Array.Empty<IValue>()) : new StringValue($"[object {Tag(thisValue)}]")),
+            {
+                if (Realm.Current.IsStandards)
+                {
+                    IValue receiver = Conversions.ToObject(thisValue);
+                    IValue method = PropertyAccess.Get(receiver, new StringValue("toString"), thisValue);
+                    return Callable(method, "toLocaleString").Call(thisValue, []);
+                }
+                return thisValue[new StringValue("toString")] is IFunction toString
+                    ? toString.Call(thisValue, []) : new StringValue($"[object {Tag(thisValue)}]");
+            }),
             new NativeFunction("valueOf", (thisValue, args) => Realm.Current.IsStandards ? Conversions.ToObject(thisValue) : thisValue),
         };
 
         internal static NativeFunction CallMethod { get; } = new("call", (receiver, args) => PrepareCall(receiver, args).Call()) { Arity = 1 };
         internal static NativeFunction ApplyMethod { get; } = new("apply", (receiver, args) => PrepareApply(receiver, args).Call()) { Arity = 2 };
+        internal static NativeFunction HasInstanceMethod { get; } = new("[Symbol.hasInstance]", (receiver, args) =>
+            BooleanValue.From(Operations.OrdinaryHasInstance(receiver, Arguments.Get(args, 0)))) { Arity = 1 };
 
         internal static FunctionInvocation PrepareCall(IValue receiver, IReadOnlyList<IValue> arguments) =>
             new(Callable(receiver, "call"), Arguments.Get(arguments, 0), arguments.Skip(1).ToArray());
@@ -64,14 +75,26 @@ namespace Mellow.EcmaScript.Builtins
             CallMethod,
             ApplyMethod,
             new NativeFunction("bind", (thisValue, args) => new BoundFunction(Callable(thisValue, "bind"), Arguments.Get(args, 0), args.Skip(1).ToArray())) { Arity = 1 },
-            new NativeFunction("toString", (thisValue, args) => new StringValue(Callable(thisValue, "toString").ToString() ?? "")),
+            new NativeFunction("toString", (receiver, _) =>
+            {
+                IFunction function = Callable(receiver, "toString");
+                return new StringValue(Realm.Current.IsStandards && function is FunctionProxyValue or BoundFunction
+                    ? "function () { [native code] }" : function.ToString() ?? "");
+            }),
         };
 
         public static IReadOnlyList<NativeFunction> Boolean { get; } = new[]
         {
-            new NativeFunction("toString", (thisValue, args) => new StringValue(PrimitiveObject.Unwrap(thisValue).AsBool() ? "true" : "false")),
-            new NativeFunction("valueOf", (thisValue, args) => PrimitiveObject.Unwrap(thisValue)),
+            new NativeFunction("toString", (thisValue, args) => new StringValue(BooleanValueOf(thisValue).AsBool() ? "true" : "false")),
+            new NativeFunction("valueOf", (thisValue, args) => BooleanValueOf(thisValue)),
         };
+
+        private static IValue BooleanValueOf(IValue receiver)
+        {
+            IValue value = PrimitiveObject.Unwrap(receiver);
+            if (!Realm.Current.IsStandards || value is BooleanValue) return value;
+            throw new ScriptException(new ErrorValue("TypeError", "Expected a Boolean receiver"));
+        }
 
         private static IFunction Callable(IValue value, string method) =>
             value as IFunction ?? throw new ScriptException(new ErrorValue("TypeError", $"Function.prototype.{method} called on something that isn't a function"));
@@ -109,9 +132,27 @@ namespace Mellow.EcmaScript.Builtins
         };
 
         /// <summary>The tag <c>Object.prototype.toString</c> gives: <c>Array</c> in <c>[object Array]</c>.</summary>
-        internal static string Tag(IValue value) =>
-            (Realm.Current.IsStandards ? PropertyAccess.IsObject(value) : value is ObjectValue or FunctionValue or ProxyValue) &&
-                PropertyAccess.Get(value, SymbolValue.ToStringTag, value) is StringValue tag ? tag.Value : BuiltInTag(value);
+        internal static string Tag(IValue value)
+        {
+            if (!Realm.Current.IsStandards)
+                return value is ObjectValue or FunctionValue or ProxyValue &&
+                    PropertyAccess.Get(value, SymbolValue.ToStringTag, value) is StringValue legacyTag ? legacyTag.Value : BuiltInTag(value);
+            if (value is NullValue or UndefinedValue) return BuiltInTag(value);
+            IValue receiver = Conversions.ToObject(value);
+            string builtIn = Globals.IsArray(receiver) ? "Array" : PrimitiveObject.Unwrap(receiver) switch
+            {
+                ArgumentsObject => "Arguments",
+                IFunction => "Function",
+                ErrorValue => "Error",
+                BooleanValue => "Boolean",
+                IntegerValue or NumberValue => "Number",
+                StringValue or CharacterValue => "String",
+                DateValue => "Date",
+                RegexValue => "RegExp",
+                _ => "Object",
+            };
+            return PropertyAccess.Get(receiver, SymbolValue.ToStringTag, receiver) is StringValue tag ? tag.Value : builtIn;
+        }
 
         private static string BuiltInTag(IValue value) => value switch
         {

@@ -2,6 +2,8 @@
 
 namespace Mellow.EcmaScript.Builtins
 {
+    using Mellow.EcmaScript.Operators;
+
     /// <summary>
     /// <c>Symbol(description?)</c> makes a new, unique symbol. As in JavaScript it can't be used with <c>new</c>.
     /// <c>Symbol.for(key)</c> gives the symbol registered under <c>key</c>, making it the first time, and
@@ -15,17 +17,26 @@ namespace Mellow.EcmaScript.Builtins
         // Shared by every script, as JavaScript's global registry is shared by every realm.
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SymbolValue> registry = new();
 
-        private SymbolConstructor()
-            : base("Symbol", (thisValue, args) => new SymbolValue(Arguments.IsMissing(args, 0) ? null : Arguments.Get(args, 0).AsText()), Members())
+        internal SymbolConstructor(Realm? realm = null)
+            : base("Symbol", (_, args) =>
+            {
+                using IDisposable? scope = realm?.Enter();
+                IValue description = Arguments.Get(args, 0);
+                return new SymbolValue(description is UndefinedValue ? null : realm is null ? description.AsText() : description.AsString());
+            }, Members(realm))
         {
+            FunctionRealm = realm;
             InstanceTest = value => value is PrimitiveObject { Value: SymbolValue };
-            PrototypeObject = () => Realm.Current.SymbolPrototype;
+            PrototypeObject = () => (realm ?? Realm.Current).SymbolPrototype;
         }
 
-        public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget) =>
+        public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
+        {
+            using IDisposable? scope = FunctionRealm?.Enter();
             throw new ScriptException(new ErrorValue("TypeError", "Symbol is not a constructor"));
+        }
 
-        private static IEnumerable<KeyValuePair<string, IValue>> Members() => new[]
+        private static IEnumerable<KeyValuePair<string, IValue>> Members(Realm? realm) => new[]
         {
             new KeyValuePair<string, IValue>("iterator", SymbolValue.Iterator),
             new KeyValuePair<string, IValue>("toPrimitive", SymbolValue.ToPrimitive),
@@ -40,16 +51,23 @@ namespace Mellow.EcmaScript.Builtins
             new KeyValuePair<string, IValue>("isConcatSpreadable", SymbolValue.IsConcatSpreadable),
             new KeyValuePair<string, IValue>("unscopables", SymbolValue.Unscopables),
             new KeyValuePair<string, IValue>("asyncIterator", SymbolValue.AsyncIterator),
-            new KeyValuePair<string, IValue>("for", new NativeFunction("for", (thisValue, args) =>
+            Member(realm, "for", args =>
             {
-                string key = Arguments.Get(args, 0).AsText();
+                IValue description = Arguments.Get(args, 0);
+                string key = realm is null ? description.AsText() : description.AsString();
                 return registry.GetOrAdd(key, key => new SymbolValue(key) { RegistryKey = key });
-            })),
-            new KeyValuePair<string, IValue>("keyFor", new NativeFunction("keyFor", (thisValue, args) =>
+            }),
+            Member(realm, "keyFor", args =>
                 Arguments.Get(args, 0) is SymbolValue symbol
                     ? symbol.RegistryKey is null ? UndefinedValue.Instance : new StringValue(symbol.RegistryKey)
-                    : throw new ScriptException(new ErrorValue("TypeError", $"{ValueFormatter.FormatNested(Arguments.Get(args, 0))} is not a symbol")))),
+                    : throw new ScriptException(new ErrorValue("TypeError", $"{ValueFormatter.FormatNested(Arguments.Get(args, 0))} is not a symbol"))),
         };
+
+        private static KeyValuePair<string, IValue> Member(Realm? realm, string name, Func<IReadOnlyList<IValue>, IValue> invoke)
+        {
+            NativeFunction method = new(name, (_, args) => invoke(args)) { Arity = 1 };
+            return new(name, realm is null ? method : method.InRealm(realm));
+        }
     }
 
     internal static class TextConversion

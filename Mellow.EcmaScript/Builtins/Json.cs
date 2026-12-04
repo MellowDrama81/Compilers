@@ -202,7 +202,7 @@ namespace Mellow.EcmaScript.Builtins
                 for (int i = 0; i < elements.Length; i++)
                     items.Add(Write(list, new IntegerValue(i), elements[i], inner) ?? "null");
                 inProgress.Remove(list);
-                return Wrap("[", "]", items, indent, inner);
+                return Wrap("[", "]", items, indent, inner, gap);
             }
 
             private string WriteObject(IValue obj, string indent, IEnumerable<(string Name, IValue Key)> keys)
@@ -218,7 +218,7 @@ namespace Mellow.EcmaScript.Builtins
                         properties.Add(Quote(name) + (gap.Length > 0 ? ": " : ":") + written);
                 }
                 inProgress.Remove(obj);
-                return Wrap("{", "}", properties, indent, inner);
+                return Wrap("{", "}", properties, indent, inner, gap);
             }
 
             /// <summary>
@@ -262,12 +262,13 @@ namespace Mellow.EcmaScript.Builtins
                 }
             }
 
-            private string Wrap(string open, string close, List<string> parts, string indent, string inner)
-            {
-                if (parts.Count == 0) return open + close;
-                if (gap.Length == 0) return open + string.Join(",", parts) + close;
-                return open + "\n" + inner + string.Join(",\n" + inner, parts) + "\n" + indent + close;
-            }
+        }
+
+        internal static string Wrap(string open, string close, List<string> parts, string indent, string inner, string gap)
+        {
+            if (parts.Count == 0) return open + close;
+            if (gap.Length == 0) return open + string.Join(",", parts) + close;
+            return open + "\n" + inner + string.Join(",\n" + inner, parts) + "\n" + indent + close;
         }
 
         #endregion

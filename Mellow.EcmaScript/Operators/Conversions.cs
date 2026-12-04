@@ -58,7 +58,7 @@ namespace Mellow.EcmaScript.Operators
             switch (value)
             {
                 // A date is text, except for arithmetic, as in JavaScript.
-                case DateValue date:
+                case DateValue date when !Realm.Current.IsStandards:
                     return hint == PrimitiveHint.Number ? date.TimeValue : new StringValue(date.ToString());
                 case RegexValue regex when !Realm.Current.IsStandards:
                     return new StringValue(regex.ToString());
@@ -77,6 +77,11 @@ namespace Mellow.EcmaScript.Operators
                     : result;
             }
 
+            return OrdinaryToPrimitive(value, hint);
+        }
+
+        internal static IValue OrdinaryToPrimitive(IValue value, PrimitiveHint hint)
+        {
             foreach (string name in hint == PrimitiveHint.String ? new[] { "toString", "valueOf" } : new[] { "valueOf", "toString" })
             {
                 if (Method(value, name) is not IFunction method) continue;
@@ -94,8 +99,8 @@ namespace Mellow.EcmaScript.Operators
         private static IValue Method(IValue value, string name)
         {
             IValue method = value[new StringValue(name)];
-            return method is IFunction || Realm.Current.IsStandards &&
-                value is (ObjectValue or FunctionValue or ProxyValue or ModuleNamespaceValue { IsStandard: true } or PromiseValue)
+            return method is IFunction || Realm.Current.IsStandards && (ObjectOperations.Store(value) is not null ||
+                value is ProxyValue or ModuleNamespaceValue { IsStandard: true } or ListValue { IsExotic: true })
                 ? method : Realm.Current.ObjectPrototype.Get(new StringValue(name), value);
         }
     }

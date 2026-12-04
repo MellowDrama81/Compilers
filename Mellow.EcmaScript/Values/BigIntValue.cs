@@ -1,5 +1,6 @@
 ﻿using System.Globalization;
 using System.Numerics;
+using Mellow.EcmaScript.Operators;
 
 namespace Mellow.EcmaScript.Values
 {
@@ -13,10 +14,11 @@ namespace Mellow.EcmaScript.Values
         private static readonly NativeFunction toStringMethod = new NativeFunction("toString", (thisValue, args) =>
         {
             BigInteger value = Of(thisValue, "toString");
-            int radix = Arguments.Integer(args, 0, 10);
+            double radix = Realm.Current.IsStandards && !Arguments.IsMissing(args, 0)
+                ? Operations.ToIntegerOrInfinity(Arguments.Get(args, 0)) : Arguments.Integer(args, 0, 10);
             if (radix < 2 || radix > 36) throw new ScriptException(new ErrorValue("RangeError", "toString() radix must be between 2 and 36"));
-            return new StringValue(ToText(value, radix));
-        }) { Arity = 1 };
+            return new StringValue(ToText(value, (int)radix));
+        });
 
         private static readonly NativeFunction valueOfMethod = new NativeFunction("valueOf", (thisValue, args) => new BigIntValue(Of(thisValue, "valueOf")));
 

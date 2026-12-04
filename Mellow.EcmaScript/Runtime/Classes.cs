@@ -99,7 +99,8 @@ public sealed partial class EcmaScriptRuntime
                 ObjectValue home = isStatic ? constructor : prototype;
                 ObjectValue storage = key is PrivateName ? isStatic ? staticPrivateMethods : instancePrivateMethods : home;
                 IFunction function = CreateFunction(method.Parameters, method.Body, frame, NameForKey(key),
-                    homeObject: home, method: true, namePrefix: method.Accessor?.Value, flavor: method.Flavor);
+                    homeObject: home, method: true, namePrefix: method.Accessor?.Value, flavor: method.Flavor,
+                    sourceText: frame.Source[method.Start..method.Body.End]);
                 if (method.Accessor is Token accessor)
                     storage.DefineAccessor(key, accessor.Value == "get" ? function : null,
                         accessor.Value == "set" ? function : null, enumerable: false);
@@ -184,23 +185,28 @@ public sealed partial class EcmaScriptRuntime
         public IReadOnlyList<ClassField> Fields { get; set; } = [];
         public IReadOnlyList<(PrivateName Name, PrivateElements.Slot Slot)> PrivateMethods { get; set; } = [];
 
-        public IValue Call(IValue thisValue, IEnumerable<IValue> arguments) =>
+        public IValue Call(IValue thisValue, IEnumerable<IValue> arguments)
+        {
+            using IDisposable scope = runtime.realm.Enter();
             throw EnvironmentRecord.Error("TypeError", "Class constructor requires 'new'");
+        }
 
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
         {
             StackGuard.Check();
-            using IDisposable scope = runtime.realm.Enter();
             ClassConstruction construction = new(this, newTarget);
-            if (!IsDerived)
+            IValue result;
+            using (runtime.realm.Enter())
             {
-                IValue prototype = newTarget[new StringValue("prototype")];
-                ObjectValue receiver = new(PropertyAccess.IsObject(prototype) ? prototype : CallOperations.RealmOf(newTarget).ObjectPrototype);
-                construction.Bind(receiver);
+                if (!IsDerived)
+                {
+                    IValue prototype = newTarget[new StringValue("prototype")];
+                    ObjectValue receiver = new(PropertyAccess.IsObject(prototype) ? prototype : CallOperations.RealmOf(newTarget).ObjectPrototype);
+                    construction.Bind(receiver);
+                }
+                if (body is null) return IsDerived ? construction.Super(arguments) : construction.Receiver;
+                result = body.RunConstructor(this, arguments, newTarget, construction);
             }
-            if (body is null) return IsDerived ? construction.Super(arguments) : construction.Receiver;
-
-            IValue result = body.RunConstructor(this, arguments, newTarget, construction);
             if (PropertyAccess.IsObject(result)) return result;
             if (IsDerived && result is not UndefinedValue)
                 throw EnvironmentRecord.Error("TypeError", "Derived constructors may only return an object or undefined");

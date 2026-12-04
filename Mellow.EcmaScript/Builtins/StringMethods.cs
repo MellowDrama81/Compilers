@@ -1,4 +1,6 @@
 ﻿using Mellow.EcmaScript.Operators;
+using Mellow.EcmaScript.Unicode;
+using Mellow.EcmaScript.Runtime;
 using Mellow.EcmaScript.Values;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -15,29 +17,54 @@ namespace Mellow.EcmaScript.Builtins
         {
             // Searching. The search text may be a string or a character.
             Method("indexOf", (text, args) =>
-                new IntegerValue(text.IndexOf(Search(args), Arguments.Position(args, 1, text.Length, 0), StringComparison.Ordinal))),
-            Method("lastIndexOf", (text, args) => new IntegerValue(text.LastIndexOf(Search(args), StringComparison.Ordinal))),
-            Method("includes", (text, args) => BooleanValue.From(text.Contains(Search(args), StringComparison.Ordinal))),
-            Method("startsWith", (text, args) => BooleanValue.From(text.StartsWith(Search(args), StringComparison.Ordinal))),
-            Method("endsWith", (text, args) => BooleanValue.From(text.EndsWith(Search(args), StringComparison.Ordinal))),
+                new IntegerValue(text.IndexOf(Search(args), Realm.Current.IsStandards ? ClampPosition(args, 1, text.Length, 0) :
+                    Arguments.Position(args, 1, text.Length, 0), StringComparison.Ordinal))),
+            Method("lastIndexOf", (text, args) =>
+            {
+                string search = Search(args);
+                if (!Realm.Current.IsStandards) return new IntegerValue(text.LastIndexOf(search, StringComparison.Ordinal));
+                double position = Operations.ToArithmetic(Arguments.Get(args, 1)).AsDouble();
+                int start = double.IsNaN(position) ? text.Length : (int)Math.Clamp(Math.Truncate(position), 0, text.Length);
+                if (search.Length == 0) return new IntegerValue(start);
+                int prefix = (int)Math.Min((long)start + search.Length, text.Length);
+                return new IntegerValue(text.AsSpan(0, prefix).LastIndexOf(search.AsSpan(), StringComparison.Ordinal));
+            }),
+            Method("includes", (text, args) =>
+            {
+                string search = NonRegExpSearch(args);
+                int start = Realm.Current.IsStandards ? ClampPosition(args, 1, text.Length, 0) : 0;
+                return BooleanValue.From(text.IndexOf(search, start, StringComparison.Ordinal) >= 0);
+            }),
+            Method("startsWith", (text, args) =>
+            {
+                string search = NonRegExpSearch(args);
+                int start = Realm.Current.IsStandards ? ClampPosition(args, 1, text.Length, 0) : 0;
+                return BooleanValue.From(text.AsSpan(start).StartsWith(search, StringComparison.Ordinal));
+            }),
+            Method("endsWith", (text, args) =>
+            {
+                string search = NonRegExpSearch(args);
+                int end = Realm.Current.IsStandards ? ClampPosition(args, 1, text.Length, text.Length) : text.Length;
+                return BooleanValue.From(text.AsSpan(0, end).EndsWith(search, StringComparison.Ordinal));
+            }),
 
             // Extracting
             Method("charAt", (text, args) =>
             {
-                int index = Arguments.Integer(args, 0, 0);
-                return new StringValue(index >= 0 && index < text.Length ? text[index].ToString() : "");
+                double index = Realm.Current.IsStandards ? Operations.ToIntegerOrInfinity(Arguments.Get(args, 0)) : Arguments.Integer(args, 0, 0);
+                return new StringValue(index >= 0 && index < text.Length ? text[(int)index].ToString() : "");
             }),
             Method("slice", (text, args) =>
             {
-                int start = Arguments.Position(args, 0, text.Length, 0);
-                int end = Arguments.Position(args, 1, text.Length, text.Length);
+                int start = SlicePosition(args, 0, text.Length, 0);
+                int end = SlicePosition(args, 1, text.Length, text.Length);
                 return new StringValue(end > start ? text[start..end] : "");
             }),
             // Unlike slice, substring treats negative positions as 0 and swaps the ends if they're reversed.
             Method("substring", (text, args) =>
             {
-                int start = Math.Clamp(Arguments.Integer(args, 0, 0), 0, text.Length);
-                int end = Math.Clamp(Arguments.Integer(args, 1, text.Length), 0, text.Length);
+                int start = ClampPosition(args, 0, text.Length, 0);
+                int end = ClampPosition(args, 1, text.Length, text.Length);
                 if (start > end) (start, end) = (end, start);
                 return new StringValue(text[start..end]);
             }),
@@ -89,15 +116,34 @@ namespace Mellow.EcmaScript.Builtins
             }),
 
             // Transforming
-            Method("toUpperCase", (text, args) => new StringValue(text.ToUpperInvariant())),
-            Method("toLowerCase", (text, args) => new StringValue(text.ToLowerInvariant())),
-            Method("trim", (text, args) => new StringValue(text.Trim())),
-            Method("trimStart", (text, args) => new StringValue(text.TrimStart())),
-            Method("trimEnd", (text, args) => new StringValue(text.TrimEnd())),
+            Method("toUpperCase", (text, args) => new StringValue(Realm.Current.IsStandards
+                ? UnicodeText.ChangeCase(text, upper: true) : text.ToUpperInvariant())),
+            Method("toLowerCase", (text, args) => new StringValue(Realm.Current.IsStandards
+                ? UnicodeText.ChangeCase(text, upper: false) : text.ToLowerInvariant())),
+            Method("trim", (text, args) => new StringValue(Realm.Current.IsStandards ? Operations.TrimNumericText(text) : text.Trim())),
+            Method("trimStart", (text, args) => new StringValue(Realm.Current.IsStandards
+                ? Operations.TrimWhitespace(text, leading: true, trailing: false) : text.TrimStart())),
+            Method("trimEnd", (text, args) => new StringValue(Realm.Current.IsStandards
+                ? Operations.TrimWhitespace(text, leading: false, trailing: true) : text.TrimEnd())),
             Method("padStart", (text, args) => new StringValue(Pad(text, args, atStart: true))),
             Method("padEnd", (text, args) => new StringValue(Pad(text, args, atStart: false))),
             Method("repeat", (text, args) =>
             {
+                if (Realm.Current.IsStandards)
+                {
+                    double repetitions = Operations.ToIntegerOrInfinity(Arguments.Get(args, 0));
+                    if (repetitions < 0 || double.IsPositiveInfinity(repetitions))
+                        throw EnvironmentRecord.Error("RangeError", "Invalid repeat count");
+                    if (text.Length == 0 || repetitions == 0) return new StringValue("");
+                    double outputLength = repetitions * text.Length;
+                    if (outputLength > int.MaxValue / sizeof(char))
+                        throw EnvironmentRecord.Error("RangeError", "Repeated string exceeds the maximum length");
+                    return new StringValue(string.Create((int)outputLength, text, (destination, word) =>
+                    {
+                        for (int index = 0; index < destination.Length; index += word.Length)
+                            word.AsSpan().CopyTo(destination[index..]);
+                    }));
+                }
                 int count = Arguments.Integer(args, 0, 0);
                 if (count < 0) throw new Exception("repeat count must not be negative");
                 return new StringValue(string.Concat(Enumerable.Repeat(text, count)));
@@ -131,6 +177,59 @@ namespace Mellow.EcmaScript.Builtins
         public static IValue Get(string name) => methods.TryGetValue(name, out NativeFunction? method) ? method : UndefinedValue.Instance;
 
         public static IEnumerable<string> Names => methods.Keys;
+
+        internal static IEnumerable<NativeFunction> LegacyMethods()
+        {
+            yield return Method("substr", (text, args) =>
+            {
+                int start = SlicePosition(args, 0, text.Length, 0);
+                int count = ClampPosition(args, 1, text.Length - start, text.Length - start);
+                return new StringValue(text.Substring(start, count));
+            });
+            yield return Html("anchor", "a", "name");
+            yield return Html("big", "big");
+            yield return Html("blink", "blink");
+            yield return Html("bold", "b");
+            yield return Html("fixed", "tt");
+            yield return Html("fontcolor", "font", "color");
+            yield return Html("fontsize", "font", "size");
+            yield return Html("italics", "i");
+            yield return Html("link", "a", "href");
+            yield return Html("small", "small");
+            yield return Html("strike", "strike");
+            yield return Html("sub", "sub");
+            yield return Html("sup", "sup");
+
+            static NativeFunction Html(string name, string tag, string? attribute = null) => new(name, (receiver, args) =>
+            {
+                if (Operations.IsNullish(receiver)) throw EnvironmentRecord.Error("TypeError", $"{name} requires a receiver");
+                string text = receiver.AsString();
+                string attrs = attribute is null ? "" : $" {attribute}=\"{Arguments.Get(args, 0).AsString().Replace("\"", "&quot;", StringComparison.Ordinal)}\"";
+                return new StringValue($"<{tag}{attrs}>{text}</{tag}>");
+            }) { Arity = attribute is null ? 0 : 1 };
+        }
+
+        private static int ClampPosition(IReadOnlyList<IValue> args, int index, int length, int fallback)
+        {
+            if (!Realm.Current.IsStandards) return Math.Clamp(Arguments.Integer(args, index, fallback), 0, length);
+            return Arguments.IsMissing(args, index) ? fallback :
+                (int)Math.Clamp(Operations.ToIntegerOrInfinity(args[index]), 0, length);
+        }
+
+        private static int SlicePosition(IReadOnlyList<IValue> args, int index, int length, int fallback)
+        {
+            if (!Realm.Current.IsStandards) return Arguments.Position(args, index, length, fallback);
+            if (Arguments.IsMissing(args, index)) return fallback;
+            double position = Operations.ToIntegerOrInfinity(args[index]);
+            return (int)Math.Clamp(position < 0 ? length + position : position, 0, length);
+        }
+
+        private static string NonRegExpSearch(IReadOnlyList<IValue> args)
+        {
+            if (Realm.Current.IsStandards && StandardsRegExp.IsRegExp(Arguments.Get(args, 0)))
+                throw EnvironmentRecord.Error("TypeError", "A regular expression is not a string search value");
+            return Search(args);
+        }
 
         private static NativeFunction Method(string name, Func<string, IReadOnlyList<IValue>, IValue> implementation) =>
             new NativeFunction(name, (receiver, args) =>

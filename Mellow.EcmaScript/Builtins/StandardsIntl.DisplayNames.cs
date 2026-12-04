@@ -67,7 +67,7 @@ internal sealed partial class StandardsIntl
             case "calendar":
                 if (!IntlLocaleId.IsType(code)) throw RangeError("Invalid calendar code");
                 code = IntlLocaleId.CanonicalType("ca", code.ToLowerInvariant());
-                name = Display(format.Locale, "type/ca/" + code, format.Style);
+                name = Display(format.Locale, "type/calendar/" + (code == "gregory" ? "gregorian" : code), format.Style);
                 break;
             default:
                 string field = code switch

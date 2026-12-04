@@ -63,7 +63,8 @@ internal static class ParseGoals
         TokenParseNode? bodyTree = null;
         Action<TokenParseNode>? rememberBody = captureBody is null ? null : tree => bodyTree = tree;
         FormalParametersSyntax formals = Parse<FormalParametersSyntax>(parameterSource, annexB: true, hashbang: false,
-            grammar: parameterFlags, captureTree: captureParameters is null ? null : tree => parameterTree = tree);
+            grammar: parameterFlags, captureTree: captureParameters is null ? null : tree => parameterTree = tree,
+            initialLineStart: false);
         var statements = Parse<StatementListSyntax<IStatementSyntax>>(bodySource, annexB: true, hashbang: false,
             grammar: bodyFlags, captureTree: rememberBody);
         Token? directive = SyntaxDirectives.UseStrict(statements);
@@ -97,8 +98,8 @@ internal static class ParseGoals
 
     internal static T Parse<T>(SourceText source, bool annexB, bool strict = false, bool hashbang = true,
         GrammarFlags grammar = GrammarFlags.None, IReadOnlyCollection<string>? privateNames = null,
-        Action<TokenParseNode>? captureTree = null) =>
-        new TokenGrammarInput<T>(CreatePass(source, annexB, strict, hashbang, grammar, privateNames))
+        Action<TokenParseNode>? captureTree = null, bool initialLineStart = true) =>
+        new TokenGrammarInput<T>(CreatePass(source, annexB, strict, hashbang, grammar, privateNames, initialLineStart: initialLineStart))
         {
             Complete = captureTree is null ? null : (_, node) => captureTree(node),
         }.Parse();
@@ -113,10 +114,10 @@ internal static class ParseGoals
 
     private static TokenGrammarPass CreatePass(SourceText source, bool annexB, bool strict = false,
         bool hashbang = true, GrammarFlags grammar = GrammarFlags.None, IReadOnlyCollection<string>? privateNames = null,
-        Func<TokenParseNode, TokenParseNode>? selectSyntax = null)
+        Func<TokenParseNode, TokenParseNode>? selectSyntax = null, bool initialLineStart = true)
     {
         var terminals = new EcmaTerminals(source, annexB);
-        var tokens = new LexicalTokenSource<Token, EcmaSyntaxException>(EcmaLexicalGrammar.Bind(source, annexB, hashbang),
+        var tokens = new LexicalTokenSource<Token, EcmaSyntaxException>(EcmaLexicalGrammar.Bind(source, annexB, hashbang, initialLineStart),
             token => token.Kind == TokenKind.EndOfFile, terminals.Match);
         GrammarFlags flags = grammar | (strict ? GrammarFlags.Strict : GrammarFlags.None);
         return new TokenGrammarPass(tokens, (int)flags)

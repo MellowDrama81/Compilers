@@ -140,7 +140,7 @@ internal sealed partial class StandardsIntl
 
         internal Operands(IntlMathematicalValue value, int exponent)
         {
-            (whole, fraction, visible) = value.Parts();
+            (whole, fraction, visible) = (value with { Scale = value.Scale - exponent }).Parts();
             significantFraction = fraction;
             visibleSignificant = visible;
             if (significantFraction.IsZero) visibleSignificant = 0;

@@ -1,6 +1,7 @@
 ﻿using Mellow.EcmaScript.Operators;
 using Mellow.EcmaScript.Values;
 using System.Globalization;
+using System.Numerics;
 using System.Text.RegularExpressions;
 
 namespace Mellow.EcmaScript.Builtins
@@ -74,10 +75,10 @@ namespace Mellow.EcmaScript.Builtins
             ["ReferenceError"] = ErrorConstructor("ReferenceError"),
             ["EvalError"] = ErrorConstructor("EvalError"),
             ["URIError"] = ErrorConstructor("URIError"),
-            ["parseInt"] = Function("parseInt", ParseInt),
-            ["parseFloat"] = Function("parseFloat", ParseFloat),
-            ["isNaN"] = Function("isNaN", args => BooleanValue.From(double.IsNaN(Coerce(Arguments.Get(args, 0))))),
-            ["isFinite"] = Function("isFinite", args => BooleanValue.From(double.IsFinite(Coerce(Arguments.Get(args, 0))))),
+            ["parseInt"] = Member("parseInt", 2, ParseInt).Value,
+            ["parseFloat"] = Member("parseFloat", 1, ParseFloat).Value,
+            ["isNaN"] = Member("isNaN", 1, args => BooleanValue.From(double.IsNaN(TestNumber(args)))).Value,
+            ["isFinite"] = Member("isFinite", 1, args => BooleanValue.From(double.IsFinite(TestNumber(args)))).Value,
         };
 
         /// <summary>The built-in global called <paramref name="name"/>, or <c>undefined</c>.</summary>
@@ -115,10 +116,11 @@ namespace Mellow.EcmaScript.Builtins
         private static NativeFunction CreateString() => new NativeFunction(
             "String",
             (thisValue, args) => new StringValue(args.Count == 0 ? "" : args[0] is SymbolValue symbol ? symbol.ToString() : args[0].AsString()),
-            new[] { Member("raw", StringRaw) }.Concat(AddedString()))
+            new[] { Member("raw", 1, StringRaw) }.Concat(AddedString()))
             {
                 PrototypeObject = () => Realm.Current.StringPrototype,
                 InstanceTest = value => value is PrimitiveObject { Value: StringValue },
+                Arity = 1,
             };
 
         /// <summary>
@@ -129,6 +131,21 @@ namespace Mellow.EcmaScript.Builtins
         private static IValue StringRaw(IReadOnlyList<IValue> args)
         {
             IValue strings = Arguments.Get(args, 0);
+            if (Realm.Current.IsStandards)
+            {
+                IValue template = Conversions.ToObject(strings);
+                IValue rawStrings = Conversions.ToObject(PropertyAccess.Get(template, new StringValue("raw"), template));
+                long lengthOfRaw = (long)Math.Clamp(Operations.ToIntegerOrInfinity(
+                    PropertyAccess.Get(rawStrings, new StringValue("length"), rawStrings)), 0, Operations.MaxExactInteger - 1d);
+                System.Text.StringBuilder result = new();
+                for (long index = 0; index < lengthOfRaw; index++)
+                {
+                    StringValue key = new(index.ToString(CultureInfo.InvariantCulture));
+                    result.Append(PropertyAccess.Get(rawStrings, key, rawStrings).AsString());
+                    if (index + 1 < lengthOfRaw && index + 1 < args.Count) result.Append(args[(int)index + 1].AsString());
+                }
+                return new StringValue(result.ToString());
+            }
             if (Operations.IsNullish(strings))
                 throw new ScriptException(new ErrorValue("TypeError", "String.raw expects a template, or an object with a raw list"));
 
@@ -159,44 +176,43 @@ namespace Mellow.EcmaScript.Builtins
 
             // These keep integers as integers.
             // Math.Abs(long.MinValue) would overflow, so that one becomes a number.
-            Member("abs", args => Arguments.Get(args, 0) is IntegerValue integer && integer.Value != long.MinValue
+            Member("abs", 1, args => Arguments.Get(args, 0) is IntegerValue integer && integer.Value != long.MinValue
                 ? new IntegerValue(Math.Abs(integer.Value))
                 : new NumberValue(Math.Abs(Number(args, 0)))),
             // .NET's Math.Sign throws for NaN; JavaScript returns NaN.
-            Member("sign", args => double.IsNaN(Number(args, 0)) || Number(args, 0) == 0 ? Whole(Number(args, 0)) : new IntegerValue(Math.Sign(Number(args, 0)))),
-            Member("min", args => Extreme(args, preferLower: true)),
-            Member("max", args => Extreme(args, preferLower: false)),
-            Member("pow", args => Operations.Power(Arguments.Get(args, 0), Arguments.Get(args, 1))),
+            Member("sign", 1, args =>
+            {
+                double x = Number(args, 0);
+                return Whole(double.IsNaN(x) || x == 0 ? x : Math.Sign(x));
+            }),
+            Member("min", 2, args => Extreme(args, preferLower: true)),
+            Member("max", 2, args => Extreme(args, preferLower: false)),
+            Member("pow", 2, args => Realm.Current.IsStandards ? Whole(StandardsMath.Power(Number(args, 0), Number(args, 1)))
+                : Operations.Power(Arguments.Get(args, 0), Arguments.Get(args, 1))),
 
             // Unlike JavaScript, which has a single number type, these return integers so the result can be used as an index.
-            Member("floor", args => Whole(Math.Floor(Number(args, 0)))),
-            Member("ceil", args => Whole(Math.Ceiling(Number(args, 0)))),
-            Member("trunc", args => Whole(Math.Truncate(Number(args, 0)))),
+            Member("floor", 1, args => Whole(Math.Floor(Number(args, 0)))),
+            Member("ceil", 1, args => Whole(Math.Ceiling(Number(args, 0)))),
+            Member("trunc", 1, args => Whole(Math.Truncate(Number(args, 0)))),
             // Halves round up, as in JavaScript: Math.round(-2.5) is -2.
-            Member("round", args => Round(Number(args, 0))),
+            Member("round", 1, args => Round(Number(args, 0))),
             Member("f16round", 1, args => Whole((double)(Half)Operations.ToArithmetic(Arguments.Get(args, 0)).AsDouble())),
 
-            Member("sqrt", args => new NumberValue(Math.Sqrt(Number(args, 0)))),
-            Member("cbrt", args => new NumberValue(Math.Cbrt(Number(args, 0)))),
-            Member("exp", args => new NumberValue(Math.Exp(Number(args, 0)))),
-            Member("log", args => new NumberValue(Math.Log(Number(args, 0)))),
-            Member("log2", args => new NumberValue(Math.Log2(Number(args, 0)))),
-            Member("log10", args => new NumberValue(Math.Log10(Number(args, 0)))),
-            Member("sin", args => new NumberValue(Math.Sin(Number(args, 0)))),
-            Member("cos", args => new NumberValue(Math.Cos(Number(args, 0)))),
-            Member("tan", args => new NumberValue(Math.Tan(Number(args, 0)))),
-            Member("asin", args => new NumberValue(Math.Asin(Number(args, 0)))),
-            Member("acos", args => new NumberValue(Math.Acos(Number(args, 0)))),
-            Member("atan", args => new NumberValue(Math.Atan(Number(args, 0)))),
-            Member("atan2", args => new NumberValue(Math.Atan2(Number(args, 0), Number(args, 1)))),
-            Member("hypot", args => new NumberValue(Math.Sqrt(args.Sum(arg => arg.AsDouble() * arg.AsDouble())))),
+            MathFunction("sqrt", Math.Sqrt), MathFunction("cbrt", Math.Cbrt), MathFunction("exp", Math.Exp),
+            MathFunction("log", Math.Log), MathFunction("log2", Math.Log2), MathFunction("log10", Math.Log10),
+            MathFunction("sin", Math.Sin), MathFunction("cos", Math.Cos), MathFunction("tan", Math.Tan),
+            MathFunction("asin", Math.Asin), MathFunction("acos", Math.Acos), MathFunction("atan", Math.Atan),
+            Member("atan2", 2, args => new NumberValue(Math.Atan2(Number(args, 0), Number(args, 1)))),
+            Member("hypot", 2, args => new NumberValue(Realm.Current.IsStandards ? StandardsMath.Hypot(args.Select(arg => Operations.ToArithmetic(arg).AsDouble()))
+                : Math.Sqrt(args.Sum(arg => arg.AsDouble() * arg.AsDouble())))),
             Member("random", args => new NumberValue(Random.Shared.NextDouble())),
         }.Concat(AddedMath()));
 
         private static double Number(IReadOnlyList<IValue> args, int index)
         {
             IValue value = Arguments.Get(args, index);
-            return value is UndefinedValue ? double.NaN : value.AsDouble();
+            return Realm.Current.IsStandards ? Operations.ToArithmetic(value).AsDouble() :
+                value is UndefinedValue ? double.NaN : value.AsDouble();
         }
 
         /// <summary>A whole-number result as an integer, or as a number if it's out of range (or NaN/infinite).</summary>
@@ -209,7 +225,8 @@ namespace Mellow.EcmaScript.Builtins
         /// </summary>
         private static IValue Round(double value)
         {
-            double rounded = Math.Floor(value + 0.5);
+            double floor = Math.Floor(value);
+            double rounded = double.IsFinite(value) && value - floor >= 0.5 ? floor + 1 : floor;
             return Whole(rounded == 0 && (value < 0 || double.IsNegative(value)) ? -0.0 : rounded);
         }
 
@@ -218,7 +235,7 @@ namespace Mellow.EcmaScript.Builtins
             double best = preferLower ? double.PositiveInfinity : double.NegativeInfinity;
             foreach (IValue argument in args)
             {
-                double candidate = argument.AsDouble();
+                double candidate = Realm.Current.IsStandards ? Operations.ToArithmetic(argument).AsDouble() : argument.AsDouble();
                 best = preferLower ? Math.Min(best, candidate) : Math.Max(best, candidate);
             }
             return Operations.FromDouble(best);
@@ -239,15 +256,15 @@ namespace Mellow.EcmaScript.Builtins
             return value is BigIntValue big ? NumberFromBigInt(big) : value;
         }, new[]
         {
-            Member("isInteger", args => BooleanValue.From(Arguments.Get(args, 0) switch
+            Member("isInteger", 1, args => BooleanValue.From(Arguments.Get(args, 0) switch
             {
                 IntegerValue => true,
                 NumberValue number => double.IsFinite(number.Value) && number.Value == Math.Floor(number.Value),
                 _ => false,
             })),
             // Unlike the global isNaN and isFinite, these don't convert their argument: only numbers can be NaN or finite.
-            Member("isNaN", args => BooleanValue.From(Arguments.Get(args, 0) is NumberValue number && double.IsNaN(number.Value))),
-            Member("isFinite", args => BooleanValue.From(Arguments.Get(args, 0) switch
+            Member("isNaN", 1, args => BooleanValue.From(Arguments.Get(args, 0) is NumberValue number && double.IsNaN(number.Value))),
+            Member("isFinite", 1, args => BooleanValue.From(Arguments.Get(args, 0) switch
             {
                 IntegerValue => true,
                 NumberValue number => double.IsFinite(number.Value),
@@ -265,6 +282,7 @@ namespace Mellow.EcmaScript.Builtins
         }.Concat(AddedNumber()))
         {
             PrototypeObject = () => Realm.Current.NumberPrototype,
+            Arity = 1,
             InstanceTest = value => value is PrimitiveObject { Value: IntegerValue or NumberValue },
         };
 
@@ -275,8 +293,9 @@ namespace Mellow.EcmaScript.Builtins
         /// </summary>
         private static IValue ParseInt(IReadOnlyList<IValue> args)
         {
-            string text = Arguments.Text(args, 0, "").TrimStart();
-            int radix = Arguments.Integer(args, 1, 0);
+            bool standards = Realm.Current.IsStandards;
+            string text = NumericPrefix(args);
+            int radix = standards ? Operations.ToInt32(Arguments.Get(args, 1)) : Arguments.Integer(args, 1, 0);
             if (radix != 0 && (radix < 2 || radix > 36)) return new NumberValue(double.NaN);
 
             int position = 0;
@@ -293,6 +312,22 @@ namespace Mellow.EcmaScript.Builtins
                 position += 2;
             }
             if (radix == 0) radix = 10;
+
+            if (standards)
+            {
+                BigInteger integer = 0;
+                int first = position;
+                for (; position < text.Length; position++)
+                {
+                    int digit = DigitValue(text[position]);
+                    if (digit < 0 || digit >= radix) break;
+                    // Once the magnitude overflows binary64, more significant digits cannot bring it back into range.
+                    if (integer.GetBitLength() <= 1024) integer = integer * radix + digit;
+                }
+                if (position == first) return new NumberValue(double.NaN);
+                double magnitude = NumberValue.RoundBinaryInteger(integer);
+                return Operations.FromDouble(negative ? -magnitude : magnitude);
+            }
 
             long result = 0;
             int start = position;
@@ -315,7 +350,7 @@ namespace Mellow.EcmaScript.Builtins
             _ => -1,
         };
 
-        private static readonly Regex leadingFloat = new Regex(@"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", RegexOptions.Compiled);
+        private static readonly Regex leadingFloat = new Regex(@"^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?", RegexOptions.Compiled);
 
         /// <summary>
         /// <c>parseFloat(text)</c>: reads the longest number at the start of the text, ignoring leading whitespace and
@@ -323,13 +358,18 @@ namespace Mellow.EcmaScript.Builtins
         /// </summary>
         private static IValue ParseFloat(IReadOnlyList<IValue> args)
         {
-            string text = Arguments.Text(args, 0, "").TrimStart();
-            if (text.StartsWith("Infinity") || text.StartsWith("+Infinity")) return new NumberValue(double.PositiveInfinity);
-            if (text.StartsWith("-Infinity")) return new NumberValue(double.NegativeInfinity);
+            string text = NumericPrefix(args);
+            if (text.StartsWith("Infinity", StringComparison.Ordinal) || text.StartsWith("+Infinity", StringComparison.Ordinal))
+                return new NumberValue(double.PositiveInfinity);
+            if (text.StartsWith("-Infinity", StringComparison.Ordinal)) return new NumberValue(double.NegativeInfinity);
 
             Match match = leadingFloat.Match(text);
             return new NumberValue(match.Success ? double.Parse(match.Value, CultureInfo.InvariantCulture) : double.NaN);
         }
+
+        private static string NumericPrefix(IReadOnlyList<IValue> args) => Realm.Current.IsStandards
+            ? Operations.TrimNumericText(Arguments.Get(args, 0).AsString())
+            : Arguments.Text(args, 0, "").TrimStart();
 
         /// <summary>Converts a value to a number the way the global isNaN and isFinite do: text that isn't a number is NaN.</summary>
         private static double Coerce(IValue value) => value switch
@@ -342,6 +382,9 @@ namespace Mellow.EcmaScript.Builtins
                 : double.TryParse(text.Value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) ? parsed : double.NaN,
             _ => double.NaN,
         };
+
+        private static double TestNumber(IReadOnlyList<IValue> args) =>
+            Realm.Current.IsStandards ? Number(args, 0) : Coerce(Arguments.Get(args, 0));
 
         #endregion
 
@@ -377,6 +420,16 @@ namespace Mellow.EcmaScript.Builtins
             Member("fromEntries", 1, args =>
             {
                 ObjectValue result = Realm.NewObject();
+                if (Realm.Current.IsStandards)
+                {
+                    NativeFunction add = new("", (_, pair) =>
+                    {
+                        result.DefineOwn(ObjectOperations.ToPropertyKey(pair[0]), pair[1]);
+                        return UndefinedValue.Instance;
+                    });
+                    StandardsCollections.AddEntriesFromIterable(result, Arguments.Get(args, 0), add, pairs: true);
+                    return result;
+                }
                 if (Arguments.Get(args, 0) is MapValue map)
                 {
                     foreach (KeyValuePair<IValue, IValue> entry in map.Entries) result[entry.Key] = entry.Value;

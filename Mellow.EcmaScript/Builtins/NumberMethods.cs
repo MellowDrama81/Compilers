@@ -12,6 +12,7 @@ namespace Mellow.EcmaScript.Builtins
         {
             Method("toFixed", (number, args) =>
             {
+                if (Realm.Current.IsStandards) return StandardFixed(number.AsDouble(), Arguments.Get(args, 0));
                 int digits = Arguments.Integer(args, 0, 0);
                 if (digits < 0 || digits > 100) throw new Exception("toFixed digits must be between 0 and 100");
                 string format = "F" + digits.ToString(CultureInfo.InvariantCulture);
@@ -22,6 +23,7 @@ namespace Mellow.EcmaScript.Builtins
             }),
             Method("toString", (number, args) =>
             {
+                if (Realm.Current.IsStandards) return StandardRadix(number.AsDouble(), Arguments.Get(args, 0));
                 int radix = Arguments.Integer(args, 0, 10);
                 if (radix < 2 || radix > 36) throw new Exception("toString radix must be between 2 and 36");
                 if (radix == 10) return new StringValue(number.AsString());

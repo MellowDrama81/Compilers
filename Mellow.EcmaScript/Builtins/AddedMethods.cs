@@ -1,6 +1,8 @@
 ﻿using System.Globalization;
 using System.Text;
 using Mellow.EcmaScript.Operators;
+using Mellow.EcmaScript.Runtime;
+using Mellow.EcmaScript.Unicode;
 using Mellow.EcmaScript.Values;
 
 namespace Mellow.EcmaScript.Builtins
@@ -114,7 +116,7 @@ namespace Mellow.EcmaScript.Builtins
             ArrayMethod("toString", 0, (list, args) => ((IFunction)Get("join")).Call(list, []),
                 (receiver, _) => Read(receiver, new StringValue("join")) is IFunction join
                     ? join.Call(receiver, [])
-                    : ((IFunction)Realm.Current.ObjectPrototype[new StringValue("toString")]).Call(receiver, [])),
+                    : new StringValue($"[object {PrototypeMethods.Tag(receiver)}]")),
             ArrayMethod("toLocaleString", 0, (list, args) => ((IFunction)Get("join")).Call(list, []),
                 (receiver, args) => LocaleString(receiver, ReadLength(receiver), args)),
 
@@ -213,26 +215,42 @@ namespace Mellow.EcmaScript.Builtins
             // isWellFormed() / toWellFormed(): whether the text has no lone surrogates, and a copy with each replaced by U+FFFD.
             Method("isWellFormed", (text, args) => BooleanValue.From(!HasLoneSurrogate(text))),
             Method("toWellFormed", (text, args) => new StringValue(HasLoneSurrogate(text) ? WellFormed(text) : text)),
-            Method("normalize", (text, args) => new StringValue(text.Normalize(Arguments.Text(args, 0, "NFC") switch
-            {
-                "NFC" => NormalizationForm.FormC,
-                "NFD" => NormalizationForm.FormD,
-                "NFKC" => NormalizationForm.FormKC,
-                "NFKD" => NormalizationForm.FormKD,
-                string form => throw new ScriptException(new ErrorValue("RangeError", $"The normalization form should be one of NFC, NFD, NFKC, NFKD, not {form}")),
-            }))),
+            Method("normalize", (text, args) => NormalizeText(text, Arguments.Text(args, 0, "NFC"))),
             // localeCompare(other, locales?, options?): compares as an Intl.Collator with those arguments would (en-US by default), giving -1, 0 or 1.
             Method("localeCompare", (text, args) => Realm.Current.IsStandards
                 ? StandardsIntl.CompareStrings(text, Arguments.Get(args, 0).AsString(), Arguments.Get(args, 1), Arguments.Get(args, 2))
                 : new IntegerValue(IntlMethods.Compare(text, Arguments.Text(args, 0, "undefined"),
                     IntlMethods.ReadCollatorOptions(Arguments.Get(args, 1), Arguments.Get(args, 2))))),
-            Method("toLocaleLowerCase", (text, args) => new StringValue(
-                IntlLocaleId.Culture(IntlLocaleId.CanonicalizeList(Arguments.Get(args, 0))).TextInfo.ToLower(text))),
-            Method("toLocaleUpperCase", (text, args) => new StringValue(
-                IntlLocaleId.Culture(IntlLocaleId.CanonicalizeList(Arguments.Get(args, 0))).TextInfo.ToUpper(text))),
+            Method("toLocaleLowerCase", (text, args) => ChangeLocaleCase(text, Arguments.Get(args, 0), upper: false)),
+            Method("toLocaleUpperCase", (text, args) => ChangeLocaleCase(text, Arguments.Get(args, 0), upper: true)),
             Method("toString", (text, args) => new StringValue(text)),
             Method("valueOf", (text, args) => new StringValue(text)),
         };
+
+        private static StringValue NormalizeText(string text, string option)
+        {
+            NormalizationForm form = option switch
+            {
+                "NFC" => NormalizationForm.FormC,
+                "NFD" => NormalizationForm.FormD,
+                "NFKC" => NormalizationForm.FormKC,
+                "NFKD" => NormalizationForm.FormKD,
+                _ => throw new ScriptException(new ErrorValue("RangeError", $"The normalization form should be one of NFC, NFD, NFKC, NFKD, not {option}")),
+            };
+            return new StringValue(Realm.Current.IsStandards ? UnicodeText.Normalize(text, form) : text.Normalize(form));
+        }
+
+        private static StringValue ChangeLocaleCase(string text, IValue locales, bool upper)
+        {
+            IReadOnlyList<IntlLocaleId> requested = IntlLocaleId.CanonicalizeList(locales);
+            if (Realm.Current.IsStandards)
+            {
+                string language = requested.FirstOrDefault()?.Language ?? IntlLocaleId.Parse(IntlMethods.DefaultLocale).Language;
+                return new StringValue(UnicodeText.ChangeCase(text, upper, language));
+            }
+            TextInfo casing = IntlLocaleId.Culture(requested).TextInfo;
+            return new StringValue(upper ? casing.ToUpper(text) : casing.ToLower(text));
+        }
 
         private static bool HasLoneSurrogate(string text)
         {
@@ -268,6 +286,7 @@ namespace Mellow.EcmaScript.Builtins
             // toExponential(digits?): one digit before the point and `digits` after, as many as needed if left out.
             Method("toExponential", (number, args) =>
             {
+                if (Realm.Current.IsStandards) return StandardDecimal(number.AsDouble(), Arguments.Get(args, 0), exponential: true);
                 double value = number.AsDouble();
                 if (!double.IsFinite(value)) return new StringValue(number.AsString());
                 if (Arguments.IsMissing(args, 0))
@@ -280,6 +299,7 @@ namespace Mellow.EcmaScript.Builtins
             // or small for them, as in JavaScript.
             Method("toPrecision", (number, args) =>
             {
+                if (Realm.Current.IsStandards) return StandardDecimal(number.AsDouble(), Arguments.Get(args, 0), exponential: false);
                 if (Arguments.IsMissing(args, 0)) return new StringValue(number.AsString());
                 double value = number.AsDouble();
                 if (!double.IsFinite(value)) return new StringValue(number.AsString());
@@ -396,6 +416,7 @@ namespace Mellow.EcmaScript.Builtins
         /// <summary><c>Boolean(value)</c>: whether the value is truthy. <c>Boolean.prototype</c> has <c>toString</c> and <c>valueOf</c>.</summary>
         private static NativeFunction CreateBoolean() => new NativeFunction("Boolean", (thisValue, args) => BooleanValue.From(Arguments.Get(args, 0).AsBool()))
         {
+            Arity = 1,
             PrototypeObject = () => Realm.Current.BooleanPrototype,
             InstanceTest = value => value is PrimitiveObject { Value: BooleanValue },
         };
@@ -422,9 +443,10 @@ namespace Mellow.EcmaScript.Builtins
             return false;
         }
 
-        private static IValue NumberFromBigInt(BigIntValue big) => (double)big.Value is double value && value == Math.Floor(value) && Math.Abs(value) < 9e15
-            ? new IntegerValue((long)value)
-            : new NumberValue((double)big.Value);
+        private static IValue NumberFromBigInt(BigIntValue big) => Realm.Current.IsStandards
+            ? Operations.FromDouble(NumberValue.RoundBinaryInteger(big.Value))
+            : (double)big.Value is double value && value == Math.Floor(value) && Math.Abs(value) < 9e15
+                ? new IntegerValue((long)value) : new NumberValue((double)big.Value);
 
         private static IEnumerable<IValue> ArrayLike(IValue source)
         {
@@ -448,32 +470,33 @@ namespace Mellow.EcmaScript.Builtins
 
         private static IEnumerable<KeyValuePair<string, IValue>> AddedMath() => new[]
         {
-            MathFunction("log1p", x => Math.Log(1 + x)),
-            MathFunction("expm1", x => Math.Exp(x) - 1), MathFunction("sinh", Math.Sinh), MathFunction("cosh", Math.Cosh),
+            MathFunction("log1p", StandardsMath.LogOnePlus),
+            MathFunction("expm1", StandardsMath.ExpMinusOne), MathFunction("sinh", Math.Sinh), MathFunction("cosh", Math.Cosh),
             MathFunction("tanh", Math.Tanh), MathFunction("asinh", Math.Asinh), MathFunction("acosh", Math.Acosh),
             MathFunction("atanh", Math.Atanh), MathFunction("fround", x => (double)(float)x),
-            Member("clz32", args => new IntegerValue(System.Numerics.BitOperations.LeadingZeroCount((uint)ToInt32(Arguments.Get(args, 0))))),
-            Member("imul", args => new IntegerValue(unchecked(ToInt32(Arguments.Get(args, 0)) * ToInt32(Arguments.Get(args, 1))))),
+            Member("clz32", 1, args => new IntegerValue(System.Numerics.BitOperations.LeadingZeroCount((uint)ToInt32(Arguments.Get(args, 0))))),
+            Member("imul", 2, args => new IntegerValue(unchecked(ToInt32(Arguments.Get(args, 0)) * ToInt32(Arguments.Get(args, 1))))),
             Constant("LN2", new NumberValue(Math.Log(2))), Constant("LN10", new NumberValue(Math.Log(10))),
             Constant("LOG2E", new NumberValue(1 / Math.Log(2))), Constant("LOG10E", new NumberValue(1 / Math.Log(10))),
             Constant("SQRT2", new NumberValue(Math.Sqrt(2))), Constant("SQRT1_2", new NumberValue(Math.Sqrt(0.5))),
         };
 
         private static KeyValuePair<string, IValue> MathFunction(string name, Func<double, double> function) =>
-            Member(name, args => new NumberValue(function(Arguments.Get(args, 0).AsDouble())));
+            Member(name, 1, args => new NumberValue(function(Number(args, 0))));
 
         /// <summary>A number as a 32-bit integer, as JavaScript's bitwise operators see it.</summary>
         private static int ToInt32(IValue value)
         {
+            if (Realm.Current.IsStandards) return Operations.ToInt32(value);
             double number = value.AsDouble();
             return double.IsFinite(number) ? unchecked((int)(long)Math.Truncate(number % 4294967296.0)) : 0;
         }
 
         private static IEnumerable<KeyValuePair<string, IValue>> AddedNumber() => new[]
         {
-            Member("isSafeInteger", args => BooleanValue.From(Arguments.Get(args, 0) switch
+            Member("isSafeInteger", 1, args => BooleanValue.From(Arguments.Get(args, 0) switch
             {
-                IntegerValue integer => Math.Abs(integer.Value) <= 9007199254740991,
+                IntegerValue integer => integer.Value is >= -9007199254740991 and <= 9007199254740991,
                 NumberValue number => double.IsFinite(number.Value) && number.Value == Math.Floor(number.Value) && Math.Abs(number.Value) <= 9007199254740991,
                 _ => false,
             })),
@@ -578,7 +601,7 @@ namespace Mellow.EcmaScript.Builtins
             Member("groupBy", 2, args =>
             {
                 ObjectValue groups = new ObjectValue(UndefinedValue.Instance);
-                foreach ((IValue key, IValue item) in Group(args, "Object.groupBy"))
+                foreach ((IValue key, IValue item) in Group(args, "Object.groupBy", propertyKey: true))
                 {
                     IValue name = key is SymbolValue ? key : new StringValue(key.AsString());
                     if (groups[name] is not ListValue group) groups[name] = group = new ListValue(new List<IValue>());
@@ -589,11 +612,37 @@ namespace Mellow.EcmaScript.Builtins
         };
 
         /// <summary>Each item of the first argument with the key the callback (the second) gives it, for the groupBy functions.</summary>
-        internal static IEnumerable<(IValue Key, IValue Item)> Group(IReadOnlyList<IValue> args, string method)
+        internal static IEnumerable<(IValue Key, IValue Item)> Group(IReadOnlyList<IValue> args, string method, bool propertyKey = false)
         {
+            IValue items = Arguments.Get(args, 0);
+            if (Realm.Current.IsStandards)
+            {
+                if (Operations.IsNullish(items)) throw EnvironmentRecord.Error("TypeError", "Expected an iterable");
+                IFunction groupBy = Arguments.Function(args, 1, method);
+                IteratorRecord iterator = IteratorRecord.Open(items);
+                for (long position = 0; ; position++)
+                {
+                    IValue key;
+                    IValue item;
+                    try
+                    {
+                        if (position == 9_007_199_254_740_991L)
+                            throw EnvironmentRecord.Error("TypeError", "Too many items to group");
+                        if (!iterator.TryStep(out item)) yield break;
+                        key = groupBy.Call(UndefinedValue.Instance, [item, new IntegerValue(position)]);
+                        if (propertyKey) key = ObjectOperations.ToPropertyKey(key);
+                    }
+                    catch (ScriptException)
+                    {
+                        iterator.CloseAfterThrow();
+                        throw;
+                    }
+                    yield return (key, item);
+                }
+            }
             IFunction callback = Arguments.Function(args, 1, method);
             int index = 0;
-            foreach (IValue item in Iteration.Values(Arguments.Get(args, 0), ValueFormatter.FormatNested(Arguments.Get(args, 0)), $"grouped by {method}").ToArray())
+            foreach (IValue item in Iteration.Values(items, ValueFormatter.FormatNested(items), $"grouped by {method}").ToArray())
                 yield return (callback.Call(UndefinedValue.Instance, new[] { item, new IntegerValue(index++) }), item);
         }
 

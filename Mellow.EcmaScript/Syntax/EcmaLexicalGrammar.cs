@@ -31,14 +31,14 @@ internal static class EcmaLexicalGrammar
         CreateTokenizer(annexB: true, hashbang: true),
     ];
 
-    public static Func<int, int, Token> Bind(SourceText source, bool annexB, bool hashbang = true)
+    public static Func<int, int, Token> Bind(SourceText source, bool annexB, bool hashbang = true, bool initialLineStart = true)
     {
         var reader = new EcmaLexicalReader(source);
         var tokenizer = Tokenizers[(annexB ? 2 : 0) + (hashbang ? 1 : 0)];
         return (offset, goal) =>
         {
             reader.Offset = offset;
-            return tokenizer.Read(reader, goal);
+            return tokenizer.Read(reader, goal, initialLineStart);
         };
     }
 

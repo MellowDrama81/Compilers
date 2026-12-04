@@ -93,13 +93,11 @@ namespace Mellow.EcmaScript.Builtins
 
         internal static BigInteger ToBigInt(IValue value)
         {
-            if (Realm.Current.IsStandards) value = Conversions.ToPrimitive(value, PrimitiveHint.Number);
+            if (Realm.Current.IsStandards) return BigIntConstructor.ToBigInt(value);
             return value switch
             {
                 BigIntValue big => big.Value,
                 BooleanValue boolean => boolean.Value ? BigInteger.One : BigInteger.Zero,
-                StringValue text when Realm.Current.IsStandards => BigIntConstructor.Parse(text.Value)
-                    ?? throw new ScriptException(new ErrorValue("SyntaxError", "Invalid BigInt string")),
                 _ => throw TypeError($"Cannot convert {ValueFormatter.FormatNested(value)} to a BigInt"),
             };
         }

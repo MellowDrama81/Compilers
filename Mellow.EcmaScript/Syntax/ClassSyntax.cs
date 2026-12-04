@@ -180,6 +180,7 @@ internal sealed class ClassMethodSyntax : IClassNamedElementSyntax
         Parameters = method.Parameters;
         Body = method.Body;
         Flavor = method.Flavor;
+        Start = method.Start;
     }
 
     [Nonterminal]
@@ -202,6 +203,7 @@ internal sealed class ClassMethodSyntax : IClassNamedElementSyntax
     {
         Name = name;
         Accessor = accessor;
+        Start = accessor?.Start ?? name.PrivateName?.Start ?? name.Property!.Start;
         Parameters = parameters;
         Body = body;
         SyntaxDirectives.ValidateAccessorParameters(accessor, open, parameters, body);
@@ -214,6 +216,7 @@ internal sealed class ClassMethodSyntax : IClassNamedElementSyntax
     public bool IsOrdinary => Accessor is null && Flavor == FunctionFlavor.Ordinary;
     public FormalParametersSyntax Parameters { get; }
     public FunctionBodySyntax Body { get; }
+    public int Start { get; }
 }
 
 internal sealed class ClassStaticBlockSyntax : IClassElementSyntax

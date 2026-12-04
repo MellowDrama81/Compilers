@@ -3,8 +3,7 @@
 namespace Mellow.EcmaScript.Builtins
 {
     /// <summary>
-    /// The <c>Map</c> and <c>Set</c> globals and their methods, following JavaScript. <c>keys()</c>, <c>values()</c> and
-    /// <c>entries()</c> return lists rather than iterators, since the language has no iterators.
+    /// The compatibility <c>Map</c> and <c>Set</c> constructors and shared prototype methods.
     /// </summary>
     public static partial class CollectionMethods
     {
@@ -28,12 +27,12 @@ namespace Mellow.EcmaScript.Builtins
             MapMethod("keys", (map, args) => new IteratorValue(map.IterationEntries().Select(entry => entry.Key), IteratorKind.Map)),
             MapMethod("values", (map, args) => new IteratorValue(map.IterationEntries().Select(entry => entry.Value), IteratorKind.Map)),
             MapMethod("entries", (map, args) => new IteratorValue(map.IterationEntries().Select(Pair), IteratorKind.Map)),
-            // The callback receives (value, key, map), over a snapshot of the entries.
             MapMethod("forEach", (map, args) =>
             {
                 IFunction callback = Arguments.Function(args, 0, "forEach");
                 foreach (KeyValuePair<IValue, IValue> entry in map.IterationEntries())
-                    callback.Call(UndefinedValue.Instance, new[] { entry.Value, entry.Key, map });
+                    callback.Call(Realm.Current.IsStandards ? Arguments.Get(args, 1) : UndefinedValue.Instance,
+                        [entry.Value, entry.Key, map]);
                 return UndefinedValue.Instance;
             }),
         }.ToDictionary(method => method.Name);
@@ -64,9 +63,19 @@ namespace Mellow.EcmaScript.Builtins
 
         private static IValue Pair(KeyValuePair<IValue, IValue> entry) => new ListValue(new[] { entry.Key, entry.Value });
 
-        private static NativeFunction MapMethod(string name, Func<MapValue, IReadOnlyList<IValue>, IValue> implementation) =>
-            new NativeFunction(name, (thisValue, args) =>
-                implementation(thisValue as MapValue ?? throw new Exception($"{name} called on something that isn't a Map"), args));
+        internal static NativeFunction MapMethod(string name, Func<MapValue, IReadOnlyList<IValue>, IValue> implementation) =>
+            new NativeFunction(name, (receiver, args) => implementation(RequireMap(receiver, name), args))
+            {
+                Arity = name switch { "set" or "getOrInsert" or "getOrInsertComputed" => 2, "get" or "has" or "delete" or "forEach" => 1, _ => 0 },
+            };
+
+        internal static MapValue RequireMap(IValue receiver, string method = "size")
+        {
+            if (receiver is MapValue map) return map;
+            string message = $"{method} called on something that isn't a Map";
+            if (Realm.Current.IsStandards) throw new ScriptException(new ErrorValue("TypeError", message));
+            throw new Exception(message);
+        }
 
         #endregion
 
@@ -95,7 +104,8 @@ namespace Mellow.EcmaScript.Builtins
             {
                 IFunction callback = Arguments.Function(args, 0, "forEach");
                 foreach (IValue item in set.Iterate())
-                    callback.Call(UndefinedValue.Instance, new[] { item, item, set });
+                    callback.Call(Realm.Current.IsStandards ? Arguments.Get(args, 1) : UndefinedValue.Instance,
+                        [item, item, set]);
                 return UndefinedValue.Instance;
             }),
         }.Concat(AddedSetMethods()).ToDictionary(method => method.Name);
@@ -117,9 +127,19 @@ namespace Mellow.EcmaScript.Builtins
             IValue other => throw new Exception($"Set expects a list, not {other}"),
         }) { InstanceTest = value => value is SetValue };
 
-        private static NativeFunction SetMethod(string name, Func<SetValue, IReadOnlyList<IValue>, IValue> implementation) =>
-            new NativeFunction(name, (thisValue, args) =>
-                implementation(thisValue as SetValue ?? throw new Exception($"{name} called on something that isn't a Set"), args));
+        internal static NativeFunction SetMethod(string name, Func<SetValue, IReadOnlyList<IValue>, IValue> implementation) =>
+            new NativeFunction(name, (receiver, args) => implementation(RequireSet(receiver, name), args))
+            {
+                Arity = name is "clear" or "values" or "keys" or "entries" ? 0 : 1,
+            };
+
+        internal static SetValue RequireSet(IValue receiver, string method = "size")
+        {
+            if (receiver is SetValue set) return set;
+            string message = $"{method} called on something that isn't a Set";
+            if (Realm.Current.IsStandards) throw new ScriptException(new ErrorValue("TypeError", message));
+            throw new Exception(message);
+        }
 
         #endregion
     }

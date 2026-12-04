@@ -176,8 +176,12 @@ public sealed class Tokenizer<TReader, TToken>(
     where TReader : LexicalReader
 {
     public TToken Read(TReader reader, int lexicalGoal)
+        => Read(reader, lexicalGoal, initialLineStart: true);
+
+    /// <summary>Reads a token from a source or a fragment whose first line may continue an enclosing production.</summary>
+    public TToken Read(TReader reader, int lexicalGoal, bool initialLineStart)
     {
-        bool hasLineBreak = SkipTrivia(reader);
+        bool hasLineBreak = SkipTrivia(reader, initialLineStart);
         TToken token = reader.Offset == reader.Text.Length ? end(reader) : ReadToken(reader, lexicalGoal);
         return hasLineBreak ? afterLineBreak(token) : token;
     }
@@ -189,10 +193,10 @@ public sealed class Tokenizer<TReader, TToken>(
         throw error(reader, "Unexpected character", reader.Offset);
     }
 
-    private bool SkipTrivia(TReader reader)
+    private bool SkipTrivia(TReader reader, bool initialLineStart)
     {
         bool hasLineBreak = false;
-        bool atLineStart = reader.Offset == 0;
+        bool atLineStart = initialLineStart && reader.Offset == 0;
         while (reader.Offset < reader.Text.Length)
         {
             char value = reader.Text[reader.Offset];

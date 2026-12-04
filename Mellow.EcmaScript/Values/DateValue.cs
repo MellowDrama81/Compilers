@@ -195,8 +195,13 @@ namespace Mellow.EcmaScript.Values
         private static readonly Regex isoFormat = new Regex(
             @"^(?<year>[+-]\d{6}|\d{4})(?:-(?<month>\d{2})(?:-(?<day>\d{2}))?)?" +
             @"(?:T(?<hour>\d{2}):(?<minute>\d{2})(?::(?<second>\d{2})(?:\.(?<fraction>\d{1,9}))?)?)?" +
-            @"(?<zone>Z|[+-]\d{2}:\d{2})?$",
-            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+            @"(?<zone>Z|[+-]\d{2}:\d{2})?\z",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ECMAScript);
+
+        private static readonly Regex displayedDate = new(
+            @"^[A-Z][a-z]{2} (?<month>[A-Z][a-z]{2}) (?<day>\d{2}) (?<year>-?\d{4,6}) " +
+            @"(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT(?<sign>[+-])(?<offsetHour>\d{2})(?<offsetMinute>\d{2})(?: \([^\r\n]*\))?\z",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ECMAScript);
 
         /// <summary>
         /// Parses a date as JavaScript's <c>Date.parse</c> does: ISO 8601 first (a date alone is UTC, a date and time
@@ -208,6 +213,17 @@ namespace Mellow.EcmaScript.Values
             text = text.Trim();
             Match iso = isoFormat.Match(text);
             if (iso.Success) return ParseIso(iso);
+
+            Match displayed = displayedDate.Match(text);
+            if (displayed.Success)
+            {
+                int month = Array.IndexOf(monthNames, displayed.Groups["month"].Value);
+                if (month < 0) return double.NaN;
+                int Read(string name) => int.Parse(displayed.Groups[name].Value, CultureInfo.InvariantCulture);
+                double time = MakeTime(Read("year"), month, Read("day"), Read("hour"), Read("minute"), Read("second"), 0);
+                double offset = Read("offsetHour") * 60 + Read("offsetMinute");
+                return TimeClip(time - (displayed.Groups["sign"].Value == "-" ? -offset : offset) * 60000);
+            }
 
             return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal | DateTimeStyles.AllowWhiteSpaces, out DateTimeOffset parsed)
                 ? parsed.ToUnixTimeMilliseconds()
@@ -237,7 +253,10 @@ namespace Mellow.EcmaScript.Values
             if (zone.Length > 0)
             {
                 int sign = zone[0] == '-' ? -1 : 1;
-                double offset = sign * (int.Parse(zone[1..3], CultureInfo.InvariantCulture) * 3600000 + int.Parse(zone[4..6], CultureInfo.InvariantCulture) * 60000);
+                int offsetHour = int.Parse(zone[1..3], CultureInfo.InvariantCulture);
+                int offsetMinute = int.Parse(zone[4..6], CultureInfo.InvariantCulture);
+                if (offsetHour > 23 || offsetMinute > 59) return double.NaN;
+                double offset = sign * (offsetHour * 3600000 + offsetMinute * 60000);
                 return TimeClip(time - offset);
             }
 
@@ -300,7 +319,7 @@ namespace Mellow.EcmaScript.Values
         }
 
         private static string FormatYear(long year) =>
-            year >= 0 ? year.ToString("0000", CultureInfo.InvariantCulture) : "-" + Math.Abs(year).ToString("000000", CultureInfo.InvariantCulture);
+            year >= 0 ? year.ToString("0000", CultureInfo.InvariantCulture) : "-" + Math.Abs(year).ToString("0000", CultureInfo.InvariantCulture);
 
         private static string ZoneName(double time)
         {

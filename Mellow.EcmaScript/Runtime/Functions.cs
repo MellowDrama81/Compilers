@@ -334,11 +334,11 @@ public sealed partial class EcmaScriptRuntime
                     case FunctionProxyValue proxy:
                         result = result with { Tail = proxy.PrepareCall(tail.Receiver, tail.Arguments) };
                         break;
-                    case NativeFunction method when ReferenceEquals(method, PrototypeMethods.CallMethod):
-                        result = result with { Tail = PrototypeMethods.PrepareCall(tail.Receiver, tail.Arguments) };
-                        break;
-                    case NativeFunction method when ReferenceEquals(method, PrototypeMethods.ApplyMethod):
-                        result = result with { Tail = PrototypeMethods.PrepareApply(tail.Receiver, tail.Arguments) };
+                    case NativeFunction method when method.Implements(PrototypeMethods.CallMethod) || method.Implements(PrototypeMethods.ApplyMethod):
+                        using (method.FunctionRealm?.Enter())
+                            result = result with { Tail = method.Implements(PrototypeMethods.CallMethod) ?
+                                PrototypeMethods.PrepareCall(tail.Receiver, tail.Arguments) :
+                                PrototypeMethods.PrepareApply(tail.Receiver, tail.Arguments) };
                         break;
                     default:
                         return tail.Call();

@@ -30,7 +30,7 @@ internal static class CallOperations
         FunctionProxyValue proxy => proxy.IsConstructible,
         FunctionValue function => function.Mode == FunctionMode.Normal &&
             function.Kind is FunctionKind.Normal or FunctionKind.Class,
-        NativeFunction { Name: "BigInt" or "Symbol" } => false,
+        NativeFunction { Name: "BigInt" or "Symbol" } when !Realm.Current.IsStandards => false,
         IConstructor => true,
         NativeFunction native => native.IsRealmConstructor || Globals.IsNativeConstructor(native),
         _ => false,
@@ -75,10 +75,20 @@ internal static class CallOperations
             IValue prototype = newTarget[new StringValue("prototype")];
             if (PropertyAccess.IsObject(prototype)) typed.OwnPropertyStore.Prototype = prototype;
         }
-        if (constructor is NativeFunction { Name: "String" or "Number" or "Boolean" })
+        if (constructor is NativeFunction { Name: "String" or "Number" or "Boolean" } primitive)
         {
             IValue prototype = newTarget[new StringValue("prototype")];
-            return Conversions.ToObject(value, PropertyAccess.IsObject(prototype) ? prototype : null);
+            if (!PropertyAccess.IsObject(prototype))
+            {
+                Realm realm = RealmOf(newTarget);
+                prototype = primitive.Name switch
+                {
+                    "String" => realm.StringPrototype,
+                    "Number" => realm.NumberPrototype,
+                    _ => realm.BooleanPrototype,
+                };
+            }
+            return Conversions.ToObject(value, prototype);
         }
         return value;
     }

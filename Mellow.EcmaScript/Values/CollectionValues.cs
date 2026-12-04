@@ -93,6 +93,10 @@ namespace Mellow.EcmaScript.Values
 
         public MapValue() { }
 
+        internal MapValue(IValue prototype) => OwnPropertyStore = new ObjectValue(prototype);
+
+        internal ObjectValue? OwnPropertyStore { get; }
+
         /// <summary>The <c>[key, value]</c> pairs in insertion order.</summary>
         public IEnumerable<IValue> Iterate() => IterationEntries().Select(entry => (IValue)new ListValue(new[] { entry.Key, entry.Value }));
 
@@ -136,11 +140,17 @@ namespace Mellow.EcmaScript.Values
 
         public IValue this[IValue key]
         {
-            get => key == SymbolValue.Iterator ? Realm.Current.IsStandards ? Builtins.CollectionMethods.GetMapMethod("entries") : Iteration.IteratorMethod
+            get => OwnPropertyStore is { } store ? store.Get(key, this)
+                : key == SymbolValue.Iterator ? Realm.Current.IsStandards ? Builtins.CollectionMethods.GetMapMethod("entries") : Iteration.IteratorMethod
                 : key is StringValue { Value: "size" }
                 ? new IntegerValue(Entries.Count)
                 : key is StringValue name ? Builtins.CollectionMethods.GetMapMethod(name.Value) : UndefinedValue.Instance;
-            set => throw new Exception("Use map.set(key, value) to add entries to a Map");
+            set
+            {
+                if (OwnPropertyStore is null) throw new Exception("Use map.set(key, value) to add entries to a Map");
+                if (!OwnPropertyStore.TrySet(key, value, this))
+                    throw new ScriptException(new ErrorValue("TypeError", "Cannot assign a Map property"));
+            }
         }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
@@ -161,6 +171,10 @@ namespace Mellow.EcmaScript.Values
         private CollectionIteration? iteration;
 
         public SetValue() { }
+
+        internal SetValue(IValue prototype) => OwnPropertyStore = new ObjectValue(prototype);
+
+        internal ObjectValue? OwnPropertyStore { get; }
 
         /// <summary>The values in insertion order.</summary>
         public IEnumerable<IValue> Iterate() => Realm.Current.IsStandards
@@ -199,11 +213,17 @@ namespace Mellow.EcmaScript.Values
 
         public IValue this[IValue key]
         {
-            get => key == SymbolValue.Iterator ? Realm.Current.IsStandards ? Builtins.CollectionMethods.GetSetMethod("values") : Iteration.IteratorMethod
+            get => OwnPropertyStore is { } store ? store.Get(key, this)
+                : key == SymbolValue.Iterator ? Realm.Current.IsStandards ? Builtins.CollectionMethods.GetSetMethod("values") : Iteration.IteratorMethod
                 : key is StringValue { Value: "size" }
                 ? new IntegerValue(items.Count)
                 : key is StringValue name ? Builtins.CollectionMethods.GetSetMethod(name.Value) : UndefinedValue.Instance;
-            set => throw new Exception("Use set.add(value) to add values to a Set");
+            set
+            {
+                if (OwnPropertyStore is null) throw new Exception("Use set.add(value) to add values to a Set");
+                if (!OwnPropertyStore.TrySet(key, value, this))
+                    throw new ScriptException(new ErrorValue("TypeError", "Cannot assign a Set property"));
+            }
         }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);

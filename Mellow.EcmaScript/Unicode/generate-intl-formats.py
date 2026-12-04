@@ -114,6 +114,12 @@ def read_locale(root):
             add("date/skeleton/" + name + "/" + entry.attrib["id"] + "/" + entry.get("count", "other"), entry)
         for entry in calendar.findall("./dateTimeFormats/intervalFormats/intervalFormatFallback"):
             add("date/interval/" + name, entry)
+        for interval in calendar.findall("./dateTimeFormats/intervalFormats/intervalFormatItem"):
+            for entry in interval.findall("greatestDifference"):
+                add("date/range/" + name + "/" + interval.attrib["id"] + "/" + entry.attrib["id"], entry)
+        for width in calendar.findall("./cyclicNameSets/cyclicNameSet[@type='years']/cyclicNameContext/cyclicNameWidth"):
+            for entry in width.findall("cyclicName"):
+                add("date/yearName/" + name + "/" + width.attrib["type"] + "/" + entry.attrib["type"], entry)
         for element in ("months", "days", "dayPeriods", "quarters"):
             for context in calendar.findall(element + "/*"):
                 if "type" not in context.attrib:
@@ -153,6 +159,18 @@ def build(archive):
                 values = read_locale(ElementTree.fromstring(core.read(name)))
                 if values:
                     entries[locale] = values
+        periods = ElementTree.fromstring(core.read("common/supplemental/dayPeriods.xml"))
+        default_periods = next(rules for rules in periods.findall("dayPeriodRuleSet") if rules.get("type") is None)
+        for rules in default_periods.findall("dayPeriodRules"):
+            values = {}
+            for rule in rules.findall("dayPeriodRule"):
+                period = rule.attrib["type"]
+                if "at" in rule.attrib:
+                    values["date/period/at/" + period] = rule.attrib["at"]
+                else:
+                    values["date/period/range/" + period] = rule.attrib["from"] + "-" + rule.attrib["before"]
+            for locale in rules.attrib["locales"].split():
+                entries.setdefault(locale.replace("_", "-"), {}).update(values)
     return {"locales": entries, "parents": parents, "metazones": metazones}
 
 

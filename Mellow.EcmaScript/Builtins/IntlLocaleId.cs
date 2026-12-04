@@ -277,6 +277,14 @@ internal sealed record IntlLocaleId(string Language, string? Script, string? Reg
     internal string? SupportedBase()
     {
         string candidate = BaseName;
+        if (Variants.Length == 0 && Region is not null && Script is null &&
+            Data.LikelySubtags.TryGetValue(candidate.ToLowerInvariant(), out string? regional) &&
+            Data.LikelySubtags.TryGetValue(Language, out string? defaultLocale))
+        {
+            string regionalScript = regional.Split('-')[1];
+            if (regionalScript != defaultLocale.Split('-')[1] && available.Value.Contains(Language + "-" + regionalScript))
+                return candidate;
+        }
         while (true)
         {
             if (available.Value.Contains(candidate)) return candidate;

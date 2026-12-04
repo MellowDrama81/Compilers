@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Mellow.EcmaScript.Operators;
+using Mellow.EcmaScript.Unicode;
 using Mellow.EcmaScript.Values;
 
 namespace Mellow.EcmaScript.Builtins;
@@ -82,6 +83,14 @@ internal sealed partial class StandardsIntl
 
     private static int Compare(string left, string right, Collation settings)
     {
+        left = UnicodeText.Normalize(left);
+        right = UnicodeText.Normalize(right);
+        if (settings.Usage == "search" && settings.Sensitivity == "base" &&
+            settings.CompareInfo.Name.Split('-')[0] == "de")
+        {
+            left = ExpandGermanUmlauts(left);
+            right = ExpandGermanUmlauts(right);
+        }
         CompareOptions options = settings.Sensitivity switch
         {
             "base" => CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace,
@@ -93,6 +102,10 @@ internal sealed partial class StandardsIntl
         {
             left = WithoutPunctuation(left);
             right = WithoutPunctuation(right);
+        }
+        else if ((left.Length == 0) != (right.Length == 0) && WithoutPunctuation(left + right).Length == 0)
+        {
+            return left.Length == 0 ? -1 : 1;
         }
         if (settings.Numeric && NumericComparison(left, right, settings.CompareInfo, options) is int numeric)
             return Math.Sign(numeric);
@@ -110,13 +123,22 @@ internal sealed partial class StandardsIntl
         return Math.Sign(settings.CompareInfo.Compare(left, right, options));
     }
 
+    private static string ExpandGermanUmlauts(string value) => value.Replace("ä", "ae", StringComparison.Ordinal)
+        .Replace("ö", "oe", StringComparison.Ordinal).Replace("ü", "ue", StringComparison.Ordinal)
+        .Replace("Ä", "AE", StringComparison.Ordinal).Replace("Ö", "OE", StringComparison.Ordinal).Replace("Ü", "UE", StringComparison.Ordinal);
+
     private static string WithoutPunctuation(string value)
     {
         StringBuilder result = new(value.Length);
-        foreach (Rune code in value.EnumerateRunes())
-            if (Rune.GetUnicodeCategory(code) is not (UnicodeCategory.ConnectorPunctuation or UnicodeCategory.DashPunctuation or
+        for (int index = 0; index < value.Length;)
+        {
+            int length = char.IsSurrogatePair(value, index) ? 2 : 1;
+            UnicodeCategory category = CharUnicodeInfo.GetUnicodeCategory(value, index);
+            if (!char.IsWhiteSpace(value[index]) && category is not (UnicodeCategory.ConnectorPunctuation or UnicodeCategory.DashPunctuation or
                 UnicodeCategory.OpenPunctuation or UnicodeCategory.ClosePunctuation or UnicodeCategory.InitialQuotePunctuation or
-                UnicodeCategory.FinalQuotePunctuation or UnicodeCategory.OtherPunctuation)) result.Append(code);
+                UnicodeCategory.FinalQuotePunctuation or UnicodeCategory.OtherPunctuation)) result.Append(value, index, length);
+            index += length;
+        }
         return result.ToString();
     }
 

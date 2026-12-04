@@ -120,6 +120,13 @@ internal sealed partial class StandardsIntl
             shared.AddRange(first.Select(part => part with { Source = "shared" }));
             return shared;
         }
+        if (first.FirstOrDefault()?.Type == "plusSign" && first[0] == last.FirstOrDefault())
+        {
+            int prefix = 1;
+            while (prefix < Math.Min(first.Count, last.Count) && first[prefix] == last[prefix] &&
+                first[prefix].Type is "currency" or "literal") prefix++;
+            last = last.Skip(prefix).ToArray();
+        }
         if (format.Style == "currency" && first.LastOrDefault()?.Type == "currency" && first[^1] == last.LastOrDefault())
         {
             int tail = first.Count >= 2 && first[^2].Type == "literal" ? 2 : 1;
@@ -213,7 +220,9 @@ internal sealed partial class StandardsIntl
             for (int search = size; search >= 3; search--)
             {
                 string mark = "1" + new string('0', search);
-                string? candidate = NumberPattern(format, "decimal", format.CompactDisplay, "standard", mark, count);
+                string? candidate = NumberPattern(format, "decimal", format.CompactDisplay, "standard", mark, count, inheritRoot: false)
+                    ?? (format.CompactDisplay == "long" ? NumberPattern(format, "decimal", "short", "standard", mark, count, inheritRoot: false) : null)
+                    ?? NumberPattern(format, "decimal", format.CompactDisplay, "standard", mark, count);
                 if (candidate is null) continue;
                 if (candidate == "0") return (0, null);
                 int required = candidate.Count(character => character == '0');
@@ -223,10 +232,11 @@ internal sealed partial class StandardsIntl
         }
     }
 
-    private static string? NumberPattern(NumberSettings format, string style, string width, string sign, string scale, string category)
+    private static string? NumberPattern(NumberSettings format, string style, string width, string sign, string scale, string category,
+        bool inheritRoot = true)
     {
         string? Read(string system, string plural) =>
-            IntlFormats.Read(format.BaseLocale, $"number/pattern/{system}/{style}/{width}/{sign}/{scale}/{plural}");
+            IntlFormats.Read(format.BaseLocale, $"number/pattern/{system}/{style}/{width}/{sign}/{scale}/{plural}", inheritRoot);
         return Read(format.NumberingSystem, category) ?? Read(format.NumberingSystem, "other") ??
             Read("latn", category) ?? Read("latn", "other");
     }
@@ -245,8 +255,7 @@ internal sealed partial class StandardsIntl
         string[] units = unit.Split("-per-", StringSplitOptions.None);
         string Pattern(string name, string category) => IntlFormats.Read(locale, $"unit/{width}/{name}/{category}") ??
             IntlFormats.Read(locale, $"unit/{width}/{name}/other") ?? "{0} " + name;
-        if (units.Length == 2 && (IntlFormats.Read(locale, $"unit/{width}/{unit}/{plural}") ??
-            IntlFormats.Read(locale, $"unit/{width}/{unit}/other")) is string compound)
+        if (units.Length == 2 && (Compound(width) ?? (width == "narrow" ? Compound("short") : null)) is string compound)
             return SplitUnitWhitespace(Insert(compound, number).Select(part =>
                 part.Type == "literal" ? new FormatPart("unit", part.Value) : part));
         List<FormatPart> main = Insert(Pattern(units[0], plural), number).Select(part =>
@@ -260,6 +269,9 @@ internal sealed partial class StandardsIntl
         string per = IntlFormats.Read(locale, $"unit/{width}/per") ?? "{0}/{1}";
         return SplitUnitWhitespace(Insert(per, main, [new FormatPart("unit", denominator)]).Select(part =>
             part.Type == "literal" ? new FormatPart("unit", part.Value) : part));
+
+        string? Compound(string style) => IntlFormats.Read(locale, $"unit/{style}/{unit}/{plural}") ??
+            IntlFormats.Read(locale, $"unit/{style}/{unit}/other");
     }
 
     private static List<FormatPart> SplitUnitWhitespace(IEnumerable<FormatPart> parts)

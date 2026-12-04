@@ -32,7 +32,7 @@ HOST_ISSUES = {
 }
 # These feature tags describe proposals outside the published 17th edition.
 AFTER_EDITION = frozenset("""
-    Intl.Era-monthcode ShadowRealm Temporal decorators explicit-resource-management
+    Intl.Era-monthcode canonical-tz ShadowRealm Temporal decorators explicit-resource-management
     source-phase-imports source-phase-imports-module-source import-defer export-defer
     import-text import-bytes immutable-arraybuffer nonextensible-applies-to-private
     joint-iteration await-dictionary error-stack-accessor Atomics.pause

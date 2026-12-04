@@ -13,13 +13,20 @@ namespace Mellow.EcmaScript.Builtins
         public ErrorConstructor(string name, Realm? realm = null) : this(name, realm, new ObjectValue(UndefinedValue.Instance)) { }
 
         private ErrorConstructor(string name, Realm? realm, ObjectValue prototype)
-            : base(name, (thisValue, args) => CreateInRealm(name, args, realm))
+            : base(name, (thisValue, args) => CreateInRealm(name, args, realm), Members(name, realm))
         {
             prototype.DefineOwn(new StringValue("constructor"), this, enumerable: false);
             FunctionRealm = realm;
             PrototypeObject = () => realm?.ErrorPrototype(Name) ?? prototype;
             InstanceTest = value => value is ErrorValue error && (name == "Error" || error.Type == name);
             Arity = name == "AggregateError" ? 2 : 1;
+        }
+
+        private static IEnumerable<KeyValuePair<string, IValue>> Members(string name, Realm? realm)
+        {
+            if (name != "Error" || realm is null) yield break;
+            NativeFunction isError = new("isError", (_, args) => BooleanValue.From(Arguments.Get(args, 0) is ErrorValue)) { Arity = 1 };
+            yield return new("isError", isError.InRealm(realm));
         }
 
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)

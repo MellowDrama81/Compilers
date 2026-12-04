@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -15,6 +16,36 @@ namespace Mellow.EcmaScript.Values
         }
 
         public double Value { get; }
+
+        internal const int SubnormalExponent = 1074;
+
+        internal static BigInteger ExactBinaryUnits(double number)
+        {
+            // Every finite double is an integer multiple of the least positive subnormal, 2^-1074.
+            ulong bits = BitConverter.DoubleToUInt64Bits(number);
+            int exponent = (int)((bits >> 52) & 0x7ff);
+            ulong mantissa = bits & 0x000f_ffff_ffff_ffffUL;
+            if (exponent != 0) mantissa |= 1UL << 52;
+            BigInteger magnitude = (BigInteger)mantissa << Math.Max(exponent - 1, 0);
+            return double.IsNegative(number) ? -magnitude : magnitude;
+        }
+
+        internal static double FromBinaryUnits(BigInteger units) => RoundBinaryInteger(units, -SubnormalExponent);
+
+        internal static double RoundBinaryInteger(BigInteger integer, int exponent = 0)
+        {
+            BigInteger magnitude = BigInteger.Abs(integer);
+            int discarded = (int)Math.Max(0, magnitude.GetBitLength() - 53);
+            BigInteger significand = magnitude >> discarded;
+            if (discarded != 0)
+            {
+                BigInteger remainder = magnitude - (significand << discarded);
+                BigInteger midpoint = BigInteger.One << (discarded - 1);
+                if (remainder > midpoint || remainder == midpoint && !significand.IsEven) significand++;
+            }
+            double rounded = Math.ScaleB((double)significand, discarded + exponent);
+            return integer.Sign < 0 ? -rounded : rounded;
+        }
 
         public IValue this[IValue key]
         {

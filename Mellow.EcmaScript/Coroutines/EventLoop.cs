@@ -26,6 +26,8 @@ namespace Mellow.EcmaScript
         private static readonly AsyncLocal<bool> timersEnabled = new AsyncLocal<bool>();
 
         private readonly ConcurrentQueue<Action> jobs = new();
+        private readonly HashSet<IValue> keptObjects = new(ReferenceEqualityComparer.Instance);
+        private readonly List<WeakReference<Builtins.FinalizationRegistryValue>> finalizationRegistries = [];
         private readonly object externalJobs = new();
         private int pendingExternalJobs;
         private readonly List<PromiseValue> unhandled = new List<PromiseValue>();
@@ -83,6 +85,10 @@ namespace Mellow.EcmaScript
 
         internal void Enqueue(Action job) => jobs.Enqueue(job);
 
+        internal void KeepObject(IValue value) => keptObjects.Add(value);
+
+        internal void TrackFinalization(Builtins.FinalizationRegistryValue registry) => finalizationRegistries.Add(new(registry));
+
         internal void TrackExternalJob()
         {
             lock (externalJobs) pendingExternalJobs++;
@@ -123,9 +129,13 @@ namespace Mellow.EcmaScript
             int depth = CallStack.Depth;
             while (jobs.TryDequeue(out Action? job))
             {
-                job();
-                // A job that caught an exception may have left the calls it unwound on the call stack.
-                CallStack.TrimTo(depth);
+                try { job(); }
+                finally
+                {
+                    keptObjects.Clear();
+                    // A job that caught an exception may have left the calls it unwound on the call stack.
+                    CallStack.TrimTo(depth);
+                }
             }
 
             if (unhandled.Count > 0)
@@ -139,9 +149,16 @@ namespace Mellow.EcmaScript
         /// <summary>Runs promise jobs, then timers in order of when they're due (waiting for them), until there's nothing left.</summary>
         internal void RunUntilIdle(Func<bool>? finished = null)
         {
+            keptObjects.Clear();
             while (true)
             {
                 RunJobs();
+                foreach (WeakReference<Builtins.FinalizationRegistryValue> reference in finalizationRegistries.ToArray())
+                {
+                    if (!reference.TryGetTarget(out Builtins.FinalizationRegistryValue? registry)) finalizationRegistries.Remove(reference);
+                    else if (registry.HasCollectedRegistrations) Enqueue(registry.Cleanup);
+                }
+                if (!jobs.IsEmpty) continue;
                 if (finished?.Invoke() == true || timers.Count == 0) return;
                 KeyValuePair<(long Due, long Id), Timer> next = timers.First();
                 long wait = next.Key.Due - clock.ElapsedMilliseconds;
@@ -157,7 +174,8 @@ namespace Mellow.EcmaScript
                 Timer timer = next.Value;
                 if (timer.Interval is long interval) Schedule(next.Key.Id, Math.Max(next.Key.Due + interval, clock.ElapsedMilliseconds), timer);
 
-                timer.Callback.Call(UndefinedValue.Instance, timer.Arguments);
+                try { timer.Callback.Call(UndefinedValue.Instance, timer.Arguments); }
+                finally { keptObjects.Clear(); }
             }
         }
 

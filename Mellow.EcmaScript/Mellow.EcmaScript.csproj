@@ -14,6 +14,8 @@
     <EmbeddedResource Include="Unicode\intl-data.json.gz" LogicalName="Mellow.EcmaScript.Unicode.IntlData" />
     <EmbeddedResource Include="Unicode\intl-formats.zip" LogicalName="Mellow.EcmaScript.Unicode.IntlFormats" />
     <EmbeddedResource Include="Unicode\boundary-data.json.gz" LogicalName="Mellow.EcmaScript.Unicode.BoundaryData" />
+    <EmbeddedResource Include="Unicode\case-data.json.gz" LogicalName="Mellow.EcmaScript.Unicode.CaseData" />
+    <EmbeddedResource Include="Unicode\time-zone-data.zip" LogicalName="Mellow.EcmaScript.Unicode.TimeZoneData" />
   </ItemGroup>
 
 </Project>

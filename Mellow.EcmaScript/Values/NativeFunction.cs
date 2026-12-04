@@ -21,6 +21,9 @@ namespace Mellow.EcmaScript.Values
         internal Realm? FunctionRealm { get; init; }
         internal bool IsRealmConstructor { get; init; }
         internal IValue? FunctionParent { get; init; }
+        private NativeFunction? original;
+
+        internal bool Implements(NativeFunction method) => ReferenceEquals(original ?? this, method);
 
         internal NativeFunction InRealm(Realm realm)
         {
@@ -30,6 +33,7 @@ namespace Mellow.EcmaScript.Values
             {
                 Arity = Arity,
                 FunctionRealm = realm,
+                original = original ?? this,
                 IsRealmConstructor = Builtins.Globals.IsNativeConstructor(this),
                 InstanceTest = InstanceTest,
                 PrototypeObject = PrototypeObject is null ? null : GetPrototype,
@@ -113,7 +117,17 @@ namespace Mellow.EcmaScript.Values
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
 
-        public override string ToString() => $"function {Name}() {{ [native code] }}";
+        public override string ToString()
+        {
+            if (!Realm.Current.IsStandards) return $"function {Name}() {{ [native code] }}";
+            string accessor = Name.StartsWith("get ", StringComparison.Ordinal) || Name.StartsWith("set ", StringComparison.Ordinal)
+                ? Name[..4] : "";
+            string name = Name[accessor.Length..];
+            if (name.Length > 0 && (!char.IsAsciiLetter(name[0]) && name[0] is not ('_' or '$') ||
+                name.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('_' or '$'))))
+                name = Builtins.Json.Quote(name);
+            return $"function {accessor}{name}() {{ [native code] }}";
+        }
     }
 
     /// <summary>Helpers for reading arguments to native functions.</summary>
@@ -123,7 +137,10 @@ namespace Mellow.EcmaScript.Values
         {
             if (!PropertyAccess.IsObject(value))
                 throw new ScriptException(new ErrorValue("TypeError", "Expected an array-like object"));
-            double length = value[new StringValue("length")].AsDouble();
+            StringValue lengthKey = new("length");
+            double length = Realm.Current.IsStandards
+                ? Operations.ToIntegerOrInfinity(PropertyAccess.Get(value, lengthKey, value))
+                : value[lengthKey].AsDouble();
             if (length > int.MaxValue)
                 throw new ScriptException(new ErrorValue("RangeError", "The array-like length is too large"));
             if (double.IsNaN(length) || length <= 0) return [];

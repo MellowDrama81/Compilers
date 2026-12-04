@@ -54,12 +54,18 @@ namespace Mellow.EcmaScript.Values
         private Realm(bool standards = false)
         {
             IsStandards = standards;
+            ThrowTypeError = new NativeFunction("", (_, _) =>
+            {
+                using IDisposable scope = Enter();
+                throw new ScriptException(new ErrorValue("TypeError", "Access to this property is restricted"));
+            }) { FunctionRealm = this };
             ObjectPrototype = new ObjectValue(UndefinedValue.Instance) { HasImmutablePrototype = standards };
             FunctionPrototype = standards ? new FunctionPrototypeObject(ObjectPrototype) : new ObjectValue(ObjectPrototype);
             ArrayPrototype = new ObjectValue(ObjectPrototype);
-            StringPrototype = new ObjectValue(ObjectPrototype);
-            NumberPrototype = new ObjectValue(ObjectPrototype);
-            BooleanPrototype = new ObjectValue(ObjectPrototype);
+            StringPrototype = standards ? new PrimitiveObject(ObjectPrototype, new StringValue("")) : new ObjectValue(ObjectPrototype);
+            if (standards) StringPrototype.DefineDataProperty(new StringValue("length"), new IntegerValue(0), false, false, false);
+            NumberPrototype = standards ? new PrimitiveObject(ObjectPrototype, new IntegerValue(0)) : new ObjectValue(ObjectPrototype);
+            BooleanPrototype = standards ? new PrimitiveObject(ObjectPrototype, BooleanValue.False) : new ObjectValue(ObjectPrototype);
             SymbolPrototype = new ObjectValue(ObjectPrototype);
             BigIntPrototype = new ObjectValue(ObjectPrototype);
             DatePrototype = new ObjectValue(ObjectPrototype);
@@ -71,12 +77,13 @@ namespace Mellow.EcmaScript.Values
             WrappedIteratorPrototype = new ObjectValue(IteratorPrototype);
 
             Fill(ObjectPrototype, PrototypeMethods.Object, "Object");
-            Fill(FunctionPrototype, PrototypeMethods.Function, "Function");
+            Fill(FunctionPrototype, standards ? PrototypeMethods.Function.Select(method => method.InRealm(this)) : PrototypeMethods.Function, "Function");
             Fill(ArrayPrototype, ArrayMethods.Names.Select(name => (NativeFunction)ArrayMethods.Get(name)), "Array");
             ArrayPrototype.DefineOwn(SymbolValue.Iterator,
                 standards ? ArrayMethods.Get("values") : Iteration.IteratorMethod, enumerable: false);
             if (standards)
             {
+                FunctionPrototype.DefineDataProperty(SymbolValue.HasInstance, PrototypeMethods.HasInstanceMethod.InRealm(this), false, false, false);
                 ObjectValue unscopables = new(NullValue.Instance);
                 foreach (string name in new[] { "at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast",
                     "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values" })
@@ -84,7 +91,15 @@ namespace Mellow.EcmaScript.Values
                 ArrayPrototype.DefineDataProperty(SymbolValue.Unscopables, unscopables, false, false, true);
             }
             ArrayIntrinsicPrototype = standards ? new ListValue(ArrayPrototype, ObjectPrototype) : ArrayPrototype;
-            Fill(StringPrototype, StringMethods.Names.Select(name => (NativeFunction)StringMethods.Get(name)), "String");
+            IEnumerable<NativeFunction> stringMethods = StringMethods.Names.Select(name => (NativeFunction)StringMethods.Get(name));
+            Fill(StringPrototype, standards ? stringMethods.Select(method => method.InRealm(this)) : stringMethods, "String");
+            if (standards)
+            {
+                foreach (NativeFunction method in StringMethods.LegacyMethods())
+                    StringPrototype.DefineOwn(new StringValue(method.Name), method.InRealm(this), enumerable: false);
+                StringPrototype.DefineOwn(new StringValue("trimLeft"), StringPrototype[new StringValue("trimStart")], enumerable: false);
+                StringPrototype.DefineOwn(new StringValue("trimRight"), StringPrototype[new StringValue("trimEnd")], enumerable: false);
+            }
             StringPrototype.DefineOwn(SymbolValue.Iterator,
                 standards ? Iteration.StringIterator(this) : Iteration.IteratorMethod, enumerable: false);
             Fill(NumberPrototype, NumberMethods.Names.Select(name => (NativeFunction)NumberMethods.Get(name)), "Number");
@@ -95,7 +110,6 @@ namespace Mellow.EcmaScript.Values
                     new NativeFunction("[Symbol.asyncIterator]", (receiver, _) => receiver) { FunctionRealm = this }, enumerable: false);
                 SymbolValue.InitializePrototype(SymbolPrototype);
                 BigIntValue.InitializePrototype(BigIntPrototype);
-                Fill(DatePrototype, DateMethods.Names.Select(name => (NativeFunction)DateMethods.Get(name)), "Date");
                 IntrinsicRegExpConstructor = new StandardsRegExp(this);
             }
             Global = new GlobalObject(this);
@@ -106,8 +120,7 @@ namespace Mellow.EcmaScript.Values
 
         public ObjectValue ObjectPrototype { get; }
         public ObjectValue FunctionPrototype { get; }
-        internal NativeFunction ThrowTypeError { get; } = new("", (_, _) =>
-            throw new ScriptException(new ErrorValue("TypeError", "Access to this property is restricted")));
+        internal NativeFunction ThrowTypeError { get; }
         public ObjectValue ArrayPrototype { get; }
         internal IValue ArrayIntrinsicPrototype { get; }
         internal IFunction? IntrinsicArrayConstructor { get; set; }
@@ -124,6 +137,8 @@ namespace Mellow.EcmaScript.Values
         internal ObjectValue BigIntPrototype { get; }
         internal ObjectValue DatePrototype { get; }
         internal ObjectValue RegExpPrototype { get; }
+        internal StandardsCollections Collections => collections ??= new StandardsCollections(this);
+        private StandardsCollections? collections;
         internal StandardsRegExp? IntrinsicRegExpConstructor { get; }
         internal ObjectValue PromisePrototype { get; }
         internal ObjectValue AsyncIteratorPrototype { get; }
@@ -187,6 +202,7 @@ namespace Mellow.EcmaScript.Values
         private sealed class FunctionPrototypeObject(IValue prototype) : ObjectValue(prototype), IFunction
         {
             public IValue Call(IValue thisValue, IEnumerable<IValue> arguments) => UndefinedValue.Instance;
+            public override string ToString() => "function () { [native code] }";
         }
 
         /// <summary>A new object with <c>Object.prototype</c> as its prototype, as an object literal makes.</summary>

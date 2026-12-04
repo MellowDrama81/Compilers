@@ -55,6 +55,7 @@ internal sealed partial class StandardsIntl
         TextOption(options, "localeMatcher", "lookup", "best fit");
         string? requestedCalendar = TextOption(options, "calendar");
         if (requestedCalendar is not null && !IntlLocaleId.IsType(requestedCalendar)) throw RangeError("Invalid calendar");
+        if (requestedCalendar is not null) requestedCalendar = IntlLocaleId.CanonicalType("ca", requestedCalendar.ToLowerInvariant());
         string? requestedNumbers = TextOption(options, "numberingSystem");
         if (requestedNumbers is not null && !IntlLocaleId.IsType(requestedNumbers)) throw RangeError("Invalid numbering system");
         IValue hour12 = IntlLocaleId.Read(options, "hour12");
@@ -99,14 +100,12 @@ internal sealed partial class StandardsIntl
         }
         else
         {
-            bool hasDate = dateFields.Take(5).Any(fields.ContainsKey);
+            bool hasDate = dateFields.Take(5).Any(field => field != "era" && fields.ContainsKey(field));
             bool hasTime = dateFields.Skip(5).Take(5).Any(fields.ContainsKey);
-            bool wantsDate = defaults is not DateDefaults.Time;
-            bool wantsTime = defaults is DateDefaults.Time or DateDefaults.All;
-            if (!(wantsDate && hasDate) && !(wantsTime && hasTime))
+            if (!(hasDate && defaults != DateDefaults.Time) && !(hasTime && defaults != DateDefaults.DateOnly))
             {
-                if (wantsDate) fields["year"] = fields["month"] = fields["day"] = "numeric";
-                if (wantsTime) fields["hour"] = fields["minute"] = fields["second"] = "numeric";
+                if (defaults != DateDefaults.Time) fields["year"] = fields["month"] = fields["day"] = "numeric";
+                if (defaults is DateDefaults.Time or DateDefaults.All) fields["hour"] = fields["minute"] = fields["second"] = "numeric";
             }
         }
 
@@ -192,12 +191,9 @@ internal sealed partial class StandardsIntl
             return new ZoneSettings((total < 0 ? "-" : "+") + $"{hour:D2}:{minute:D2}", null, TimeSpan.FromMinutes(total));
         }
         if (!namedZones.Value.TryGetValue(text, out var match)) throw RangeError($"Invalid time zone '{text}'");
-        TimeZoneInfo? zone = TimeZoneInfo.TryFindSystemTimeZoneById(match.Primary, out TimeZoneInfo? found) ? found :
-            TimeZoneInfo.TryFindSystemTimeZoneById(match.Id, out found) ? found : null;
-        if (zone is null && TimeZoneInfo.TryConvertIanaIdToWindowsId(match.Primary, out string? converted))
-            TimeZoneInfo.TryFindSystemTimeZoneById(converted, out zone);
-        if (zone is null && match.Primary == "UTC") zone = TimeZoneInfo.Utc;
-        return zone is null ? throw RangeError($"Time zone '{text}' is unavailable") : new ZoneSettings(match.Primary, zone, null);
+        IanaTimeZones rules = IanaTimeZones.Find(match.Primary) ?? IanaTimeZones.Find(match.Id) ??
+            throw RangeError($"Time zone '{text}' is unavailable");
+        return new ZoneSettings(match.Primary, null, null, rules);
     }
 
     private static IReadOnlyList<FormatPart> DateRange(DateSettings format, IReadOnlyList<IValue> args)
@@ -209,6 +205,7 @@ internal sealed partial class StandardsIntl
         IReadOnlyList<FormatPart> first = DateParts(format, start);
         IReadOnlyList<FormatPart> last = DateParts(format, end);
         if (first.SequenceEqual(last)) return first.Select(part => part with { Source = "shared" }).ToArray();
+        if (FormatInterval(format, start, end, first, last) is { } interval) return interval;
         string separator = IntlFormats.Read(format.BaseLocale, "date/interval/" + format.Calendar) ??
             IntlFormats.Read(format.BaseLocale, "date/interval/gregorian") ?? "{0} – {1}";
         return Insert(separator, first.Select(part => part with { Source = "startRange" }).ToArray(),
@@ -216,8 +213,76 @@ internal sealed partial class StandardsIntl
             .Select(part => part.Source is null ? part with { Source = "shared" } : part).ToArray();
     }
 
+    private static IReadOnlyList<FormatPart>? FormatInterval(DateSettings format, double start, double end,
+        IReadOnlyList<FormatPart> first, IReadOnlyList<FormatPart> last)
+    {
+        string[] fields = ["era", "year", "month", "weekday", "day", "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits", "timeZoneName"];
+        string skeleton = "";
+        char largestDifference = '\0';
+        foreach (string field in fields)
+        {
+            DateToken? token = format.Pattern.FirstOrDefault(token => token.Field == field);
+            if (token is null) continue;
+            bool explicitField = format.Fields.TryGetValue(field, out string? width);
+            if (field != "dayPeriod" || explicitField || token.Symbol != 'a')
+                skeleton += explicitField ? FieldPattern(field, width!, format.HourCycle ?? "h23") : token.Text;
+            string partType = field == "fractionalSecondDigits" ? "fractionalSecond" : field;
+            if (field == "year" && !first.Any(part => part.Type == partType)) partType = "relatedYear";
+            if (largestDifference == '\0' && first.FirstOrDefault(part => part.Type == partType)?.Value !=
+                last.FirstOrDefault(part => part.Type == partType)?.Value)
+                largestDifference = field switch { "month" => 'M', "year" => 'y', _ => token.Symbol!.Value };
+        }
+        if (largestDifference == '\0') return null;
+        string? data = ReadCalendar(format.BaseLocale, CalendarResource(format.Calendar), "range", $"/{skeleton}/{largestDifference}");
+        if (data is null) return null;
+        const string latestFirst = "latestFirst:";
+        const string earliestFirst = "earliestFirst:";
+        bool reversed = data.StartsWith(latestFirst, StringComparison.Ordinal);
+        if (reversed) data = data[latestFirst.Length..];
+        else if (data.StartsWith(earliestFirst, StringComparison.Ordinal)) data = data[earliestFirst.Length..];
+
+        DateSettings interval = format with { Pattern = TokenizeDatePattern(data).ToArray() };
+        IReadOnlyList<FormatPart> startParts = DateParts(interval, reversed ? end : start);
+        IReadOnlyList<FormatPart> endParts = DateParts(interval, reversed ? start : end);
+        if (startParts.Count != endParts.Count) return null;
+        HashSet<string> repeated = startParts.Where(part => part.Type != "literal").GroupBy(part => part.Type)
+            .Where(group => group.Skip(1).Any()).Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+        if (repeated.Count == 0) return null;
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        FormatPart[] result = new FormatPart[startParts.Count];
+        for (int i = 0; i < result.Length; i++)
+        {
+            FormatPart part = startParts[i];
+            if (part.Type != endParts[i].Type) return null;
+            if (!repeated.Contains(part.Type))
+                result[i] = part with { Source = "shared" };
+            else
+            {
+                bool firstAppearance = seen.Add(part.Type);
+                result[i] = (firstAppearance ? part : endParts[i]) with
+                {
+                    Source = firstAppearance != reversed ? "startRange" : "endRange",
+                };
+            }
+        }
+        for (int i = 1; i + 1 < result.Length; i++)
+            if (result[i].Type == "literal" && result[i - 1].Source == result[i + 1].Source)
+                result[i] = result[i] with { Source = result[i - 1].Source };
+        return result;
+    }
+
     private enum DateDefaults { Date, DateOnly, Time, All }
-    private sealed record ZoneSettings(string Name, TimeZoneInfo? Zone, TimeSpan? FixedOffset);
+    private sealed record ZoneSettings(string Name, TimeZoneInfo? Zone, TimeSpan? FixedOffset, IanaTimeZones? Rules = null)
+    {
+        internal IanaTimeZones.ZoneOffset OffsetAt(double time)
+        {
+            if (Rules is not null) return Rules.At(time);
+            if (FixedOffset is TimeSpan offset) return new(offset, false);
+            if (time is < -62135596800000d or > 253402300799999d) return new(Zone!.BaseUtcOffset, false);
+            DateTimeOffset utc = DateTimeOffset.FromUnixTimeMilliseconds((long)time);
+            return new(Zone!.GetUtcOffset(utc), Zone.IsDaylightSavingTime(utc));
+        }
+    }
     private sealed record DateSettings(string Locale, string BaseLocale, string Calendar, string NumberingSystem,
         ZoneSettings Zone, string? HourCycle, string? DateStyle, string? TimeStyle, Dictionary<string, string> Fields,
         DateToken[] Pattern, NumberSymbols Symbols);

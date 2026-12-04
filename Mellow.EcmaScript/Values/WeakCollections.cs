@@ -12,15 +12,35 @@ namespace Mellow.EcmaScript.Values
     {
         private readonly ConditionalWeakTable<IValue, IValue> entries = new ConditionalWeakTable<IValue, IValue>();
 
+        public WeakMapValue() { }
+
+        internal WeakMapValue(IValue prototype) => OwnPropertyStore = new ObjectValue(prototype);
+
+        internal ObjectValue? OwnPropertyStore { get; }
+
         internal IValue Get(IValue key) => WeakCollections.CanBeKey(key) && entries.TryGetValue(key, out IValue? value) ? value : UndefinedValue.Instance;
         internal bool Has(IValue key) => WeakCollections.CanBeKey(key) && entries.TryGetValue(key, out _);
         internal void Set(IValue key, IValue value) => entries.AddOrUpdate(WeakCollections.CheckKey(key, "weak map"), value);
         internal bool Delete(IValue key) => WeakCollections.CanBeKey(key) && entries.Remove(key);
 
+        internal IValue GetOrInsert(IValue key, IValue value, IFunction? compute)
+        {
+            if (entries.TryGetValue(key, out IValue? existing)) return existing;
+            if (compute is not null) value = compute.Call(UndefinedValue.Instance, [key]);
+            entries.AddOrUpdate(key, value);
+            return value;
+        }
+
         public IValue this[IValue key]
         {
-            get => key is StringValue name ? WeakCollections.MapMethod(name.Value) : UndefinedValue.Instance;
-            set => throw new Exception("Use weakMap.set(key, value) to add entries to a WeakMap");
+            get => OwnPropertyStore is { } store ? store.Get(key, this) :
+                key is StringValue name ? WeakCollections.MapMethod(name.Value) : UndefinedValue.Instance;
+            set
+            {
+                if (OwnPropertyStore is null) throw new Exception("Use weakMap.set(key, value) to add entries to a WeakMap");
+                if (!OwnPropertyStore.TrySet(key, value, this))
+                    throw new ScriptException(new ErrorValue("TypeError", "Cannot assign a WeakMap property"));
+            }
         }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
@@ -34,14 +54,26 @@ namespace Mellow.EcmaScript.Values
         private static readonly object present = new object();
         private readonly ConditionalWeakTable<IValue, object> items = new ConditionalWeakTable<IValue, object>();
 
+        public WeakSetValue() { }
+
+        internal WeakSetValue(IValue prototype) => OwnPropertyStore = new ObjectValue(prototype);
+
+        internal ObjectValue? OwnPropertyStore { get; }
+
         internal bool Has(IValue value) => WeakCollections.CanBeKey(value) && items.TryGetValue(value, out _);
         internal void Add(IValue value) => items.AddOrUpdate(WeakCollections.CheckKey(value, "weak set"), present);
         internal bool Delete(IValue value) => WeakCollections.CanBeKey(value) && items.Remove(value);
 
         public IValue this[IValue key]
         {
-            get => key is StringValue name ? WeakCollections.SetMethod(name.Value) : UndefinedValue.Instance;
-            set => throw new Exception("Use weakSet.add(value) to add values to a WeakSet");
+            get => OwnPropertyStore is { } store ? store.Get(key, this) :
+                key is StringValue name ? WeakCollections.SetMethod(name.Value) : UndefinedValue.Instance;
+            set
+            {
+                if (OwnPropertyStore is null) throw new Exception("Use weakSet.add(value) to add values to a WeakSet");
+                if (!OwnPropertyStore.TrySet(key, value, this))
+                    throw new ScriptException(new ErrorValue("TypeError", "Cannot assign a WeakSet property"));
+            }
         }
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);
@@ -99,12 +131,23 @@ namespace Mellow.EcmaScript.Values
         public static IValue MapMethod(string name) => mapMethods.TryGetValue(name, out NativeFunction? method) ? method : UndefinedValue.Instance;
         public static IValue SetMethod(string name) => setMethods.TryGetValue(name, out NativeFunction? method) ? method : UndefinedValue.Instance;
 
+        internal static IEnumerable<NativeFunction> StandardMapMethods => mapMethods.Values.Concat(new[]
+        {
+            Map("getOrInsert", (map, args) => map.GetOrInsert(CheckKey(Arguments.Get(args, 0), "weak map"), Arguments.Get(args, 1), null)),
+            Map("getOrInsertComputed", (map, args) => map.GetOrInsert(CheckKey(Arguments.Get(args, 0), "weak map"),
+                UndefinedValue.Instance, Arguments.Function(args, 1, "getOrInsertComputed"))),
+        });
+
+        internal static IEnumerable<NativeFunction> SetMethods => setMethods.Values;
+
         private static NativeFunction Map(string name, Func<WeakMapValue, IReadOnlyList<IValue>, IValue> implementation) =>
             new NativeFunction(name, (thisValue, args) => implementation(
-                thisValue as WeakMapValue ?? throw new ScriptException(new ErrorValue("TypeError", $"{name} called on something that isn't a WeakMap")), args));
+                thisValue as WeakMapValue ?? throw new ScriptException(new ErrorValue("TypeError", $"{name} called on something that isn't a WeakMap")), args))
+            { Arity = name is "set" or "getOrInsert" or "getOrInsertComputed" ? 2 : 1 };
 
         private static NativeFunction Set(string name, Func<WeakSetValue, IReadOnlyList<IValue>, IValue> implementation) =>
             new NativeFunction(name, (thisValue, args) => implementation(
-                thisValue as WeakSetValue ?? throw new ScriptException(new ErrorValue("TypeError", $"{name} called on something that isn't a WeakSet")), args));
+                thisValue as WeakSetValue ?? throw new ScriptException(new ErrorValue("TypeError", $"{name} called on something that isn't a WeakSet")), args))
+            { Arity = 1 };
     }
 }

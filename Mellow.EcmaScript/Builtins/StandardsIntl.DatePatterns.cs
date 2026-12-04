@@ -42,9 +42,12 @@ internal sealed partial class StandardsIntl
         string Select(Dictionary<string, string> selected, bool time)
         {
             if (selected.Count == 0) return "";
+            if (selected.Count == 1 && selected.TryGetValue("dayPeriod", out string? period))
+                return FieldPattern("dayPeriod", period, cycle);
             Dictionary<string, string> match = new(selected, StringComparer.Ordinal);
-            if (match.ContainsKey("hour") && TwelveHour(cycle) && !match.ContainsKey("dayPeriod")) match["dayPeriod"] = "short";
-            string requestedSkeleton = string.Concat(dateFields.Where(match.ContainsKey)
+            bool implicitPeriod = match.ContainsKey("hour") && TwelveHour(cycle) && !match.ContainsKey("dayPeriod");
+            if (implicitPeriod) match["dayPeriod"] = "short";
+            string requestedSkeleton = string.Concat(dateFields.Where(field => match.ContainsKey(field) && (!implicitPeriod || field != "dayPeriod"))
                 .Select(field => FieldPattern(field, match[field], cycle)));
             (string Key, string Pattern)[] candidates = dateSkeletons.GetOrAdd((locale, resource), entry =>
             {
@@ -58,12 +61,15 @@ internal sealed partial class StandardsIntl
             int bestPenalty = int.MaxValue;
             foreach ((string key, string candidate) in candidates)
             {
+                DateToken[] tokens = TokenizeDatePattern(candidate).Where(token => token.Field is not null).ToArray();
+                if (calendar is "chinese" or "dangi" && match.ContainsKey("year") &&
+                    !tokens.Any(token => token.Symbol == 'r' || match.Count == 1 && token.Symbol == 'U')) continue;
+                if (implicitPeriod && !tokens.Any(token => token.Symbol is 'a' or 'b')) continue;
                 if (key == requestedSkeleton)
                 {
                     best = candidate;
                     break;
                 }
-                DateToken[] tokens = TokenizeDatePattern(candidate).Where(token => token.Field is not null).ToArray();
                 if (tokens.Any(token => token.Field is "hour" && TwelveHour(cycle) != (token.Symbol is 'h' or 'K'))) continue;
                 int penalty = 0;
                 foreach ((string field, string width) in match)
@@ -78,18 +84,20 @@ internal sealed partial class StandardsIntl
                 bestPenalty = penalty;
             }
             if (best is null || bestPenalty >= 120 && !match.Keys.All(field => TokenizeDatePattern(best).Any(token => token.Field == field)))
-                return Fallback(match, time);
+                return Fallback(match, time, implicitPeriod);
             return Adjust(best, match, cycle, matcher == "best fit");
         }
 
-        string Fallback(Dictionary<string, string> chosen, bool time)
+        string Fallback(Dictionary<string, string> chosen, bool time, bool implicitPeriod)
         {
             if (time)
             {
-                string result = string.Join(':', new[] { "hour", "minute", "second" }.Where(chosen.ContainsKey)
-                    .Select(name => FieldPattern(name, name != "hour" && chosen.ContainsKey("hour") ? "2-digit" : chosen[name], cycle)));
-                if (chosen.TryGetValue("fractionalSecondDigits", out string? fraction)) result += "." + FieldPattern("fractionalSecondDigits", fraction, cycle);
-                if (chosen.TryGetValue("dayPeriod", out string? width)) result += " " + FieldPattern("dayPeriod", width, cycle);
+                string[] clockParts = new[] { "hour", "minute", "second" }.Where(chosen.ContainsKey).ToArray();
+                string result = string.Join(':', clockParts.Select(name => FieldPattern(name,
+                    PaddedClockField(name, clockParts.Length, cycle) ? "2-digit" : chosen[name], cycle)));
+                if (chosen.TryGetValue("fractionalSecondDigits", out string? fraction))
+                    result += (result.Length == 0 ? "" : ".") + FieldPattern("fractionalSecondDigits", fraction, cycle);
+                if (chosen.TryGetValue("dayPeriod", out string? width)) result += " " + (implicitPeriod ? "a" : FieldPattern("dayPeriod", width, cycle));
                 if (chosen.TryGetValue("timeZoneName", out string? zone)) result += " " + FieldPattern("timeZoneName", zone, cycle);
                 return result.Trim();
             }
@@ -109,7 +117,7 @@ internal sealed partial class StandardsIntl
     private static string Adjust(string pattern, Dictionary<string, string> fields, string cycle, bool bestFit)
     {
         StringBuilder result = new();
-        bool actualHour = fields.ContainsKey("hour");
+        int clockFields = fields.Keys.Count(field => field is "hour" or "minute" or "second");
         foreach (DateToken token in TokenizeDatePattern(pattern))
         {
             if (token.Symbol is null)
@@ -120,16 +128,20 @@ internal sealed partial class StandardsIntl
             else if (token.Field is string field && fields.TryGetValue(field, out string? value))
             {
                 string replacement = FieldPattern(field, value, cycle);
-                if (field is "minute" or "second" && actualHour) replacement = new string(replacement[0], Math.Max(2, token.Width));
+                if (PaddedClockField(field, clockFields, cycle)) replacement = new string(replacement[0], Math.Max(2, token.Width));
                 if (field == "dayPeriod" && token.Symbol == 'a') replacement = "a";
                 if (field == "hour" && bestFit && token.Width == 2 && !TwelveHour(cycle)) replacement = new string(replacement[0], 2);
                 if (field == "month" && token.Symbol == 'L') replacement = new string('L', replacement.Length);
+                if (field == "year" && token.Symbol is 'r' or 'U') replacement = token.Text;
                 result.Append(replacement);
             }
             else result.Append(token.Text);
         }
         return result.ToString();
     }
+
+    private static bool PaddedClockField(string field, int clockFields, string cycle) => clockFields > 1 &&
+        (field is "minute" or "second" || field == "hour" && !TwelveHour(cycle));
 
     private static string ApplyCycle(string locale, string calendar, string pattern, string cycle)
     {
@@ -233,9 +245,7 @@ internal sealed partial class StandardsIntl
 
     private static IReadOnlyList<FormatPart> DateParts(DateSettings format, double time)
     {
-        bool validHostDate = time is >= -62135596800000d and <= 253402300799999d;
-        DateTimeOffset? utc = validHostDate ? DateTimeOffset.FromUnixTimeMilliseconds((long)time) : null;
-        TimeSpan offset = format.Zone.FixedOffset ?? (utc.HasValue ? format.Zone.Zone!.GetUtcOffset(utc.Value) : format.Zone.Zone!.BaseUtcOffset);
+        (TimeSpan offset, bool daylight) = format.Zone.OffsetAt(time);
         double localTime = time + offset.TotalMilliseconds;
         var date = DateValue.Components(localTime);
         Calendar calendar = ConcreteCalendar(format.Calendar);
@@ -247,6 +257,8 @@ internal sealed partial class StandardsIntl
         if (format.Calendar is not ("gregory" or "iso8601") && localTime is >= -62135596800000d and <= 253402300799999d)
         {
             DateTime instant = DateTimeOffset.FromUnixTimeMilliseconds((long)localTime).DateTime;
+            if (calendar is EastAsianLunisolarCalendar && (instant < calendar.MinSupportedDateTime || instant > calendar.MaxSupportedDateTime))
+                calendar = format.Calendar == "chinese" ? new KoreanLunisolarCalendar() : new ChineseLunisolarCalendar();
             if (instant >= calendar.MinSupportedDateTime && instant <= calendar.MaxSupportedDateTime)
             {
                 year = calendar.GetYear(instant);
@@ -273,13 +285,17 @@ internal sealed partial class StandardsIntl
             {
                 case 'y' or 'Y':
                     value = DigitsFor(width == 2 ? year % 100 : year, width == 2 ? 2 : 1);
+                    if (calendar is EastAsianLunisolarCalendar) field = "relatedYear";
                     break;
                 case 'u' or 'r':
-                    value = DigitsFor(date.Year, width == 2 ? 2 : 1);
+                    value = DigitsFor(symbol == 'r' && calendar is EastAsianLunisolarCalendar ? year : date.Year, width == 2 ? 2 : 1);
                     if (symbol == 'r') field = "relatedYear";
                     break;
                 case 'U':
-                    value = DigitsFor(year, 1);
+                    int cycle = (int)(((year - 1984) % 60 + 60) % 60);
+                    value = ReadCalendar(format.BaseLocale, resource, "yearName",
+                        "/" + NameWidth(width) + "/" + (cycle + 1).ToString(CultureInfo.InvariantCulture)) ??
+                        "甲乙丙丁戊己庚辛壬癸"[cycle % 10].ToString() + "子丑寅卯辰巳午未申酉戌亥"[cycle % 12];
                     field = "yearName";
                     break;
                 case 'M' or 'L':
@@ -309,13 +325,14 @@ internal sealed partial class StandardsIntl
                     value = DigitsFor(date.Seconds, width);
                     break;
                 case 'S':
+                    field = "fractionalSecond";
                     value = format.Symbols.Localize(date.Milliseconds.ToString("D3", CultureInfo.InvariantCulture)[..Math.Min(width, 3)]);
                     break;
                 case 'a' or 'b' or 'B':
-                    value = DayPeriod(symbol, width, date.Hours, date.Minutes, date.Seconds);
+                    value = DayPeriod(symbol, width, date.Hours, date.Minutes, date.Seconds, date.Milliseconds);
                     break;
                 case 'z' or 'Z' or 'O' or 'V' or 'v':
-                    value = ZoneName(format, utc, offset, symbol, width);
+                    value = ZoneName(format, daylight, offset, symbol, width);
                     break;
                 default:
                     value = token.Text;
@@ -348,15 +365,30 @@ internal sealed partial class StandardsIntl
                 "/" + collection + "/" + id.ToString(CultureInfo.InvariantCulture) + "/standard") ?? (era == 0 ? "BC" : "AD");
         }
 
-        string DayPeriod(char symbol, int width, int hour, int minute, int second)
+        string DayPeriod(char symbol, int width, int hour, int minute, int second, int milliseconds)
         {
             string fallback = hour < 12 ? "am" : "pm";
-            string key = symbol == 'b' && minute == 0 && second == 0 && hour is 0 or 12 ? hour == 0 ? "midnight" : "noon" :
-                symbol == 'B' ? hour switch { < 6 => "night1", < 12 => "morning1", < 18 => "afternoon1", < 21 => "evening1", _ => "night1" } :
-                fallback;
             string style = NameWidth(width);
-            return DateName("dayPeriods", "format", style, key) ?? DateName("dayPeriods", "format", style, fallback) ??
-                (hour < 12 ? "AM" : "PM");
+            int clock = hour * 60 + minute;
+            if (symbol != 'a' && second == 0 && milliseconds == 0)
+            {
+                foreach ((string key, string at) in IntlFormats.Prefix(format.BaseLocale, "date/period/at/"))
+                    if ((symbol == 'b' || key != "midnight") && clock == Minutes(at) &&
+                        DateName("dayPeriods", "format", style, key) is string exact) return exact;
+            }
+            if (symbol == 'B')
+            {
+                foreach ((string key, string range) in IntlFormats.Prefix(format.BaseLocale, "date/period/range/"))
+                {
+                    int start = Minutes(range[..5]), end = Minutes(range[6..]);
+                    bool contains = start < end ? clock >= start && clock < end : clock >= start || clock < end;
+                    if (contains && DateName("dayPeriods", "format", style, key) is string flexible) return flexible;
+                }
+            }
+            return DateName("dayPeriods", "format", style, fallback) ?? (hour < 12 ? "AM" : "PM");
+
+            static int Minutes(string value) => int.Parse(value.AsSpan(0, 2), CultureInfo.InvariantCulture) * 60 +
+                int.Parse(value.AsSpan(3, 2), CultureInfo.InvariantCulture);
         }
     }
 
@@ -377,13 +409,12 @@ internal sealed partial class StandardsIntl
         _ => new GregorianCalendar(),
     };
 
-    private static string ZoneName(DateSettings format, DateTimeOffset? instant, TimeSpan offset, char symbol, int width)
+    private static string ZoneName(DateSettings format, bool daylight, TimeSpan offset, char symbol, int width)
     {
         string locale = format.BaseLocale;
         if (symbol is 'v' or 'z' && format.Zone.FixedOffset is null)
         {
-            string variant = symbol == 'v' ? "generic" :
-                instant.HasValue && format.Zone.Zone!.IsDaylightSavingTime(instant.Value) ? "daylight" : "standard";
+            string variant = symbol == 'v' ? "generic" : daylight ? "daylight" : "standard";
             string size = width >= 4 ? "long" : "short";
             string? name = IntlFormats.Read(locale, $"zone/zone/{format.Zone.Name}/{size}/{variant}");
             if (name is not null) return name;

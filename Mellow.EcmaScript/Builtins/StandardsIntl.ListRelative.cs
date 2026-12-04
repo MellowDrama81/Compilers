@@ -129,23 +129,32 @@ internal sealed partial class StandardsIntl
         if (unit.EndsWith('s')) unit = unit[..^1];
         if (unit is not ("second" or "minute" or "hour" or "day" or "week" or "month" or "quarter" or "year"))
             throw RangeError("Invalid relative time unit");
-        string suffix = format.Style == "long" ? "" : "-" + format.Style;
         if (format.Numeric == "auto")
         {
             string exact = Operations.AsString(numeric);
-            if ((IntlFormats.Read(format.BaseLocale, $"relative/{unit}{suffix}/{exact}") ??
-                IntlFormats.Read(format.BaseLocale, $"relative/{unit}/{exact}")) is string literal)
+            if (ReadPattern(exact) is string literal)
                 return [new FormatPart("literal", literal)];
         }
         string direction = value.Negative ? "past" : "future";
         IntlMathematicalValue rounded = value.Round(3, 1, "halfExpand").TrimTo(0);
         string plural = PluralCategory(format.BaseLocale, ordinal: false, rounded);
-        string pattern = IntlFormats.Read(format.BaseLocale, $"relative/{unit}{suffix}/{direction}/{plural}") ??
-            IntlFormats.Read(format.BaseLocale, $"relative/{unit}{suffix}/{direction}/other") ??
-            IntlFormats.Read(format.BaseLocale, $"relative/{unit}/{direction}/{plural}") ??
-            IntlFormats.Read(format.BaseLocale, $"relative/{unit}/{direction}/other") ?? "{0}";
+        string pattern = ReadPattern($"{direction}/{plural}", $"{direction}/other") ?? "{0}";
         List<FormatPart> digits = NumberParts(rounded, format.Symbols, minimumInteger: 1, grouping: true, format.Symbols.MinimumGroupDigits);
         return Insert(pattern, digits.Select(part => part with { Unit = unit }).ToArray());
+
+        string? ReadPattern(string key, string? fallback = null)
+        {
+            string[] suffixes = format.Style switch { "narrow" => ["-narrow", "-short", ""], "short" => ["-short", ""], _ => [""] };
+            foreach (string suffix in suffixes)
+            {
+                string prefix = $"relative/{unit}{suffix}/";
+                string? found = IntlFormats.Read(format.BaseLocale, prefix + key, includeRoot: false) ??
+                    (fallback is null ? null : IntlFormats.Read(format.BaseLocale, prefix + fallback, includeRoot: false));
+                if (found is not null) return found;
+            }
+            return IntlFormats.Read("root", $"relative/{unit}/{key}") ??
+                (fallback is null ? null : IntlFormats.Read("root", $"relative/{unit}/{fallback}"));
+        }
     }
 
     private sealed class RelativeTimeValue(IValue prototype, string locale, string baseLocale, string numberingSystem, string style,

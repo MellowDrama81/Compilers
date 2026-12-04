@@ -38,16 +38,44 @@ public sealed partial class EcmaScriptRuntime
                 "Promise" => new PromiseConstructor(realm),
                 "Iterator" => new StandardsIteratorConstructor(realm),
                 "Intl" => StandardsIntl.Create(realm),
+                "JSON" => StandardsJson.Create(realm),
                 "RegExp" => realm.IntrinsicRegExpConstructor,
-                "Object" or "Array" => ((NativeFunction)Globals.Get(name)).InRealm(realm),
+                "Date" => DateMethods.CreateConstructor(realm),
+                "Map" => realm.Collections.MapConstructor,
+                "Set" => realm.Collections.SetConstructor,
+                "WeakMap" => realm.Collections.WeakMapConstructor,
+                "WeakSet" => realm.Collections.WeakSetConstructor,
+                "WeakRef" => realm.Collections.WeakRefConstructor,
+                "FinalizationRegistry" => realm.Collections.FinalizationRegistryConstructor,
+                "BigInt" => new BigIntConstructor(realm),
+                "Symbol" => new SymbolConstructor(realm),
+                "Object" or "Array" or "Boolean" or "Number" or "String" or "parseInt" or "parseFloat" or
+                    "isNaN" or "isFinite" => ((NativeFunction)Globals.Get(name)).InRealm(realm),
                 _ => Globals.Get(name) is ErrorConstructor ? realm.ErrorIntrinsic(name) : Globals.Get(name),
             };
             DefineGlobal(name, value, name is not ("NaN" or "Infinity"));
         }
         DefineGlobal("globalThis", GlobalObject, mutable: true);
         DefineGlobal("Atomics", AtomicsMethods.Create(realm), mutable: true);
+        DefineGlobal("escape", WebMethods.Escape.InRealm(realm), mutable: true);
+        DefineGlobal("unescape", WebMethods.Unescape.InRealm(realm), mutable: true);
+        ObjectOperations.Store(GlobalObject[new StringValue("Math")])!.DefineOwn(new StringValue("sumPrecise"),
+            new NativeFunction("sumPrecise", (_, args) => StandardsMath.SumPrecise(Arguments.Get(args, 0))) { Arity = 1 }.InRealm(realm),
+            enumerable: false);
         DefineGlobal("AggregateError", realm.ErrorIntrinsic("AggregateError"), mutable: true);
         realm.ObjectPrototype.DefineOwn(new StringValue("constructor"), GlobalObject[new StringValue("Object")], enumerable: false);
+        realm.BooleanPrototype.DefineOwn(new StringValue("constructor"), GlobalObject[new StringValue("Boolean")], enumerable: false);
+        realm.StringPrototype.DefineOwn(new StringValue("constructor"), GlobalObject[new StringValue("String")], enumerable: false);
+        DateMethods.InitializePrototype(realm, (NativeFunction)GlobalObject[new StringValue("Date")]);
+        realm.BigIntPrototype.DefineOwn(new StringValue("constructor"), GlobalObject[new StringValue("BigInt")], enumerable: false);
+        realm.SymbolPrototype.DefineOwn(new StringValue("constructor"), GlobalObject[new StringValue("Symbol")], enumerable: false);
+        NativeFunction number = (NativeFunction)GlobalObject[new StringValue("Number")];
+        realm.NumberPrototype.DefineOwn(new StringValue("constructor"), number, enumerable: false);
+        foreach (string name in new[] { "parseInt", "parseFloat" })
+        {
+            StringValue key = new(name);
+            realm.NativeProperties(number).DefineOwn(key, GlobalObject[key], enumerable: false);
+        }
         realm.IntrinsicArrayConstructor = (IFunction)GlobalObject[new StringValue("Array")];
         realm.ArrayPrototype.DefineOwn(new StringValue("constructor"), realm.IntrinsicArrayConstructor, enumerable: false);
         DefineGlobal("undefined", UndefinedValue.Instance, mutable: false);
@@ -84,6 +112,41 @@ public sealed partial class EcmaScriptRuntime
             return UndefinedValue.Instance;
         }) { Arity = 1 };
         realm.ObjectPrototype.DefineAccessor(new StringValue("__proto__"), getPrototype, setPrototype, enumerable: false);
+
+        Define("__defineGetter__", 2, (receiver, args) => DefineAccessor(receiver, args, getter: true));
+        Define("__defineSetter__", 2, (receiver, args) => DefineAccessor(receiver, args, getter: false));
+        Define("__lookupGetter__", 1, (receiver, args) => FindAccessor(receiver, args, getter: true));
+        Define("__lookupSetter__", 1, (receiver, args) => FindAccessor(receiver, args, getter: false));
+
+        void Define(string name, int arity, Func<IValue, IReadOnlyList<IValue>, IValue> call)
+        {
+            NativeFunction method = new(name, call) { Arity = arity };
+            realm.ObjectPrototype.DefineOwn(new StringValue(name), method.InRealm(realm), enumerable: false);
+        }
+
+        static IValue DefineAccessor(IValue receiver, IReadOnlyList<IValue> args, bool getter)
+        {
+            IValue target = Conversions.ToObject(receiver);
+            IFunction accessor = Arguments.Function(args, 1, "define accessor");
+            IValue key = ObjectOperations.ToPropertyKey(Arguments.Get(args, 0));
+            PropertyDescriptor descriptor = getter ? new(true, true, Get: accessor) : new(true, true, Set: accessor);
+            if (!ObjectOperations.Define(target, key, descriptor))
+                throw EnvironmentRecord.Error("TypeError", "Cannot define the accessor");
+            return UndefinedValue.Instance;
+        }
+
+        static IValue FindAccessor(IValue receiver, IReadOnlyList<IValue> args, bool getter)
+        {
+            IValue target = Conversions.ToObject(receiver);
+            IValue key = ObjectOperations.ToPropertyKey(Arguments.Get(args, 0));
+            while (PropertyAccess.IsObject(target))
+            {
+                if (ObjectOperations.GetOwnDescriptor(target, key) is PropertyDescriptor descriptor)
+                    return (getter ? descriptor.Get : descriptor.Set) ?? UndefinedValue.Instance;
+                target = PropertyAccess.PrototypeOf(target);
+            }
+            return UndefinedValue.Instance;
+        }
     }
 
     /// <summary>Parses and evaluates a Script in this runtime's realm.</summary>

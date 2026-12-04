@@ -16,45 +16,76 @@ namespace Mellow.EcmaScript.Builtins
     {
         public static BigIntConstructor Instance { get; } = new BigIntConstructor();
 
-        private BigIntConstructor() : base("BigInt", (thisValue, args) => new BigIntValue(Convert(Arguments.Get(args, 0))), Members())
+        internal BigIntConstructor(Realm? realm = null) : base("BigInt", (_, args) =>
         {
+            using IDisposable? scope = realm?.Enter();
+            return new BigIntValue(Convert(Arguments.Get(args, 0)));
+        }, Members(realm))
+        {
+            FunctionRealm = realm;
             InstanceTest = value => value is PrimitiveObject { Value: BigIntValue };
-            PrototypeObject = () => Realm.Current.BigIntPrototype;
+            PrototypeObject = () => (realm ?? Realm.Current).BigIntPrototype;
             Arity = 1;
         }
 
-        public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget) =>
+        public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
+        {
+            using IDisposable? scope = FunctionRealm?.Enter();
             throw new ScriptException(new ErrorValue("TypeError", "BigInt is not a constructor"));
+        }
 
-        private static IEnumerable<KeyValuePair<string, IValue>> Members() => new[]
+        private static IEnumerable<KeyValuePair<string, IValue>> Members(Realm? realm)
         {
-            new KeyValuePair<string, IValue>("asIntN", new NativeFunction("asIntN", (thisValue, args) =>
-            {
-                (int bits, BigInteger value) = Wrapping(args, "asIntN");
-                BigInteger modulus = BigInteger.One << bits;
-                BigInteger wrapped = ((value % modulus) + modulus) % modulus;
-                return new BigIntValue(bits > 0 && wrapped >= modulus >> 1 ? wrapped - modulus : wrapped);
-            })),
-            new KeyValuePair<string, IValue>("asUintN", new NativeFunction("asUintN", (thisValue, args) =>
-            {
-                (int bits, BigInteger value) = Wrapping(args, "asUintN");
-                BigInteger modulus = BigInteger.One << bits;
-                return new BigIntValue(((value % modulus) + modulus) % modulus);
-            })),
-        };
+            yield return Member("asIntN", signed: true);
+            yield return Member("asUintN", signed: false);
 
-        private static (int Bits, BigInteger Value) Wrapping(IReadOnlyList<IValue> args, string method)
+            KeyValuePair<string, IValue> Member(string name, bool signed)
+            {
+                NativeFunction method = new(name, (_, args) => Wrap(args, name, signed)) { Arity = 2 };
+                return new(name, realm is null ? method : method.InRealm(realm));
+            }
+        }
+
+        private static IValue Wrap(IReadOnlyList<IValue> args, string method, bool signed)
         {
-            long bits = Arguments.Get(args, 0).AsLong();
-            if (bits < 0 || bits > 1 << 20) throw new ScriptException(new ErrorValue("RangeError", $"Invalid number of bits for BigInt.{method}"));
-            if (Arguments.Get(args, 1) is not BigIntValue big)
+            bool standards = Realm.Current.IsStandards;
+            long bits = standards ? BinaryData.ToIndex(Arguments.Get(args, 0), "BigInt width") : Arguments.Get(args, 0).AsLong();
+            if (!standards && (bits < 0 || bits > 1 << 20))
+                throw new ScriptException(new ErrorValue("RangeError", $"Invalid number of bits for BigInt.{method}"));
+            IValue input = Arguments.Get(args, 1);
+            BigInteger value = standards ? ToBigInt(input) : input is BigIntValue big ? big.Value :
                 throw new ScriptException(new ErrorValue("TypeError", $"BigInt.{method} expects a BigInt"));
-            return ((int)bits, big.Value);
+            if (bits == 0) return new BigIntValue(0);
+            if (signed ? value.GetBitLength() < bits : value.Sign >= 0 && value.GetBitLength() <= bits) return new BigIntValue(value);
+            if (bits >= int.MaxValue) throw new ScriptException(new ErrorValue("RangeError", "Maximum BigInt size exceeded"));
+            try
+            {
+                BigInteger modulus = BigInteger.One << (int)bits;
+                BigInteger wrapped = value & (modulus - 1);
+                return new BigIntValue(signed && wrapped >= modulus >> 1 ? wrapped - modulus : wrapped);
+            }
+            catch (OutOfMemoryException)
+            {
+                throw new ScriptException(new ErrorValue("RangeError", "Maximum BigInt size exceeded"));
+            }
+        }
+
+        internal static BigInteger ToBigInt(IValue input)
+        {
+            IValue value = Conversions.ToPrimitive(input, PrimitiveHint.Number);
+            if (value is IntegerValue or NumberValue)
+                throw new ScriptException(new ErrorValue("TypeError", "Cannot convert a Number to a BigInt"));
+            return ConvertPrimitive(value);
         }
 
         internal static BigInteger Convert(IValue value)
         {
             if (Realm.Current.IsStandards) value = Conversions.ToPrimitive(value, PrimitiveHint.Number);
+            return ConvertPrimitive(value);
+        }
+
+        private static BigInteger ConvertPrimitive(IValue value)
+        {
             switch (value)
             {
                 case BigIntValue big:
@@ -67,8 +98,9 @@ namespace Mellow.EcmaScript.Builtins
                     return new BigInteger(number.Value);
                 case BooleanValue boolean:
                     return boolean.Value ? BigInteger.One : BigInteger.Zero;
-                case StringValue text:
-                    return Parse(text.Value) ?? throw new ScriptException(new ErrorValue("SyntaxError", $"Cannot convert {text.Value} to a BigInt"));
+                case StringValue or CharacterValue:
+                    string text = value.AsString();
+                    return Parse(text) ?? throw new ScriptException(new ErrorValue("SyntaxError", $"Cannot convert {text} to a BigInt"));
                 default:
                     throw new ScriptException(new ErrorValue("TypeError", $"Cannot convert {ValueFormatter.FormatNested(value)} to a BigInt"));
             }
