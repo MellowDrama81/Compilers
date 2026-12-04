@@ -438,9 +438,10 @@ namespace Mellow.EcmaScript.Builtins
             Member("fromCharCode", 1, args => new StringValue(new string(args.Select(code => (char)(ushort)ToInt32(code)).ToArray()))),
             Member("fromCodePoint", 1, args => new StringValue(string.Concat(args.Select(code =>
             {
-                double point = Operations.ToArithmetic(code).AsDouble();
+                IValue numeric = Operations.ToArithmetic(code);
+                double point = numeric.AsDouble();
                 if (point < 0 || point > 0x10FFFF || point != Math.Floor(point))
-                    throw new ScriptException(new ErrorValue("RangeError", "Invalid code point"));
+                    throw new ScriptException(new ErrorValue("RangeError", $"Invalid code point {numeric.AsString()}"));
                 return point <= 0xFFFF ? ((char)point).ToString() : char.ConvertFromUtf32((int)point);
             })))),
         };

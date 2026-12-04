@@ -309,12 +309,17 @@ namespace Mellow.EcmaScript.Values
 
         private static Compiled Compile(string source, string flags, bool standards)
         {
+            string supported = standards ? "dgimsuvy" : "gimsuy";
+            if (flags.Any(flag => !supported.Contains(flag)) || flags.Distinct().Count() != flags.Length ||
+                flags.Contains('u') && flags.Contains('v'))
+            {
+                string message = $"Invalid regular expression flags '{flags}'";
+                if (standards) throw new ScriptException(new ErrorValue("SyntaxError", message));
+                throw new Exception($"{message} in /{source}/{flags}");
+            }
+
             try
             {
-                string supported = standards ? "dgimsuvy" : "gimsuy";
-                if (flags.Any(flag => !supported.Contains(flag)) || flags.Distinct().Count() != flags.Length ||
-                    flags.Contains('u') && flags.Contains('v'))
-                    throw new ArgumentException($"Invalid regular expression flags '{flags}'");
                 if (standards)
                 {
                     RegexPattern.Validate(new SourceText(source, null), 0, source.Length,
