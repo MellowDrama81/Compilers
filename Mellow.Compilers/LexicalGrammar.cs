@@ -13,8 +13,12 @@ public class LexicalReader(string text, int offset)
     public string? ReadLiteral(IReadOnlyList<string> literals)
     {
         string? match = null;
-        foreach (string literal in literals)
+        // Indexed rather than foreach: an interface enumerator would allocate for every token read.
+        for (int index = 0; index < literals.Count; index++)
+        {
+            string literal = literals[index];
             if ((match is null || literal.Length > match.Length) && Matches(literal)) match = literal;
+        }
         if (match is not null) Offset += match.Length;
         return match;
     }
@@ -188,8 +192,8 @@ public sealed class Tokenizer<TReader, TToken>(
 
     private TToken ReadToken(TReader reader, int goal)
     {
-        foreach (var rule in rules)
-            if (rule.Applies(reader, goal)) return rule.Read(reader);
+        for (int index = 0; index < rules.Count; index++)
+            if (rules[index].Applies(reader, goal)) return rules[index].Read(reader);
         throw error(reader, "Unexpected character", reader.Offset);
     }
 
@@ -209,8 +213,9 @@ public sealed class Tokenizer<TReader, TToken>(
             else
             {
                 CommentRule? comment = null;
-                foreach (CommentRule rule in comments)
+                for (int index = 0; index < comments.Count; index++)
                 {
+                    CommentRule rule = comments[index];
                     if (rule.OnlyAtStart && reader.Offset != 0 || rule.OnlyAtLineStart && !atLineStart) continue;
                     if (!reader.Matches(rule.Start)) continue;
                     comment = rule;

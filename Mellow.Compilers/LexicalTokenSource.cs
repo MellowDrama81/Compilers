@@ -10,18 +10,33 @@ public sealed class LexicalTokenSource<TToken, TError>(
     private readonly Dictionary<(int Offset, int Goal), TToken?> tokens = new();
     private readonly Dictionary<int, TError> errors = new();
 
+    // A parser reads the same offset many times in a row, once for each terminal it tries there, alternating between
+    // a few lexical goals. The last read of each small goal is kept so that most reads skip the dictionary.
+    private const int RecentGoals = 4;
+    private readonly int[] recentOffsets = [-1, -1, -1, -1];
+    private readonly TToken?[] recentTokens = new TToken?[RecentGoals];
+
     public TToken? Read(int offset, int goal = 0)
     {
-        if (tokens.TryGetValue((offset, goal), out TToken? token)) return token;
-        try
+        bool recent = (uint)goal < RecentGoals;
+        if (recent && recentOffsets[goal] == offset) return recentTokens[goal];
+        if (!tokens.TryGetValue((offset, goal), out TToken? token))
         {
-            token = scan(offset, goal);
+            try
+            {
+                token = scan(offset, goal);
+            }
+            catch (TError error)
+            {
+                ReportError(offset, error);
+            }
+            tokens.Add((offset, goal), token);
         }
-        catch (TError error)
+        if (recent)
         {
-            ReportError(offset, error);
+            recentOffsets[goal] = offset;
+            recentTokens[goal] = token;
         }
-        tokens.Add((offset, goal), token);
         return token;
     }
 

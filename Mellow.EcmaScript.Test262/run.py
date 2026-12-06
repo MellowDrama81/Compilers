@@ -75,15 +75,12 @@ REVIEWED_EXCEPTIONS = {
     "test/staging/sm/lexical-environment/block-scoped-functions-deprecated-redecl.js":
         ("scope-engine-behavior", "Expects duplicate block functions to be copied to the var scope, which "
          "FunctionDeclarationInstantiation step 32.a.i.2 forbids", True),
-    "test/staging/sm/regress/regress-610026.js":
-        ("T262-09", "Evaluates sources of 2**21 to 2**22 empty blocks, about 20 million tokens in all, beyond "
-         "the chart parser's throughput within the timeout", True),
     "test/annexB/language/function-code/block-decl-func-skip-arguments.js":
         ("scope-superseded", "Asserts the pre-2026 FunctionDeclarationInstantiation text, where \"arguments\" "
          "was in parameterNames; ECMA-262 17th edition step 32 copies the block function, as staging/sm "
          "lexical-environment/block-scoped-functions-annex-b-arguments.js expects", True),
 }
-# Open issues that also block parse-only measurement. None does now: T262-09 parses its blocks at runtime.
+# Open issues that also block parse-only measurement. None is open.
 SYNTAX_ISSUES = frozenset()
 # Set by --probe-staging to run unreviewed staging groups for diagnosis. Never use it for a gate.
 PROBE_STAGING = False

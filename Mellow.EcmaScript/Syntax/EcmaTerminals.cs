@@ -4,6 +4,10 @@ namespace Mellow.EcmaScript.Syntax;
 
 internal sealed class EcmaTerminals(SourceText source, bool annexB)
 {
+    // TokenKind.ToString boxes and formats on every call, and the parser tries kind terminals at every token.
+    private static readonly string[] KindNames = Enum.GetValues<TokenKind>().Select(kind => kind.ToString())
+        .ToArray();
+
     public bool Match(LexicalTokenSource<Token, EcmaSyntaxException> tokens, Token token,
         int offset, int grammarContext, TerminalAttribute terminal, out TerminalMatch match)
     {
@@ -180,7 +184,7 @@ internal sealed class EcmaTerminals(SourceText source, bool annexB)
         }
         else if (char.IsAsciiLetterUpper(terminal.Name[0]))
         {
-            if (!string.Equals(terminal.Name, token.Kind.ToString(), StringComparison.Ordinal)) return false;
+            if (!string.Equals(terminal.Name, KindNames[(int)token.Kind], StringComparison.Ordinal)) return false;
         }
         else if (token.Value != terminal.Name ||
             token.Kind is not (TokenKind.Punctuator or TokenKind.Identifier) || token.ContainsEscape)

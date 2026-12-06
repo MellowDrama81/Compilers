@@ -26,7 +26,38 @@ public static class TokenGrammarParser
     /// A constructor parameter. <paramref name="TerminalId"/> numbers terminals by what a token source sees of them,
     /// their name and lexical goal, so the parameters of different rules share each read.
     /// </summary>
-    private sealed record Parameter(Type Type, TerminalAttribute? Terminal, int TerminalId, int Enable, int Disable);
+    private sealed record Parameter(Type Type, TerminalAttribute? Terminal, int TerminalId, int Enable, int Disable)
+    {
+        private int nullable;
+        private SymbolInContext? lastSymbol;
+        private TerminalInContext? lastTerminal;
+
+        /// <summary>This nonterminal in a context; a parameter is mostly read in one, so the last is kept.</summary>
+        public SymbolInContext SymbolIn(int context)
+        {
+            SymbolInContext? last = lastSymbol;
+            if (last is not null && last.Context == context) return last;
+            return lastSymbol = SymbolInContext.Of(Type, context);
+        }
+
+        /// <summary>This terminal in a context, kept like <see cref="SymbolIn"/>.</summary>
+        public TerminalInContext TerminalIn(int context)
+        {
+            TerminalInContext? last = lastTerminal;
+            if (last is not null && last.Context == context) return last;
+            return lastTerminal = TerminalInContext.Of(this, context);
+        }
+
+        /// <summary>Whether this nonterminal parameter can match nothing; see <see cref="IsNullable"/>.</summary>
+        public bool Nullable
+        {
+            get
+            {
+                if (nullable == 0) nullable = IsNullable(Type) ? 1 : 2;
+                return nullable == 1;
+            }
+        }
+    }
 
     /// <summary>A rule, compared by reference: items are hashed on every chart insertion.</summary>
     private sealed class Rule(Type symbol, ConstructorInfo constructor, Parameter[] parameters, int cost)
@@ -115,39 +146,106 @@ public static class TokenGrammarParser
     }
 
     /// <summary>
+    /// The collections a chart uses while it is being filled and processed. Only a few charts are live at a time, so
+    /// a frozen chart hands its workspace, cleared, to the next chart: a long source then parses without allocating
+    /// these collections for every token.
+    /// </summary>
+    private sealed class Workspace
+    {
+        public Dictionary<Item, Progress> Items { get; } = new();
+        public Queue<Item> Pending { get; } = new();
+        public Dictionary<Item, TerminalMatch> FallbackTerminals { get; } = new();
+        public Dictionary<(Type Symbol, int Context), HashSet<Item>> Waiting { get; } = new();
+        public Dictionary<(Type Symbol, int Origin, int Context), Match> Complete { get; } = new();
+        public Stack<HashSet<Item>> SpareSets { get; } = new();
+
+        // Facts about the chart using this workspace, by SymbolInContext and TerminalInContext id. An entry belongs to
+        // the chart only when its stamp is the chart's, so a reused workspace needs no clearing.
+        public int[] StartStamps = [];
+        public bool[] Starts = [];
+        public int[] ReadStamps = [];
+        public TerminalMatch?[] Reads = [];
+
+        public static void Ensure<T>(ref int[] stamps, ref T[] values, int id)
+        {
+            if (id < stamps.Length) return;
+            int length = Math.Max(id + 1, stamps.Length * 2);
+            Array.Resize(ref stamps, length);
+            Array.Resize(ref values, length);
+        }
+
+        public void Clear()
+        {
+            Items.Clear();
+            Pending.Clear();
+            FallbackTerminals.Clear();
+            foreach (HashSet<Item> waiting in Waiting.Values)
+            {
+                waiting.Clear();
+                SpareSets.Push(waiting);
+            }
+            Waiting.Clear();
+            Complete.Clear();
+        }
+    }
+
+    private readonly record struct WaitGroup(Type Symbol, int Context, (Item Item, Progress Progress)[] Waiters);
+
+    /// <summary>
     /// The items at one source offset. Charts are processed in offset order and nothing adds to a chart once it has
     /// been processed, so <see cref="Freeze"/> then keeps only what later completions read: the items waiting on each
     /// symbol, with their progress.
     /// </summary>
-    private sealed class Chart(int offset)
+    private sealed class Chart(int offset, int stamp, Workspace workspace)
     {
-        private static readonly Dictionary<(Type Symbol, int Context), (Item Item, Progress Progress)[]> none = new();
+        private static readonly WaitGroup[] none = [];
+        private Dictionary<(Type Symbol, int Context), (Item Item, Progress Progress)[]>? frozenIndex;
+
+        private Workspace? workspace = workspace;
 
         public int Offset { get; } = offset;
-        public Dictionary<Item, Progress> Items { get; private set; } = new();
-        public Queue<Item> Pending { get; private set; } = new();
-        public Dictionary<Item, TerminalMatch> FallbackTerminals { get; private set; } = new();
-        public Dictionary<(Type Symbol, int Context), HashSet<Item>> Waiting { get; private set; } = new();
-        public Dictionary<(Type Symbol, int Origin, int Context), Match> Complete { get; private set; } = new();
-        /// <summary>Terminal reads at this offset by terminal and context: many items read the same one.</summary>
-        public Dictionary<(int Terminal, int Context), TerminalMatch?> Terminals { get; private set; } = new();
-        /// <summary>Whether each symbol, in a context, can start at this offset.</summary>
-        public Dictionary<(Type Symbol, int Context), bool> Starts { get; private set; } = new();
-        public Dictionary<(Type Symbol, int Context), (Item Item, Progress Progress)[]>? Frozen { get; private set; }
+        /// <summary>Tells this chart's entries in its workspace's arrays from earlier charts' entries.</summary>
+        public int Stamp { get; } = stamp;
+        public Workspace Workspace => workspace!;
+        public Dictionary<Item, Progress> Items => workspace!.Items;
+        public Queue<Item> Pending => workspace!.Pending;
+        public Dictionary<Item, TerminalMatch> FallbackTerminals => workspace!.FallbackTerminals;
+        public Dictionary<(Type Symbol, int Context), HashSet<Item>> Waiting => workspace!.Waiting;
+        public Dictionary<(Type Symbol, int Origin, int Context), Match> Complete => workspace!.Complete;
+        /// <summary>After <see cref="Freeze"/>, the items waiting on each symbol and context.</summary>
+        public WaitGroup[]? Frozen { get; private set; }
         public bool ConsumedInput { get; set; }
 
-        public void Freeze()
+        public HashSet<Item> NewWaitingSet() => workspace!.SpareSets.TryPop(out HashSet<Item>? set) ? set : new();
+
+        /// <summary>Keeps the waiting items and returns the cleared workspace for reuse.</summary>
+        public Workspace Freeze()
         {
-            Frozen = Waiting.Count == 0 ? none : new(Waiting.Count);
-            foreach (((Type, int) key, HashSet<Item> waiting) in Waiting)
-                Frozen.Add(key, waiting.Select(item => (item, Items[item])).ToArray());
-            Items = null!;
-            Pending = null!;
-            FallbackTerminals = null!;
-            Waiting = null!;
-            Complete = null!;
-            Terminals = null!;
-            Starts = null!;
+            WaitGroup[] frozen = Waiting.Count == 0 ? none : new WaitGroup[Waiting.Count];
+            int group = 0;
+            foreach (((Type symbol, int context), HashSet<Item> waiting) in Waiting)
+            {
+                var waiters = new (Item Item, Progress Progress)[waiting.Count];
+                int index = 0;
+                foreach (Item item in waiting) waiters[index++] = (item, Items[item]);
+                frozen[group++] = new WaitGroup(symbol, context, waiters);
+            }
+            // A few groups are searched faster than hashed; a chart where many expressions start can have dozens.
+            if (frozen.Length > 8)
+                frozenIndex = frozen.ToDictionary(entry => (entry.Symbol, entry.Context), entry => entry.Waiters);
+            Frozen = frozen;
+            Workspace released = workspace!;
+            workspace = null;
+            released.Clear();
+            return released;
+        }
+
+        public (Item Item, Progress Progress)[]? WaitersFor(Type symbol, int context)
+        {
+            if (frozenIndex is not null) return frozenIndex.GetValueOrDefault((symbol, context));
+            foreach (WaitGroup entry in Frozen!)
+                if (entry.Symbol == symbol && entry.Context == context) return entry.Waiters;
+            return null;
         }
 
         public void Add(Item item, Progress progress)
@@ -157,13 +255,17 @@ public static class TokenGrammarParser
             Pending.Enqueue(item);
         }
 
-        public TerminalMatch? Read(Parameter parameter, TerminalAttribute terminal, int context, ITokenSource source)
+        /// <summary>Reads a terminal here, once per terminal and context: many items read the same one.</summary>
+        public TerminalMatch? Read(TerminalInContext terminal, ITokenSource source)
         {
-            if (!Terminals.TryGetValue((parameter.TerminalId, context), out TerminalMatch? read))
-            {
-                read = source.TryRead(Offset, context, terminal, out TerminalMatch found) ? found : null;
-                Terminals.Add((parameter.TerminalId, context), read);
-            }
+            Workspace space = workspace!;
+            int id = terminal.Id;
+            if (id < space.ReadStamps.Length && space.ReadStamps[id] == Stamp) return space.Reads[id];
+            TerminalMatch? read = source.TryRead(Offset, terminal.Context, terminal.Terminal, out TerminalMatch found)
+                ? found : null;
+            Workspace.Ensure(ref space.ReadStamps, ref space.Reads, id);
+            space.ReadStamps[id] = Stamp;
+            space.Reads[id] = read;
             return read;
         }
     }
@@ -196,19 +298,34 @@ public static class TokenGrammarParser
         return nullable[symbol];
     }
 
-    private static readonly ConcurrentDictionary<(Type Symbol, int Context), (Parameter Terminal, int Context)[]>
-        firsts = new();
-
     /// <summary>
-    /// The terminals, each with the context it is read in, that can come first in a symbol: the first terminal of each
-    /// rule, after any leading nullable nonterminals, and the first terminals of the nonterminals before it.
+    /// A nonterminal in one grammar context, numbered so that a chart can record whether it starts there in an array
+    /// rather than a dictionary.
     /// </summary>
-    private static (Parameter Terminal, int Context)[] First(Type symbol, int context) =>
-        firsts.GetOrAdd((symbol, context), static key =>
+    private sealed class SymbolInContext(Type symbol, int context, int id)
+    {
+        private static readonly ConcurrentDictionary<(Type Symbol, int Context), SymbolInContext> all = new();
+        private static int count;
+        private TerminalInContext[]? first;
+
+        public Type Symbol { get; } = symbol;
+        public int Context { get; } = context;
+        public int Id { get; } = id;
+
+        public static SymbolInContext Of(Type symbol, int context) => all.GetOrAdd((symbol, context),
+            static key => new SymbolInContext(key.Symbol, key.Context, Interlocked.Increment(ref count) - 1));
+
+        /// <summary>
+        /// The terminals, each in the context it is read in, that can come first in this symbol: the first terminal of
+        /// each rule, after any leading nullable nonterminals, and the first terminals of those nonterminals.
+        /// </summary>
+        public TerminalInContext[] First => first ??= FindFirst();
+
+        private TerminalInContext[] FindFirst()
         {
             HashSet<(Type, int)> visited = [];
-            Dictionary<(int, int), (Parameter, int)> terminals = new();
-            Stack<(Type Symbol, int Context)> pending = new([key]);
+            HashSet<TerminalInContext> terminals = [];
+            Stack<(Type Symbol, int Context)> pending = new([(Symbol, Context)]);
             while (pending.TryPop(out (Type Symbol, int Context) next))
             {
                 if (!visited.Add(next)) continue;
@@ -218,20 +335,40 @@ public static class TokenGrammarParser
                         int inner = (next.Context & ~parameter.Disable) | parameter.Enable;
                         if (parameter.Terminal is not null)
                         {
-                            terminals.TryAdd((parameter.TerminalId, inner), (parameter, inner));
+                            terminals.Add(TerminalInContext.Of(parameter, inner));
                             break;
                         }
                         pending.Push((parameter.Type, inner));
-                        if (!IsNullable(parameter.Type)) break;
+                        if (!parameter.Nullable) break;
                     }
             }
-            return terminals.Values.ToArray();
-        });
+            return terminals.ToArray();
+        }
+    }
+
+    /// <summary>A terminal in one grammar context, numbered so that a chart can keep its reads in an array.</summary>
+    private sealed class TerminalInContext(TerminalAttribute terminal, int context, int id)
+    {
+        private static readonly ConcurrentDictionary<(int Terminal, int Context), TerminalInContext> all = new();
+        private static int count;
+
+        /// <summary>One of the equal attributes: a token source sees only the name and lexical goal.</summary>
+        public TerminalAttribute Terminal { get; } = terminal;
+        public int Context { get; } = context;
+        public int Id { get; } = id;
+
+        public static TerminalInContext Of(Parameter parameter, int context) =>
+            all.GetOrAdd((parameter.TerminalId, context), static (key, terminal) =>
+                new TerminalInContext(terminal, key.Context, Interlocked.Increment(ref count) - 1),
+                parameter.Terminal!);
+    }
 
     private sealed class ParseState(ITokenSource source)
     {
         private readonly Dictionary<int, Chart> charts = new();
-        private readonly SortedSet<int> pendingOffsets = new();
+        private readonly Stack<Workspace> workspaces = new();
+        private int stamps;
+        private readonly PriorityQueue<int, int> pendingOffsets = new();
         private int furthest;
 
         public object Parse(Type start, int context, Action<TokenParseNode>? validate)
@@ -240,15 +377,16 @@ public static class TokenGrammarParser
             Match? result = null;
             while (pendingOffsets.Count > 0)
             {
-                int offset = pendingOffsets.Min;
-                pendingOffsets.Remove(offset);
+                int offset = pendingOffsets.Dequeue();
                 furthest = offset;
                 Chart chart = charts[offset];
                 AdvanceChart(chart, offset);
                 if (chart.Complete.TryGetValue((start, 0, context), out Match? match) &&
                     (result is null || match.Cost < result.Cost) && source.IsEnd(offset))
                     result = match;
-                chart.Freeze();
+                workspaces.Push(chart.Freeze());
+                // Nothing waits here, so no completion will look this chart up again.
+                if (chart.Frozen!.Length == 0) charts.Remove(offset);
             }
             if (result is null) throw new TokenParseException(furthest);
             object value = result.Build(validate is not null, out TokenParseNode? tree);
@@ -271,9 +409,10 @@ public static class TokenGrammarParser
         private Chart ChartAt(int offset)
         {
             if (charts.TryGetValue(offset, out Chart? chart)) return chart;
-            chart = new Chart(offset);
+            Workspace space = workspaces.TryPop(out Workspace? reused) ? reused : new Workspace();
+            chart = new Chart(offset, ++stamps, space);
             charts.Add(offset, chart);
-            pendingOffsets.Add(offset);
+            pendingOffsets.Enqueue(offset, offset);
             return chart;
         }
 
@@ -290,7 +429,7 @@ public static class TokenGrammarParser
             int context = (item.Context & ~parameter.Disable) | parameter.Enable;
             if (parameter.Terminal is TerminalAttribute terminal)
             {
-                if (chart.Read(parameter, terminal, context, source) is not TerminalMatch match) return;
+                if (chart.Read(parameter.TerminalIn(context), source) is not TerminalMatch match) return;
                 if (match.End < offset || match.Cost < 0 || match.OnlyAtOffendingToken && match.End != offset ||
                     !parameter.Type.IsInstanceOfType(match.Value))
                     throw new InvalidOperationException($"Invalid token source match for terminal '{terminal.Name}'");
@@ -308,7 +447,7 @@ public static class TokenGrammarParser
             if (!chart.Waiting.TryGetValue(key, out HashSet<Item>? waiting))
             {
                 // Predicted once per symbol and context: the rules' initial items never change.
-                waiting = new HashSet<Item>();
+                waiting = chart.NewWaitingSet();
                 chart.Waiting.Add(key, waiting);
                 Predict(parameter.Type, offset, context, chart);
             }
@@ -322,10 +461,10 @@ public static class TokenGrammarParser
             var key = (item.Rule.Symbol, item.Origin, item.Context);
             if (destination.Complete.TryGetValue(key, out Match? previous) && previous.Cost <= match.Cost) return;
             destination.Complete[key] = match;
-            Chart origin = charts[item.Origin];
-            if (origin.Frozen is { } frozen)
+            if (!charts.TryGetValue(item.Origin, out Chart? origin)) return;
+            if (origin.Frozen is not null)
             {
-                if (frozen.TryGetValue((item.Rule.Symbol, item.Context), out (Item Item, Progress Progress)[]? waiters))
+                if (origin.WaitersFor(item.Rule.Symbol, item.Context) is { } waiters)
                     foreach ((Item waiter, Progress progress) in waiters)
                         AdvanceTo(destination, waiter, progress, match, match.Cost);
                 return;
@@ -347,26 +486,29 @@ public static class TokenGrammarParser
             {
                 Parameter parameter = parameters[index];
                 int inner = (context & ~parameter.Disable) | parameter.Enable;
-                if (parameter.Terminal is TerminalAttribute terminal)
-                    return chart.Read(parameter, terminal, inner, source) is not null;
-                if (Starts(chart, parameter.Type, inner)) return true;
-                if (!IsNullable(parameter.Type)) return false;
+                if (parameter.Terminal is not null) return chart.Read(parameter.TerminalIn(inner), source) is not null;
+                if (Starts(chart, parameter.SymbolIn(inner))) return true;
+                if (!parameter.Nullable) return false;
             }
             return true;
         }
 
         /// <summary>Whether a symbol can start at a chart's offset: whether a first terminal of it matches.</summary>
-        private bool Starts(Chart chart, Type symbol, int context)
+        private bool Starts(Chart chart, SymbolInContext symbol)
         {
-            if (chart.Starts.TryGetValue((symbol, context), out bool known)) return known;
+            Workspace space = chart.Workspace;
+            int id = symbol.Id;
+            if (id < space.StartStamps.Length && space.StartStamps[id] == chart.Stamp) return space.Starts[id];
             bool starts = false;
-            foreach ((Parameter parameter, int inner) in First(symbol, context))
+            foreach (TerminalInContext terminal in symbol.First)
             {
-                if (chart.Read(parameter, parameter.Terminal!, inner, source) is null) continue;
+                if (chart.Read(terminal, source) is null) continue;
                 starts = true;
                 break;
             }
-            chart.Starts.Add((symbol, context), starts);
+            Workspace.Ensure(ref space.StartStamps, ref space.Starts, id);
+            space.StartStamps[id] = chart.Stamp;
+            space.Starts[id] = starts;
             return starts;
         }
 
