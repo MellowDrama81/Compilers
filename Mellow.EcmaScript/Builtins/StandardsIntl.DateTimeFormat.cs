@@ -167,6 +167,9 @@ internal sealed partial class StandardsIntl
                 if (!format.Fields.TryGetValue(name, out string? requested) || !actual.TryGetValue(name, out int width)) continue;
                 IValue value = name == "fractionalSecondDigits" ? new IntegerValue(width) :
                     name is "year" or "day" or "hour" or "minute" or "second" ? Text(width == 2 ? "2-digit" : "numeric") :
+                    // The selected pattern decides whether the month is a number or a name.
+                    name == "month" && (width < 3) != (requested is "numeric" or "2-digit") ?
+                        Text(width switch { 1 => "numeric", 2 => "2-digit", 3 => "short", 4 => "long", _ => "narrow" }) :
                     Text(requested);
                 properties.Add((name, value));
             }

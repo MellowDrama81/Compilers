@@ -25,7 +25,8 @@ while (Console.ReadLine() is string line)
 return 0;
 
 internal sealed record Request(string File, string Source, string Mode, string[] Includes, bool Async,
-    string? HarnessBlocker = null, bool SyntaxOnly = false, bool ConstructorSyntax = false, bool CanBlock = true);
+    string? HarnessBlocker = null, bool SyntaxOnly = false, bool ConstructorSyntax = false, bool CanBlock = true,
+    bool FullDetail = false);
 
 internal sealed record Observation(string Stage, string? Error = null, string? Detail = null);
 
@@ -36,6 +37,7 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
 
     public Observation Run(Request request)
     {
+        fullDetail = request.FullDetail;
         string source = request.Mode == "strict" ? "\"use strict\";\n" + request.Source : request.Source;
         if (request.ConstructorSyntax)
         {
@@ -279,6 +281,8 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
         }
     }
 
+    [ThreadStatic] private static bool fullDetail;
+
     private static Observation Describe(string stage, Exception exception, string? include = null)
     {
         string? error = exception switch
@@ -292,8 +296,8 @@ internal sealed class TestHost(string suite, Action<Observation> progress, bool 
         string kind = error ?? exception.GetType().Name;
         string detail = kind + ": " + exception.Message;
         if (include is not null) detail = include + " | " + detail;
-        // Keep reports bounded when a test throws a large string.
-        return new Observation(stage, error, detail[..Math.Min(500, detail.Length)]);
+        // Keep reports bounded when a test throws a large string, unless the request asks for the whole message.
+        return new Observation(stage, error, fullDetail ? detail : detail[..Math.Min(500, detail.Length)]);
     }
 
     private static bool IsHarnessError(ObjectValue value)

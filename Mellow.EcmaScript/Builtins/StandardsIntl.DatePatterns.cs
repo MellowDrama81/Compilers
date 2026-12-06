@@ -58,9 +58,8 @@ internal sealed partial class StandardsIntl
                 .Select(field => FieldPattern(field, match[field], cycle)));
             (string Key, string Pattern)[] candidates = dateSkeletons.GetOrAdd((locale, resource), entry =>
             {
-                return IntlFormats.Prefix(entry.Locale, $"date/skeleton/{entry.Calendar}/")
-                    .Concat(entry.Calendar == "gregorian" ? Enumerable.Empty<KeyValuePair<string, string>>() :
-                        IntlFormats.Prefix(entry.Locale, "date/skeleton/gregorian/"))
+                return CalendarChain(entry.Calendar, "skeleton", "")
+                    .SelectMany(source => IntlFormats.Prefix(entry.Locale, $"date/skeleton/{source}/"))
                     .Where(pair => pair.Key.EndsWith("/other", StringComparison.Ordinal))
                     .Select(pair => (pair.Key[..^6], pair.Value)).DistinctBy(pair => pair.Item1).ToArray();
             });
@@ -135,6 +134,9 @@ internal sealed partial class StandardsIntl
             else if (token.Field is string field && fields.TryGetValue(field, out string? value))
             {
                 string replacement = FieldPattern(field, value, cycle);
+                // UTS #35 adjusts a field's width but never turns a numeric month into a name or the reverse:
+                // the skeleton MMMd matches the Chinese pattern M月d日, whose month stays numeric.
+                if (field == "month" && token.Width < 3 != replacement.Length < 3) replacement = token.Text;
                 if (PaddedClockField(field, clockFields, cycle)) replacement = new string(replacement[0], Math.Max(2, token.Width));
                 if (field == "dayPeriod" && token.Symbol == 'a') replacement = "a";
                 if (field == "hour" && bestFit && token.Width == 2 && !TwelveHour(cycle)) replacement = new string(replacement[0], 2);
@@ -174,7 +176,9 @@ internal sealed partial class StandardsIntl
         for (int index = 0; index < original.Length; index++)
         {
             DateToken token = original[index];
-            if (token.Field == "hour") result.Append(new string(HourSymbol(cycle), twelve ? Math.Min(token.Width, 2) : 2));
+            // Keep the locale's hour width (Japanese H:mm:ss) unless the pattern changes between 12- and 24-hour clocks.
+            if (token.Field == "hour") result.Append(new string(HourSymbol(cycle), twelve ? Math.Min(token.Width, 2) :
+                wasTwelve ? 2 : Math.Min(token.Width, 2)));
             else if (token.Field == "dayPeriod" && !twelve) continue;
             else if (token.Symbol is null)
             {
@@ -210,10 +214,26 @@ internal sealed partial class StandardsIntl
     private static string CalendarResource(string calendar) => calendar is "gregory" or "iso8601" ? "gregorian" : calendar;
 
     private static string? ReadCalendar(string locale, string calendar, string family, string suffix) =>
-        IntlFormats.Read(locale, "date/" + family + "/" + calendar + suffix) ??
-        (calendar.StartsWith("islamic-", StringComparison.Ordinal)
-            ? IntlFormats.Read(locale, "date/" + family + "/islamic" + suffix) : null) ??
-        (calendar == "gregorian" ? null : IntlFormats.Read(locale, "date/" + family + "/gregorian" + suffix));
+        CalendarChain(calendar, family, suffix).Select(source => IntlFormats.Read(locale, "date/" + family + "/" + source + suffix))
+            .FirstOrDefault(value => value is not null);
+
+    /// <summary>
+    /// The calendars whose data a calendar falls back to, following the root locale's aliases: an Islamic variant
+    /// uses the Islamic data, Dangi the Chinese and Amete Alem the Ethiopic; then, for date patterns, most calendars
+    /// use the generic calendar (patterns with an era) and everything else uses the Gregorian data.
+    /// </summary>
+    private static IEnumerable<string> CalendarChain(string calendar, string family, string suffix)
+    {
+        yield return calendar;
+        if (calendar == "gregorian") yield break;
+        string? parent = calendar.StartsWith("islamic-", StringComparison.Ordinal) ? "islamic" :
+            calendar == "dangi" ? "chinese" : calendar == "ethiopic-amete-alem" ? "ethiopic" : null;
+        if (parent is not null) yield return parent;
+        bool datePattern = family is "skeleton" or "range" or "interval" ||
+            family == "style" && !suffix.StartsWith("/time/", StringComparison.Ordinal);
+        if (datePattern && (parent ?? calendar) is not ("chinese" or "generic")) yield return "generic";
+        yield return "gregorian";
+    }
 
     private sealed record DateToken(char? Symbol, string Text)
     {
@@ -397,7 +417,7 @@ internal sealed partial class StandardsIntl
             format.Symbols.Localize(number.ToString("D" + minimum.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture));
 
         string? DateName(string family, string context, string width, string key) =>
-            ReadCalendar(format.BaseLocale, resource, "names", $"/{family}/{context}/{width}/{key}/standard");
+            CalendarName(format.BaseLocale, resource, family, context, width, key, "standard");
 
         string MonthValue(char symbol, int width, int number, bool leap)
         {
@@ -405,8 +425,8 @@ internal sealed partial class StandardsIntl
             string nameWidth = NameWidth(width);
             string key = number.ToString(CultureInfo.InvariantCulture);
             string text = width < 3 ? DigitsFor(number, width) :
-                ReadCalendar(format.BaseLocale, resource, "names",
-                    $"/months/{context}/{nameWidth}/{key}/{(format.Calendar == "hebrew" && leap && number == 7 ? "leap" : "standard")}") ??
+                CalendarName(format.BaseLocale, resource, "months", context, nameWidth, key,
+                    format.Calendar == "hebrew" && leap && number == 7 ? "leap" : "standard") ??
                 DigitsFor(number, 1);
             if (!leap || calendar is not EastAsianLunisolarCalendar) return text;
             string pattern = (width < 3 ? LeapTemplate("numeric", "all") :
@@ -457,6 +477,33 @@ internal sealed partial class StandardsIntl
             static int Minutes(string value) => int.Parse(value.AsSpan(0, 2), CultureInfo.InvariantCulture) * 60 +
                 int.Parse(value.AsSpan(3, 2), CultureInfo.InvariantCulture);
         }
+    }
+
+    /// <summary>
+    /// A month, weekday or day period name, following the root locale's aliases when the locale has no name of that
+    /// context and width: abbreviated names fall back to wide ones, stand-alone names to format ones, and so on.
+    /// </summary>
+    private static string? CalendarName(string locale, string calendar, string family, string context, string width, string key,
+        string variant)
+    {
+        for (int step = 0; step < 4; step++)
+        {
+            if (ReadCalendar(locale, calendar, "names", $"/{family}/{context}/{width}/{key}/{variant}") is string name) return name;
+            (string? nextContext, string nextWidth) = (family, context, width) switch
+            {
+                ("dayPeriods", "format", "narrow" or "wide") => ("format", "abbreviated"),
+                ("dayPeriods", "stand-alone", "abbreviated") => ("format", "abbreviated"),
+                ("dayPeriods", "stand-alone", _) => ("stand-alone", "abbreviated"),
+                (_, "format", "abbreviated") => ("format", "wide"),
+                (_, "format", "narrow") => ("stand-alone", "narrow"),
+                (_, "format", "short") => ("format", "abbreviated"),
+                (_, "stand-alone", _) => ("format", width),
+                _ => (null, width),
+            };
+            if (nextContext is null) return null;
+            (context, width) = (nextContext, nextWidth);
+        }
+        return null;
     }
 
     private static string NameWidth(int width) => width >= 5 ? "narrow" : width == 4 ? "wide" : "abbreviated";

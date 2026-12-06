@@ -247,7 +247,7 @@ internal sealed partial class StandardsIntl
         if (format.CurrencyDisplay == "code") return code;
         string? alternative = property == "symbol" && format.CurrencyDisplay == "narrowSymbol" ? "narrow" : null;
         string? Read(string form) => IntlFormats.Read(format.BaseLocale, $"currency/{code}/{property}/{form}");
-        return (alternative is null ? null : Read(alternative)) ?? Read(category) ?? Read("other") ?? code;
+        return (alternative is null ? null : Read(alternative)) ?? Read(category) ?? Read("other") ?? Read("standard") ?? code;
     }
 
     private static IReadOnlyList<FormatPart> UnitParts(string locale, string unit, string width, string plural, IReadOnlyList<FormatPart> number)
@@ -317,10 +317,15 @@ internal sealed partial class StandardsIntl
                 Flush();
                 if (character == '¤')
                 {
-                    if (index > 0 && pattern[index - 1] is '0' or '#' && currency.Length > 0 && char.IsLetter(currency[0]))
+                    // CLDR currencySpacing: a space separates a currency that ends in a letter from an adjacent digit,
+                    // so NaN and \u221E get none.
+                    string digits = string.Concat(number.Select(part => part.Value));
+                    if (index > 0 && pattern[index - 1] is '0' or '#' && currency.Length > 0 && char.IsLetter(currency[0]) &&
+                        digits.Length > 0 && char.IsDigit(digits[^1]))
                         result.Add(new FormatPart("literal", "\u00A0"));
                     result.Add(new FormatPart("currency", currency));
-                    if (index + 1 < pattern.Length && pattern[index + 1] is '0' or '#' && currency.Length > 0 && char.IsLetter(currency[^1]))
+                    if (index + 1 < pattern.Length && pattern[index + 1] is '0' or '#' && currency.Length > 0 && char.IsLetter(currency[^1]) &&
+                        digits.Length > 0 && char.IsDigit(digits[0]))
                         result.Add(new FormatPart("literal", "\u00A0"));
                 }
                 else if (character == '%') result.Add(new FormatPart("percentSign", symbols.Percent));

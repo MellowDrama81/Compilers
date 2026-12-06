@@ -10,6 +10,19 @@ from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
+def web_patterns(elements, identity=()):
+    """The patterns to use: alt="ascii" where CLDR has one, as V8 and SpiderMonkey do for web compatibility (a plain
+    space before AM rather than U+202F), otherwise the main pattern; other alternatives such as alt="variant" are
+    skipped."""
+    chosen = {}
+    for element in elements:
+        alt = element.get("alt")
+        key = tuple(element.get(name) for name in identity)
+        if alt == "ascii" or alt is None and key not in chosen:
+            chosen[key] = element
+    return list(chosen.values())
+
+
 def read_locale(root):
     values = {}
 
@@ -44,7 +57,8 @@ def read_locale(root):
         add("display/pattern/" + display.tag, display)
     for collection in ("languages", "scripts", "territories", "variants", "types"):
         for value in root.findall("./localeDisplayNames/" + collection + "/*"):
-            if "type" not in value.attrib:
+            # scope="core" entries are short forms for menus; Intl.DisplayNames uses the full names.
+            if "type" not in value.attrib or "scope" in value.attrib:
                 continue
             key = "display/" + value.tag + "/" + value.get("key", "") + "/" + value.attrib["type"]
             add(key + "/" + value.get("alt", "long"), value)
@@ -97,25 +111,28 @@ def read_locale(root):
     for currency in root.findall("./numbers/currencies/currency"):
         for name in currency:
             if name.tag in ("displayName", "symbol"):
+                # A displayName without a count is the standalone name ("Euro"), distinct from the plural form
+                # count="other" ("euros").
+                default = "standard" if name.tag == "displayName" else "other"
                 add("currency/" + currency.attrib["type"] + "/" + name.tag + "/" +
-                    name.get("alt", name.get("count", "other")), name)
+                    name.get("alt", name.get("count", default)), name)
 
     for calendar in root.findall("./dates/calendars/calendar"):
         name = calendar.attrib["type"]
         for length in ("date", "time"):
             for style in calendar.findall(f"./{length}Formats/{length}FormatLength"):
-                for pattern in style.findall(f"./{length}Format/pattern"):
+                for pattern in web_patterns(style.findall(f"./{length}Format/pattern")):
                     add("date/style/" + name + "/" + length + "/" + style.attrib["type"], pattern)
         for length in calendar.findall("./dateTimeFormats/dateTimeFormatLength"):
             for entry in length.findall("./dateTimeFormat"):
-                for pattern in entry.findall("./pattern"):
+                for pattern in web_patterns(entry.findall("./pattern")):
                     add("date/style/" + name + "/dateTime/" + length.attrib["type"] + "/" + entry.get("type", "standard"), pattern)
-        for entry in calendar.findall("./dateTimeFormats/availableFormats/dateFormatItem"):
+        for entry in web_patterns(calendar.findall("./dateTimeFormats/availableFormats/dateFormatItem"), ("id", "count")):
             add("date/skeleton/" + name + "/" + entry.attrib["id"] + "/" + entry.get("count", "other"), entry)
         for entry in calendar.findall("./dateTimeFormats/intervalFormats/intervalFormatFallback"):
             add("date/interval/" + name, entry)
         for interval in calendar.findall("./dateTimeFormats/intervalFormats/intervalFormatItem"):
-            for entry in interval.findall("greatestDifference"):
+            for entry in web_patterns(interval.findall("greatestDifference"), ("id",)):
                 add("date/range/" + name + "/" + interval.attrib["id"] + "/" + entry.attrib["id"], entry)
         for width in calendar.findall("./cyclicNameSets/cyclicNameSet[@type='years']/cyclicNameContext/cyclicNameWidth"):
             for entry in width.findall("cyclicName"):

@@ -226,6 +226,35 @@ public class StandardsRuntimeTests
         Assert.Equal(new StringValue("false AggregateError"), runtime.Execute("keys"));
     }
 
+    [Theory]
+    [InlineData("new Intl.DisplayNames('en', { type: 'currency' }).of('EUR')", "Euro")]
+    [InlineData("new Intl.DisplayNames('en', { type: 'calendar' }).of('gregory')", "Gregorian Calendar")]
+    [InlineData("new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR', currencyDisplay: 'name' }).format(2)", "2.00 euros")]
+    // CLDR currency spacing applies next to digits only.
+    [InlineData("new Intl.NumberFormat('es-419', { style: 'currency', currency: 'JPY' }).format(NaN)", "JPYNaN")]
+    [InlineData("new Intl.NumberFormat('es-419', { style: 'currency', currency: 'JPY' }).format(1)", "JPY 1")]
+    public void DisplayNamesUseTheStandaloneCldrNames(string source, string expected)
+    {
+        EcmaScriptRuntime runtime = new();
+        Assert.Equal(new StringValue(expected), runtime.Execute(source));
+    }
+
+    [Theory]
+    // Arabic has no abbreviated Gregorian month names; the root locale's alias points to the wide names.
+    [InlineData("new Intl.DateTimeFormat('ar-EG', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(0)", "١ يناير ١٩٧٠")]
+    // The Chinese pattern for a short month is numeric (y年M月d日), so the month stays a number.
+    [InlineData("new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(0)", "1970年1月1日")]
+    [InlineData("new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).resolvedOptions().month", "numeric")]
+    // German has no Islamic date patterns; the root locale's alias points to the generic calendar, whose patterns show the era.
+    [InlineData("new Intl.DateTimeFormat('de-DE', { calendar: 'islamic-civil', dateStyle: 'medium', timeZone: 'UTC' }).format(0)", "22.10.1389 AH")]
+    // The Japanese time pattern is H:mm:ss, with a one-digit hour.
+    [InlineData("new Intl.DateTimeFormat('ja-JP', { timeStyle: 'medium', timeZone: 'UTC' }).format(0)", "0:00:00")]
+    public void DateFormatsFollowTheSelectedCldrPattern(string source, string expected)
+    {
+        EcmaScriptRuntime runtime = new();
+        Assert.Equal(new StringValue(expected), runtime.Execute(source));
+    }
+
     [Fact]
     public void DeclarationConflictsLeaveTheGlobalEnvironmentIntact()
     {

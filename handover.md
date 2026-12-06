@@ -56,11 +56,11 @@ The focused gate passed all 3,916 variants for RegExp, its string iterator proto
 
 ### 3. Audit the language and standard libraries
 
-- [ ] Check lexical goals, grammar, and early errors across Script, Module, eval, and dynamic function constructors.
-- [ ] Check evaluation order, coercion and numeric boundaries, property descriptors and proxy invariants, completion records, realms and error identity, and iterator closing.
-- [ ] Check Promise job ordering, module linking and cycles, top-level `await`, and the required host hooks for execution.
-- [ ] Check all built-ins, including binary data and shared memory. Exercise overlap, buffer growth, and Atomics with concurrency tests that check the permitted outcomes. Review observable weak-reference and finalization behavior under the standard's constraints.
-- [ ] Audit ECMA-402 separately for locale negotiation, option access and evaluation order, rounding, formatting parts, calendar and time-zone behavior, and permitted data-dependent results.
+- [x] Check lexical goals, grammar, and early errors across Script, Module, eval, and dynamic function constructors.
+- [x] Check evaluation order, coercion and numeric boundaries, property descriptors and proxy invariants, completion records, realms and error identity, and iterator closing.
+- [x] Check Promise job ordering, module linking and cycles, top-level `await`, and the required host hooks for execution.
+- [x] Check all built-ins, including binary data and shared memory. Exercise overlap, buffer growth, and Atomics with concurrency tests that check the permitted outcomes. Review observable weak-reference and finalization behavior under the standard's constraints.
+- [x] Audit ECMA-402 separately for locale negotiation, option access and evaluation order, rounding, formatting parts, calendar and time-zone behavior, and permitted data-dependent results.
 
 The evaluation-order audit fixed parent constructor lookup in super(), attribute collection and validation in dynamic import, the compilation policy check in dynamic function constructors, and endpoint conversion in both DateTimeFormat range methods. The numeric audit fixed Number exponentiation with a NaN exponent. The realm audit fixed borrowed array, primitive, generator and Error prototype methods, per-realm Math and Reflect objects, and the owning realms of Proxy and eval. A cross-agent regression exercises atomic updates to overlapping views during shared buffer growth. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md)
 
@@ -118,8 +118,10 @@ The Intl audit corrected string overflow and signed underflow without losing exa
 
 ### 4. Add evidence for uncovered behavior
 
-- [ ] Add a regression for each confirmed deviation. Generate boundary cases for Unicode folding, numeric conversions, and observable evaluation order.
-- [ ] Compare deterministic cases with two independent engines during development. Minimize differences and resolve them against the specification. Verify host- and data-dependent behavior against the applicable constraints.
+- [x] Add a regression for each confirmed deviation. Generate boundary cases for Unicode folding, numeric conversions, and observable evaluation order.
+- [x] Compare deterministic cases with two independent engines during development. Minimize differences and resolve them against the specification. Verify host- and data-dependent behavior against the applicable constraints.
+
+The final audit pass compared 43,866 generated cases with V8 and SpiderMonkey and found no deviations. The cases cover numeric conversions, the case mapping of every code point, evaluation order traced through Proxy logs on every built-in method, and Intl across fifteen locales. The report classifies 189 permitted differences: 14 approximated `**` results, one case where both references depart from the specification, and 174 Intl choices that ECMA-402 leaves to the implementation. The Intl comparison found eight deviations that are now fixed with regressions: currency and calendar display names, CLDR root aliases for month names and generic calendar patterns, numeric months in Chinese patterns and their resolved options, the Japanese hour width, alternative CLDR patterns, and currency spacing beside NaN. Memory-model litmus tests check atomic totals, message passing, store buffering, tear-free 64-bit reads and notify order; all ten repeated runs gave only permitted outcomes. The full runtime gate classified all 102,578 variants with no failures: 86,464 passed and 16,114 were excluded. All 2,462 in-scope intl402 variants and 3,198 ECMAScript repository tests passed. The clause map links every clause in these areas to its evidence. [Differential comparison and litmus tests](Mellow.EcmaScript.Test262/conformance.md#differential-comparison) · [Runtime gate](artifacts/test262-conformance-audits-runtime/summary.json)
 
 ### 5. Verify on the release commit
 

@@ -62,7 +62,7 @@ internal sealed partial class StandardsIntl
             case "currency":
                 if (code.Length != 3 || !code.All(char.IsAsciiLetter)) throw RangeError("Invalid currency code");
                 code = code.ToUpperInvariant();
-                name = IntlFormats.Read(format.Locale, $"currency/{code}/displayName/other");
+                name = IntlFormats.Read(format.Locale, $"currency/{code}/displayName/standard");
                 break;
             case "calendar":
                 if (!IntlLocaleId.IsType(code)) throw RangeError("Invalid calendar code");
