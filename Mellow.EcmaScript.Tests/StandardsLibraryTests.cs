@@ -220,6 +220,24 @@ public class StandardsLibraryTests
         Assert.Equal(BooleanValue.True, new EcmaScriptRuntime().Execute(script));
     }
 
+    // The differential RegExp audit found these where the tested V8 build departs from the specification and
+    // SpiderMonkey follows it. Duplicate group names are allowed only in different alternatives, so a group nested in
+    // another of the same name is an early error, even in the outer group's first alternative, which V8 accepts.
+    // Without the u flag, Canonicalize maps s to S, so the lazy group repeats zero times and the match is at index 4,
+    // where V8 finds none. A modifier applies only inside its group, where V8 also ignores case after it. With the u
+    // flag a global search never starts inside a surrogate pair, where V8 finds an empty match.
+    [Theory]
+    [InlineData("""(() => { try { new RegExp('(?<x>(?<x>a)|b)'); } catch (e) { return e instanceof SyntaxError; } })()""")]
+    [InlineData("""(() => { try { new RegExp('(?<x>(?<x>a)b|c)', 'u'); } catch (e) { return e instanceof SyntaxError; } })()""")]
+    [InlineData("""new RegExp('(?<x>a)|(?<x>b)').exec('b').groups.x === 'b'""")]
+    [InlineData("""/((?-i:\uD83D.)(?:\B(s$.)[\s\S])*[^a]+)*?s/i.exec('\u00DF\u017FA\uD83DS ').index === 4""")]
+    [InlineData("""/(?i:x)|KS?/.exec('Ks')[0] === 'K'""")]
+    [InlineData("""[...'_\u{1F600}a'.matchAll(/(?!(\1*[a-z]))\B/gu)].length === 0""")]
+    public void RegExpFollowsTheSpecificationWhereReferenceEnginesDisagree(string script)
+    {
+        Assert.Equal(BooleanValue.True, new EcmaScriptRuntime().Execute(script));
+    }
+
     [Fact]
     public void RegExpLastIndexUsesObservableNumberCoercion()
     {
