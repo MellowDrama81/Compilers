@@ -14,6 +14,8 @@ internal static class RegExpUnicodeData
 
     internal static IEnumerable<int[]> FoldingGroups => foldingGroups.Value;
 
+    internal static int Canonicalize(int code) => data.Value.Folds.GetValueOrDefault(code, code);
+
     internal static (IEnumerable<(int Start, int End)> Ranges, string[] Strings) Property(string expression)
     {
         if (expression.StartsWith("General_Category=", StringComparison.Ordinal))

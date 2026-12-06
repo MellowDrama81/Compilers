@@ -22,7 +22,8 @@ namespace Mellow.EcmaScript.Values
         {
             ObjectValue result = new(realm.ObjectPrototype);
             foreach ((string name, IValue value) in members)
-                result.DefineDataProperty(new StringValue(name), value, writable: value is IFunction,
+                result.DefineDataProperty(new StringValue(name),
+                    value.GetType() == typeof(NativeFunction) ? ((NativeFunction)value).InRealm(realm) : value, writable: value is IFunction,
                     enumerable: false, configurable: value is IFunction);
             result.DefineDataProperty(SymbolValue.ToStringTag, new StringValue(Name), false, false, true);
             return result;

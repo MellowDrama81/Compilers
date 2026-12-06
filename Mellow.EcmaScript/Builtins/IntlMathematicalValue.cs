@@ -22,7 +22,12 @@ internal readonly record struct IntlMathematicalValue(BigInteger Coefficient, in
             string text = Operations.TrimNumericText(primitive.AsString());
             if (text.Length == 0) return new(0, 0, false);
             if (text.Length > 2 && text[0] == '0' && "bBoOxX".Contains(text[1]))
-                return BigIntConstructor.Parse(text) is BigInteger integer ? new(integer, 0, false) : new(0, 0, false, ValueKind.NaN);
+            {
+                if (BigIntConstructor.Parse(text) is not BigInteger integer) return new(0, 0, false, ValueKind.NaN);
+                long bits = integer.GetBitLength();
+                return bits > 1024 || bits == 1024 && double.IsInfinity(NumberValue.RoundBinaryInteger(integer))
+                    ? new(0, 0, false, ValueKind.Infinity) : new(integer, 0, false);
+            }
             if (text is "Infinity" or "+Infinity" or "-Infinity") return new(0, 0, text[0] == '-', ValueKind.Infinity);
             return ParseDecimal(text);
         }
@@ -47,20 +52,25 @@ internal readonly record struct IntlMathematicalValue(BigInteger Coefficient, in
         if (exponentIndex >= 0)
         {
             ReadOnlySpan<char> exponentText = text.AsSpan(exponentIndex + 1);
+            ReadOnlySpan<char> exponentDigits = exponentText;
+            if (!exponentDigits.IsEmpty && exponentDigits[0] is '+' or '-') exponentDigits = exponentDigits[1..];
+            if (exponentDigits.IsEmpty || exponentDigits.ContainsAnyExceptInRange('0', '9'))
+                return new(0, 0, false, ValueKind.NaN);
             if (!int.TryParse(exponentText, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exponent))
-            {
-                ReadOnlySpan<char> exponentDigits = exponentText;
-                if (!exponentDigits.IsEmpty && exponentDigits[0] is '+' or '-') exponentDigits = exponentDigits[1..];
-                if (exponentDigits.IsEmpty || exponentDigits.ContainsAnyExceptInRange('0', '9'))
-                    return new(0, 0, false, ValueKind.NaN);
                 exponent = exponentText[0] == '-' ? int.MinValue : int.MaxValue;
-            }
         }
         if (coefficient.IsZero) return new(0, 0, negative);
         long scale = (point < 0 ? 0 : mantissa.Length - point - 1L) - exponent;
         long size = coefficient.ToString(CultureInfo.InvariantCulture).Length - scale;
         if (size > 309) return new(0, 0, negative, ValueKind.Infinity);
-        if (size < -324) return new(0, 0, negative);
+        if (size < -323) return new(0, 0, negative);
+        // Use binary64 only to classify the boundary values. Formatting retains the original finite decimal.
+        if (size is 309 or -323)
+        {
+            double rounded = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+            if (double.IsInfinity(rounded)) return new(0, 0, negative, ValueKind.Infinity);
+            if (rounded == 0) return new(0, 0, negative);
+        }
         return new(coefficient, (int)scale, negative);
     }
 

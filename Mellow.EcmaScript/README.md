@@ -4,9 +4,51 @@ A small JavaScript-like scripting language, built with [Mellow.Compilers](../Mel
 
 ## Running a script
 
-Mellow.EcmaScript uses .NET and the in-repository Mellow.Compilers project. The [Test262 runner](../Mellow.EcmaScript.Test262/README.md) measures the native parser and interpreter against ECMAScript.
+Mellow.EcmaScript targets .NET 10 and references the in-repository Mellow.Compilers project. The [Test262 runner](../Mellow.EcmaScript.Test262/README.md) measures the native parser and interpreter against ECMAScript.
 
 The embedded locale and text data use CLDR 48 and Unicode 17. See the [Unicode data license](Syntax/Unicode-LICENSE.txt). Named time-zone transitions use [IANA tzdb 2026b](https://www.iana.org/time-zones).
+
+### Standards execution
+
+Create one `EcmaScriptRuntime` per realm. Script executions on that instance share the global environment, intrinsics, and job queue. Pass source text or a `ScriptRoot` to `Execute`. Its result is the ECMAScript Script completion value. The runtime drains queued jobs after each execution.
+
+```csharp
+using Mellow.EcmaScript;
+using Mellow.EcmaScript.Values;
+
+var runtime = new EcmaScriptRuntime();
+runtime.GlobalObject.DefineOwn(new StringValue("offset"), new IntegerValue(2));
+runtime.Execute("let start = 40;");
+IValue answer = runtime.Execute("start + offset;", "calculator.js");
+```
+
+Modules use a graph associated with the runtime. The source callback supplies text by resolved module ID and returns `null` for missing sources. The optional resolver receives the requested specifier and the referrer's source name or module ID. Once a load succeeds, the referrer reuses that module for the same specifier and import attributes, regardless of attribute order. Reuse a graph to retain its module instances and live export bindings. Graphs created by the same runtime share its Script globals and intrinsics.
+
+```csharp
+var graph = runtime.CreateModuleGraph(id => id switch
+{
+    "main" => "import { base } from 'numbers'; export const answer = await Promise.resolve(base + offset);",
+    "numbers" => "export const base = start;",
+    _ => null,
+});
+
+PromiseValue evaluation = graph.ExecuteModule("main");
+if (evaluation.IsRejected)
+    throw new ScriptException(evaluation.Result);
+if (evaluation.IsFulfilled)
+{
+    ModuleNamespaceValue exports = graph.GetNamespace("main");
+    IValue moduleAnswer = exports[new StringValue("answer")];
+}
+```
+
+`ExecuteModule` links dependencies, starts evaluation, and drains the runtime's queued jobs, including continuations from top-level `await`. Parse and link errors are thrown to the host. Evaluation errors are returned as promise rejections. Evaluations awaiting work the host has yet to deliver can return a pending promise. Call `runtime.RunPendingJobs()` after that work becomes ready. Use `graph.ExecuteScript(source, sourceName)` when a Script needs dynamic `import()` through the graph. The source name is the Script's referrer for module resolution.
+
+### Compatibility execution and migration
+
+Existing callers can continue to use `Interpreter.Run`, `Interpreter.Evaluate`, `Context`, and `ModuleLoader`. To migrate a compatibility script with a top-level `return expression`, use a final expression statement in standards mode. Expose host values as properties on `runtime.GlobalObject` and use the graph callbacks to load modules. Each standards runtime has its own global object and job queue. Evaluate code serially within a runtime.
+
+### Parsing source
 
 Use `EcmaScriptParser.ParseScript`, `ParseModule`, `ParseEval`, or `ParseDynamicFunction` to parse ECMAScript 2026 source. Each method returns syntax trees with locations in the original input. Call `tree.SpanOf(node)` to obtain a node's UTF-16 offset and its line and column. The parsers use the first-party Mellow.Compilers grammar and Unicode 17.0 data. Test262 exercises this grammar through `--constructor-syntax`. `Interpreter.Run` uses the original execution grammar.
 
@@ -23,7 +65,9 @@ EcmaSyntaxTree module = Parser.Parse<ModuleRoot>("export const answer = 42;").Tr
 EcmaSyntaxTree eval = Parser.Parse<EvalRoot>("value", new EvalParseOptions(StrictCaller: true)).Tree;
 ```
 
-The `Interpreter` class is the simplest entry point:
+### Compatibility interpreter
+
+Use the `Interpreter` class to run existing compatibility scripts:
 
 ```csharp
 using Mellow.EcmaScript;

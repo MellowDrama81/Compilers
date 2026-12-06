@@ -18,7 +18,7 @@ internal sealed class FunctionBodySyntax
     public StatementListSyntax<IStatementSyntax> Statements { get; }
 }
 
-internal sealed class FunctionExpressionSyntax : IMemberExpressionSyntax, IDefaultExportDeclarationSyntax
+internal sealed class FunctionExpressionSyntax : IMemberExpressionSyntax, IDefaultExportDeclarationSyntax, IStrictValidatedSyntax
 {
     [Nonterminal]
     public FunctionExpressionSyntax([Terminal("function")] Token keyword, [Terminal("(")] Token open,
@@ -51,6 +51,13 @@ internal sealed class FunctionExpressionSyntax : IMemberExpressionSyntax, IDefau
     public Token? Name { get; }
     public FormalParametersSyntax Parameters { get; }
     public FunctionBodySyntax FunctionBody { get; }
+
+    // A nested function inherits strictness from an enclosing function's directive after its own tokens were read.
+    public void ValidateStrict()
+    {
+        if (Name is Token name) SyntaxDirectives.RequireStrictBinding(name);
+        SyntaxDirectives.ValidateParameters(Parameters, null, strict: true);
+    }
 }
 
 internal sealed class ArrowSyntax : IAssignmentSyntax

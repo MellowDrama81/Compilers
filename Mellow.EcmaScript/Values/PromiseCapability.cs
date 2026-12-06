@@ -14,14 +14,14 @@ internal sealed record PromiseCapability(IValue Promise, IFunction Resolve, IFun
         IFunction factory = CallOperations.RequireConstructor(constructor);
         IValue resolve = UndefinedValue.Instance;
         IValue reject = UndefinedValue.Instance;
-        NativeFunction executor = new("", (_, args) =>
+        NativeFunction executor = new NativeFunction("", (_, args) =>
         {
             if (resolve is not UndefinedValue || reject is not UndefinedValue)
                 throw EnvironmentRecord.Error("TypeError", "The promise executor has already been initialized");
             resolve = Arguments.Get(args, 0);
             reject = Arguments.Get(args, 1);
             return UndefinedValue.Instance;
-        }) { Arity = 2 };
+        }) { Arity = 2 }.InRealm(Realm.Current);
         IValue promise = CallOperations.Construct(factory, [executor], factory);
         if (resolve is not IFunction resolveFunction || reject is not IFunction rejectFunction)
             throw EnvironmentRecord.Error("TypeError", "Promise resolve and reject must be callable");

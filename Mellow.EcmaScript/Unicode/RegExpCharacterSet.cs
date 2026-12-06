@@ -14,8 +14,13 @@ internal sealed class RegExpCharacterSet
     private readonly (int Start, int End)[] ranges;
     private readonly HashSet<string> strings;
     private readonly bool foldedStrings;
+    private int[][]? stringAlternatives;
     internal bool CanMatchEmpty => strings.Contains("");
     internal bool HasStrings => strings.Count != 0;
+    internal bool FoldedStrings => foldedStrings;
+    internal int[][] StringAlternatives => LazyInitializer.EnsureInitialized(ref stringAlternatives, () => strings
+        .Where(text => text.Length != 0).OrderBy(text => text, StringComparer.Ordinal)
+        .Select(text => CodePoints(text).ToArray()).OrderByDescending(points => points.Length).ToArray());
 
     internal RegExpCharacterSet(IEnumerable<(int Start, int End)> ranges, IEnumerable<string>? strings = null,
         bool foldedStrings = false)
@@ -80,7 +85,7 @@ internal sealed class RegExpCharacterSet
         // Canonicalize before set operations, then emit each character's whole
         // equivalence class without enumerating every casing of a long string.
         IEnumerable<string> canonicalStrings = strings.Select(text => string.Concat(CodePoints(text).Select(code =>
-            CodePointText(unicodeFoldingGroups.Value.TryGetValue(code, out int[]? group) ? group[0] : code))));
+            CodePointText(RegExpUnicodeData.Canonicalize(code)))));
         return new RegExpCharacterSet(ranges.Concat(additions), canonicalStrings, foldedStrings: true);
     }
 
@@ -99,9 +104,9 @@ internal sealed class RegExpCharacterSet
         return false;
     }
 
-    private static int CanonicalizeLegacy(int code)
+    internal static int CanonicalizeLegacy(int code)
     {
-        char folded = char.ToUpperInvariant((char)code);
+        char folded = UnicodeText.UppercaseCodeUnit((char)code);
         return code >= 0x80 && folded < 0x80 ? code : folded;
     }
 

@@ -24,7 +24,7 @@ Use `[GrammarContext(Enable = ..., Disable = ...)]` on a parameter to set or cle
 
 For a virtual token that should match only when no production can consume input at the current offset, set `TerminalMatch.OnlyAtOffendingToken`. Mellow.EcmaScript uses this for automatic semicolon insertion.
 
-The project targets **.NET 9** and has no dependencies.
+The project targets **.NET 10** and has no dependencies.
 
 ## Contents
 

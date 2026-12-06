@@ -61,7 +61,7 @@ namespace Mellow.EcmaScript.Values
             if (PrototypeObject is not null)
                 result.DefineDataProperty(new StringValue("prototype"), PrototypeObject(), false, false, false);
             if (Name is "Array" or "Promise" && PrototypeObject is not null)
-                result.DefineAccessor(SymbolValue.Species, arraySpecies, null, enumerable: false);
+                result.DefineAccessor(SymbolValue.Species, arraySpecies.InRealm(realm), null, enumerable: false);
             if (members is not null)
                 foreach ((string name, IValue value) in members)
                 {
@@ -138,7 +138,7 @@ namespace Mellow.EcmaScript.Values
     /// <summary>Helpers for reading arguments to native functions.</summary>
     internal static class Arguments
     {
-        public static IValue[] FromArrayLike(IValue value)
+        public static IValue[] FromArrayLike(IValue value, Func<IValue, IValue>? convertElement = null)
         {
             if (!PropertyAccess.IsObject(value))
                 throw new ScriptException(new ErrorValue("TypeError", "Expected an array-like object"));
@@ -155,7 +155,8 @@ namespace Mellow.EcmaScript.Values
                 IValue key = Realm.Current.IsStandards
                     ? new StringValue(index.ToString(System.Globalization.CultureInfo.InvariantCulture))
                     : new IntegerValue(index);
-                result[index] = PropertyAccess.Get(value, key, value);
+                IValue element = PropertyAccess.Get(value, key, value);
+                result[index] = convertElement is null ? element : convertElement(element);
             }
             return result;
         }

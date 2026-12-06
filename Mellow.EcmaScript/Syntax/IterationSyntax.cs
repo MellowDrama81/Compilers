@@ -85,7 +85,7 @@ internal interface IForEachSyntax : IIterationSyntax
     ICallSyntax? Target { get; }
 }
 
-internal sealed class ForEachSyntax<TStatement> : IForEachSyntax where TStatement : class
+internal sealed class ForEachSyntax<TStatement> : IForEachSyntax, IStrictValidatedSyntax where TStatement : class
 {
     [Nonterminal]
     public ForEachSyntax([Terminal("for")] Token keyword, [Terminal("(")] Token open,
@@ -159,6 +159,14 @@ internal sealed class ForEachSyntax<TStatement> : IForEachSyntax where TStatemen
     public ICallSyntax? Target { get; }
     public ForBindingSyntax? Binding { get; }
     public IAssignmentSyntax? Initializer { get; }
+
+    // The Annex B initializer form is sloppy-only, including under a function's own strict directive.
+    public void ValidateStrict()
+    {
+        if (Initializer is not null && Binding is not null)
+            throw new EarlySyntaxError("A for-in variable initializer is forbidden in strict mode",
+                Binding.Keyword.Start, Binding.Keyword.End);
+    }
     public Token Operator { get; }
     public IExpressionSyntax Sequence { get; }
     public TStatement Body { get; }

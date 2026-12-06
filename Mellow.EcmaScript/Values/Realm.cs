@@ -77,10 +77,12 @@ namespace Mellow.EcmaScript.Values
             WrappedIteratorPrototype = new ObjectValue(IteratorPrototype);
 
             Fill(ObjectPrototype, PrototypeMethods.Object, "Object");
-            Fill(FunctionPrototype, standards ? PrototypeMethods.Function.Select(method => method.InRealm(this)) : PrototypeMethods.Function, "Function");
+            Fill(FunctionPrototype, PrototypeMethods.Function, "Function");
             Fill(ArrayPrototype, ArrayMethods.Names.Select(name => (NativeFunction)ArrayMethods.Get(name)), "Array");
+            ArrayValuesMethod = ArrayPrototype[new StringValue("values")];
+            ArrayToStringMethod = ArrayPrototype[new StringValue("toString")];
             ArrayPrototype.DefineOwn(SymbolValue.Iterator,
-                standards ? ArrayMethods.Get("values") : Iteration.IteratorMethod, enumerable: false);
+                standards ? ArrayValuesMethod : Iteration.IteratorMethod, enumerable: false);
             if (standards)
             {
                 FunctionPrototype.DefineDataProperty(SymbolValue.HasInstance, PrototypeMethods.HasInstanceMethod.InRealm(this), false, false, false);
@@ -92,7 +94,7 @@ namespace Mellow.EcmaScript.Values
             }
             ArrayIntrinsicPrototype = standards ? new ListValue(ArrayPrototype, ObjectPrototype) : ArrayPrototype;
             IEnumerable<NativeFunction> stringMethods = StringMethods.Names.Select(name => (NativeFunction)StringMethods.Get(name));
-            Fill(StringPrototype, standards ? stringMethods.Select(method => method.InRealm(this)) : stringMethods, "String");
+            Fill(StringPrototype, stringMethods, "String");
             if (standards)
             {
                 foreach (NativeFunction method in StringMethods.LegacyMethods())
@@ -108,8 +110,8 @@ namespace Mellow.EcmaScript.Values
             {
                 AsyncIteratorPrototype.DefineOwn(SymbolValue.AsyncIterator,
                     new NativeFunction("[Symbol.asyncIterator]", (receiver, _) => receiver) { FunctionRealm = this }, enumerable: false);
-                SymbolValue.InitializePrototype(SymbolPrototype);
-                BigIntValue.InitializePrototype(BigIntPrototype);
+                SymbolValue.InitializePrototype(this);
+                BigIntValue.InitializePrototype(this);
                 IntrinsicRegExpConstructor = new StandardsRegExp(this);
             }
             Global = new GlobalObject(this);
@@ -122,6 +124,8 @@ namespace Mellow.EcmaScript.Values
         public ObjectValue FunctionPrototype { get; }
         internal NativeFunction ThrowTypeError { get; }
         public ObjectValue ArrayPrototype { get; }
+        internal IValue ArrayValuesMethod { get; }
+        internal IValue ArrayToStringMethod { get; }
         internal IValue ArrayIntrinsicPrototype { get; }
         internal IFunction? IntrinsicArrayConstructor { get; set; }
 
@@ -182,7 +186,7 @@ namespace Mellow.EcmaScript.Values
             if (errorPrototypes.TryGetValue(name, out ObjectValue? prototype)) return prototype;
             if (name != "AggregateError" && Globals.Get(name) is not ErrorConstructor) return ErrorPrototype("Error");
             prototype = new ObjectValue(name == "Error" ? ObjectPrototype : ErrorPrototype("Error"));
-            ErrorValue.InitializePrototype(prototype, name, ErrorIntrinsic(name));
+            ErrorValue.InitializePrototype(prototype, name, ErrorIntrinsic(name), this);
             errorPrototypes.Add(name, prototype);
             return prototype;
         }
@@ -209,9 +213,10 @@ namespace Mellow.EcmaScript.Values
         public static ObjectValue NewObject() => new ObjectValue(Current.ObjectPrototype);
 
         /// <summary>Puts the methods on a prototype, hidden from listings as built-in methods are, with its <c>constructor</c>.</summary>
-        private static void Fill(ObjectValue prototype, IEnumerable<NativeFunction> methods, string constructor)
+        private void Fill(ObjectValue prototype, IEnumerable<NativeFunction> methods, string constructor)
         {
-            foreach (NativeFunction method in methods) prototype.DefineOwn(new StringValue(method.Name), method, enumerable: false);
+            foreach (NativeFunction method in methods)
+                prototype.DefineOwn(new StringValue(method.Name), IsStandards ? method.InRealm(this) : method, enumerable: false);
             if (Globals.Get(constructor) is IValue global and not UndefinedValue)
                 prototype.DefineOwn(new StringValue("constructor"), global, enumerable: false);
         }

@@ -68,21 +68,29 @@ internal sealed class FunctionControlSyntax : IStatementSyntax
     public IControlSyntax Statement { get; }
 }
 
-internal sealed class BlockSyntax<TStatement> : IControlSyntax where TStatement : class
+internal sealed class BlockSyntax<TStatement> : IControlSyntax, IStrictValidatedSyntax where TStatement : class
 {
     [Nonterminal]
     public BlockSyntax([Terminal("{")] Token open, StatementListSyntax<TStatement> statements,
         [Terminal("}")] Token close)
     {
         Statements = statements;
-        DeclarationValidation.Validate(statements.ToArray(), functionsAreLexical: true,
-            allowDuplicateFunctions: (open.Flags & TokenFlags.StrictContext) == 0);
+        parsedStrict = (open.Flags & TokenFlags.StrictContext) != 0;
+        DeclarationValidation.Validate(statements.ToArray(), functionsAreLexical: true, allowDuplicateFunctions: !parsedStrict);
     }
 
+    private readonly bool parsedStrict;
+
     public StatementListSyntax<TStatement> Statements { get; }
+
+    public void ValidateStrict()
+    {
+        if (!parsedStrict)
+            DeclarationValidation.Validate(Statements.ToArray(), functionsAreLexical: true, allowDuplicateFunctions: false);
+    }
 }
 
-internal sealed class IfSyntax<TStatement> : IControlSyntax where TStatement : class
+internal sealed class IfSyntax<TStatement> : IControlSyntax, IStrictValidatedSyntax where TStatement : class
 {
     [Nonterminal]
     public IfSyntax([Terminal("if")] Token keyword, [Terminal("(")] Token open, IExpressionSyntax test,
@@ -110,6 +118,12 @@ internal sealed class IfSyntax<TStatement> : IControlSyntax where TStatement : c
     public IExpressionSyntax Test { get; }
     public TStatement Consequent { get; }
     public TStatement? Alternate { get; }
+
+    public void ValidateStrict()
+    {
+        EmbeddedStatement.Require(Consequent);
+        if (Alternate is not null) EmbeddedStatement.Require(Alternate);
+    }
 
 }
 

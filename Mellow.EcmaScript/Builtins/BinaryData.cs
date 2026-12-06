@@ -195,26 +195,28 @@ namespace Mellow.EcmaScript.Builtins
             {
                 case ArrayBufferValue buffer:
                 {
-                    int offset = Index(Arguments.Get(args, 1), "offset");
-                    if (offset % size != 0) throw RangeError($"start offset of {Name(kind)} should be a multiple of {size}");
                     if (Realm.Current.IsStandards)
                     {
-                        int? requested = Arguments.IsMissing(args, 2) ? null : Index(args[2], "typed array length");
+                        long byteOffset = ToIndex(Arguments.Get(args, 1), "offset");
+                        if (byteOffset % size != 0) throw RangeError($"start offset of {Name(kind)} should be a multiple of {size}");
+                        long? requested = Arguments.IsMissing(args, 2) ? null : ToIndex(args[2], "typed array length");
                         buffer.CheckAttached();
                         int bytes = buffer.ByteLength;
-                        if (requested is int count)
+                        if (requested is long count)
                         {
-                            if ((long)offset + (long)count * size > bytes)
+                            if (byteOffset + count * size > bytes)
                                 throw RangeError($"Invalid typed array length: {count}");
                         }
                         else
                         {
-                            if (offset > bytes || buffer.MaxLength is null && bytes % size != 0)
+                            if (byteOffset > bytes || buffer.MaxLength is null && bytes % size != 0)
                                 throw RangeError($"Invalid byte length or offset for {Name(kind)}");
-                            if (buffer.MaxLength is null) requested = (bytes - offset) / size;
+                            if (buffer.MaxLength is null) requested = (bytes - byteOffset) / size;
                         }
-                        return new TypedArrayValue(kind, buffer, offset, requested);
+                        return new TypedArrayValue(kind, buffer, (int)byteOffset, (int?)requested);
                     }
+                    int offset = Index(Arguments.Get(args, 1), "offset");
+                    if (offset % size != 0) throw RangeError($"start offset of {Name(kind)} should be a multiple of {size}");
                     int length;
                     if (Arguments.IsMissing(args, 2))
                     {
@@ -501,7 +503,7 @@ namespace Mellow.EcmaScript.Builtins
         private static NativeFunction Getter(TypedArrayKind kind) => new NativeFunction("get" + kind, (thisValue, args) =>
         {
             DataViewValue view = This(thisValue, "get" + kind);
-            int offset = BinaryData.Index(Arguments.Get(args, 0), "offset");
+            long offset = ViewIndex(Arguments.Get(args, 0));
             bool littleEndian = Arguments.Get(args, 1).AsBool();
             lock (view.Buffer.SyncRoot)
                 return view.Buffer.ReadElement(kind, view.Offset(offset, kind), littleEndian);
@@ -510,7 +512,7 @@ namespace Mellow.EcmaScript.Builtins
         private static NativeFunction Setter(TypedArrayKind kind) => new NativeFunction("set" + kind, (thisValue, args) =>
         {
             DataViewValue view = This(thisValue, "set" + kind);
-            int offset = BinaryData.Index(Arguments.Get(args, 0), "offset");
+            long offset = ViewIndex(Arguments.Get(args, 0));
             if (view.OwnPropertyStore is null) view.Offset(offset, kind);
             object converted = BinaryData.Convert(kind, Arguments.Get(args, 1));
             bool littleEndian = Arguments.Get(args, 2).AsBool();
@@ -519,10 +521,14 @@ namespace Mellow.EcmaScript.Builtins
             return UndefinedValue.Instance;
         }) { Arity = 2 };
 
-        private int Offset(int offset, TypedArrayKind kind)
+        private static long ViewIndex(IValue value) => Realm.Current.IsStandards
+            ? BinaryData.ToIndex(value, "offset")
+            : BinaryData.Index(value, "offset");
+
+        private int Offset(long offset, TypedArrayKind kind)
         {
-            if ((long)offset + BinaryData.Size(kind) > Length()) throw BinaryData.RangeError("Offset is outside the bounds of the DataView");
-            return byteOffset + offset;
+            if (offset + BinaryData.Size(kind) > Length()) throw BinaryData.RangeError("Offset is outside the bounds of the DataView");
+            return byteOffset + (int)offset;
         }
 
         private static DataViewValue This(IValue thisValue, string name) => thisValue as DataViewValue
@@ -596,7 +602,8 @@ namespace Mellow.EcmaScript.Builtins
         {
             foreach (string name in TypedArrayMethods.Names)
             {
-                IValue method = name == "toString" && Realm.Current.IsStandards ? ArrayMethods.Get(name) : TypedArrayMethods.Get(name);
+                IValue method = name == "toString" && Realm.Current.IsStandards
+                    ? Realm.Current.ArrayToStringMethod : TypedArrayMethods.Get(name);
                 if (method is NativeFunction native && Realm.Current.IsStandards && name != "toString")
                     method = native.InRealm(Realm.Current);
                 prototype.DefineOwn(new StringValue(name), method, enumerable: false);

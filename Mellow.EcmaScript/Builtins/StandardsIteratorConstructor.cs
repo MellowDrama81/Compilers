@@ -106,7 +106,7 @@ internal sealed class StandardsIteratorConstructor : NativeFunction, IConstructo
         }).ToArray();
         int index = 0;
         IteratorRecord? current = null;
-        return new Helper(realm.IteratorHelperPrototype, Next, () => current?.Close(), () => current?.CloseAfterThrow());
+        return new Helper(realm, Next, () => current?.Close(), () => current?.CloseAfterThrow());
 
         IValue? Next()
         {
@@ -157,7 +157,7 @@ internal sealed class StandardsIteratorConstructor : NativeFunction, IConstructo
     {
         IteratorRecord? inner = null;
         long index = 0;
-        return new Helper(realm.IteratorHelperPrototype, Next, Close, CloseAfterThrow);
+        return new Helper(realm, Next, Close, CloseAfterThrow);
 
         IValue? Next()
         {
@@ -269,29 +269,36 @@ internal sealed class StandardsIteratorConstructor : NativeFunction, IConstructo
         public IteratorRecord Iterator { get; } = iterator;
     }
 
-    private sealed class Helper(IValue prototype, Func<IValue?> step, Action close, Action closeAfterThrow) : ObjectValue(prototype)
+    private sealed class Helper(Realm owner, Func<IValue?> step, Action close, Action closeAfterThrow)
+        : ObjectValue(owner.IteratorHelperPrototype)
     {
-        private bool finished;
-        private bool executing;
+        private enum State { SuspendedStart, SuspendedYield, Executing, Completed }
+        private State state;
 
         public IValue Next()
         {
             CheckNotExecuting();
-            if (!finished)
+            if (state != State.Completed)
             {
-                executing = true;
+                state = State.Executing;
+                using IDisposable scope = owner.Enter();
                 try
                 {
-                    if (step() is IValue value) return GeneratorValue.Result(value, false);
-                    finished = true;
+                    if (step() is IValue value)
+                    {
+                        state = State.SuspendedYield;
+                        return GeneratorValue.Result(value, false);
+                    }
                 }
                 catch (ScriptException)
                 {
-                    finished = true;
                     closeAfterThrow();
                     throw;
                 }
-                finally { executing = false; }
+                finally
+                {
+                    if (state == State.Executing) state = State.Completed;
+                }
             }
             return GeneratorValue.Result(UndefinedValue.Instance, true);
         }
@@ -299,19 +306,24 @@ internal sealed class StandardsIteratorConstructor : NativeFunction, IConstructo
         public IValue Return()
         {
             CheckNotExecuting();
-            if (!finished)
+            if (state == State.SuspendedStart)
             {
-                finished = true;
-                executing = true;
+                state = State.Completed;
+                close();
+            }
+            else if (state == State.SuspendedYield)
+            {
+                state = State.Executing;
+                using IDisposable scope = owner.Enter();
                 try { close(); }
-                finally { executing = false; }
+                finally { state = State.Completed; }
             }
             return GeneratorValue.Result(UndefinedValue.Instance, true);
         }
 
         private void CheckNotExecuting()
         {
-            if (executing) throw EnvironmentRecord.Error("TypeError", "The iterator helper is already executing");
+            if (state == State.Executing) throw EnvironmentRecord.Error("TypeError", "The iterator helper is already executing");
         }
     }
 }

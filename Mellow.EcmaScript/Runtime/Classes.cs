@@ -101,11 +101,13 @@ public sealed partial class EcmaScriptRuntime
                 IFunction function = CreateFunction(method.Parameters, method.Body, frame, NameForKey(key),
                     homeObject: home, method: true, namePrefix: method.Accessor?.Value, flavor: method.Flavor,
                     sourceText: frame.Source[method.Start..method.Body.End]);
-                if (method.Accessor is Token accessor)
-                    storage.DefineAccessor(key, accessor.Value == "get" ? function : null,
-                        accessor.Value == "set" ? function : null, enumerable: false);
-                else
-                    storage.DefineDataProperty(key, function, writable: true, enumerable: false, configurable: true);
+                PropertyDescriptor descriptor = method.Accessor?.Value switch
+                {
+                    "get" => new(Enumerable: false, Configurable: true, Get: function),
+                    "set" => new(Enumerable: false, Configurable: true, Set: function),
+                    _ => new(Enumerable: false, Configurable: true, Value: function, Writable: true),
+                };
+                ObjectOperations.Define(storage, key, descriptor);
             }
         }
 
@@ -174,9 +176,9 @@ public sealed partial class EcmaScriptRuntime
                 HomeObject = prototype, NewTarget = UndefinedValue.Instance, Construction = null,
                 InFunction = false, InFieldInitializer = true,
             };
-            DefineDataProperty(new StringValue("name"), new StringValue(name), false, false, true);
             DefineDataProperty(new StringValue("length"), body is null ? new IntegerValue(0) : body[new StringValue("length")],
                 false, false, true);
+            DefineDataProperty(new StringValue("name"), new StringValue(name), false, false, true);
             DefineDataProperty(new StringValue("prototype"), prototype, false, false, false);
             prototype.DefineOwn(new StringValue("constructor"), this, enumerable: false);
         }
@@ -197,6 +199,7 @@ public sealed partial class EcmaScriptRuntime
             ClassConstruction construction = new(this, newTarget);
             IValue result;
             using (runtime.realm.Enter())
+            using (ScriptOrModule.EnterIfPresent(fieldFrame.Origin))
             {
                 if (!IsDerived)
                 {
@@ -204,7 +207,7 @@ public sealed partial class EcmaScriptRuntime
                     ObjectValue receiver = new(PropertyAccess.IsObject(prototype) ? prototype : CallOperations.RealmOf(newTarget).ObjectPrototype);
                     construction.Bind(receiver);
                 }
-                if (body is null) return IsDerived ? construction.Super(arguments) : construction.Receiver;
+                if (body is null) return IsDerived ? construction.Super(construction.SuperConstructor, arguments) : construction.Receiver;
                 result = body.RunConstructor(this, arguments, newTarget, construction);
             }
             if (PropertyAccess.IsObject(result)) return result;
@@ -226,10 +229,11 @@ public sealed partial class EcmaScriptRuntime
     {
         public IValue Receiver { get; private set; } = UninitialisedThis.Instance;
         public bool IsDerived => constructor.IsDerived;
+        public IValue SuperConstructor => constructor.Prototype;
 
-        public IValue Super(IReadOnlyList<IValue> arguments)
+        public IValue Super(IValue superConstructor, IReadOnlyList<IValue> arguments)
         {
-            IFunction parent = CallOperations.RequireConstructor(constructor.Prototype);
+            IFunction parent = CallOperations.RequireConstructor(superConstructor);
             IValue target = CallOperations.Construct(parent, arguments, newTarget);
             Bind(target);
             return target;

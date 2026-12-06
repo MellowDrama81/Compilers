@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
 using Mellow.EcmaScript.Values;
 
 namespace Mellow.EcmaScript
@@ -150,15 +151,30 @@ namespace Mellow.EcmaScript
         internal void RunUntilIdle(Func<bool>? finished = null)
         {
             keptObjects.Clear();
+            ScriptException? cleanupError = null;
+            HashSet<Builtins.FinalizationRegistryValue>? failedCleanups = null;
             while (true)
             {
                 RunJobs();
                 foreach (WeakReference<Builtins.FinalizationRegistryValue> reference in finalizationRegistries.ToArray())
                 {
                     if (!reference.TryGetTarget(out Builtins.FinalizationRegistryValue? registry)) finalizationRegistries.Remove(reference);
-                    else if (registry.HasCollectedRegistrations) Enqueue(registry.Cleanup);
+                    else if (failedCleanups?.Contains(registry) != true && registry.HasCollectedRegistrations)
+                    {
+                        Enqueue(() =>
+                        {
+                            try { registry.Cleanup(); }
+                            catch (ScriptException exception)
+                            {
+                                // Report the abrupt completion to the host after draining ready jobs.
+                                cleanupError ??= exception;
+                                (failedCleanups ??= []).Add(registry);
+                            }
+                        });
+                    }
                 }
                 if (!jobs.IsEmpty) continue;
+                if (cleanupError is not null) ExceptionDispatchInfo.Throw(cleanupError);
                 if (finished?.Invoke() == true || timers.Count == 0) return;
                 KeyValuePair<(long Due, long Id), Timer> next = timers.First();
                 long wait = next.Key.Due - clock.ElapsedMilliseconds;

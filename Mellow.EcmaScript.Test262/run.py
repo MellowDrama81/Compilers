@@ -37,6 +37,57 @@ AFTER_EDITION = frozenset("""
     import-text import-bytes immutable-arraybuffer nonextensible-applies-to-private
     joint-iteration await-dictionary error-stack-accessor Atomics.pause
 """.split())
+# These pinned staging groups exercise published clauses and work with the standard harness.
+STAGING_IN_EDITION = (
+    "test/staging/built-ins/",
+    "test/staging/sm/",
+    "test/staging/set-methods/",
+    "test/staging/set-is-subset-",
+    "test/staging/top-level-await/",
+    "test/staging/Uint8Array/",
+)
+# SpiderMonkey extension tests need a file-by-file review before they count toward the profile.
+STAGING_UNREVIEWED = ("test/staging/sm/extensions/",)
+CALLER_EXTENSION = ("scope-optional-caller", "Asserts the optional legacy caller property of sloppy functions")
+# Reviewed files that stay excluded: (issue, reason, applies only to the standards runtime gate).
+REVIEWED_EXCEPTIONS = {
+    "test/staging/sm/Array/toLocaleString-nointl.js":
+        ("scope-staging", "The assertions require an implementation without Intl", False),
+    "test/staging/sm/TypedArray/toLocaleString-nointl.js":
+        ("scope-staging", "The assertions require an implementation without Intl", False),
+    **{file: (*CALLER_EXTENSION, True) for file in (
+        "test/staging/sm/Function/function-caller-restrictions.js",
+        "test/staging/sm/regress/regress-577648-1.js",
+        "test/staging/sm/regress/regress-577648-2.js",
+        "test/staging/sm/regress/regress-584355.js",
+        *(f"test/staging/sm/regress/regress-586482-{index}.js" for index in range(1, 6)),
+    )},
+    "test/staging/sm/Date/non-iso.js":
+        ("scope-implementation-defined", "Date.parse fallback formats are implementation-specific", True),
+    "test/staging/sm/Date/two-digit-years.js":
+        ("scope-implementation-defined", "Date.parse fallback formats are implementation-specific", True),
+    "test/staging/sm/Math/expm1-approx.js":
+        ("scope-implementation-defined", "Math.expm1 is implementation-approximated", True),
+    "test/staging/sm/RegExp/escape.js":
+        ("scope-implementation-defined", "EscapeRegExpPattern may escape / inside a character class", True),
+    "test/staging/sm/lexical-environment/block-scoped-functions-deprecated-redecl.js":
+        ("scope-engine-behavior", "Expects duplicate block functions to be copied to the var scope, which "
+         "FunctionDeclarationInstantiation step 32.a.i.2 forbids", True),
+    "test/staging/sm/regress/regress-610026.js":
+        ("T262-09", "Parsing 2**21 blocks exceeds the timeout", True),
+    "test/staging/sm/String/string-upper-lower-mapping.js":
+        ("T262-09", "Parsing the 3 MB mapping table exceeds the timeout", False),
+    "test/annexB/language/function-code/block-decl-func-skip-arguments.js":
+        ("scope-superseded", "Asserts the pre-2026 FunctionDeclarationInstantiation text, where \"arguments\" "
+         "was in parameterNames; ECMA-262 17th edition step 32 copies the block function, as staging/sm "
+         "lexical-environment/block-scoped-functions-annex-b-arguments.js expects", True),
+    "test/staging/sm/regress/regress-1507322-deep-weakmap.js":
+        ("T262-10", "Collecting a 99,999-entry WeakMap chain is quadratic in .NET dependent handles", True),
+}
+# Open issues that also block parse-only measurement. Other T262 issues concern runtime host hooks.
+SYNTAX_ISSUES = frozenset({"T262-09"})
+# Set by --probe-staging to run unreviewed staging groups for diagnosis. Never use it for a gate.
+PROBE_STAGING = False
 KNOWN_FLAGS = frozenset("""
     onlyStrict noStrict module raw async generated CanBlockIsTrue CanBlockIsFalse
     non-deterministic
@@ -70,7 +121,12 @@ def read_include(suite, name):
 
 
 def exclusions(suite, file, source, flags, features, includes, negative, standards_runtime):
-    if file.startswith("test/staging/"):
+    if file in REVIEWED_EXCEPTIONS:
+        issue, reason, runtime_only = REVIEWED_EXCEPTIONS[file]
+        if standards_runtime or not runtime_only:
+            return issue, reason
+    elif file.startswith("test/staging/") and not PROBE_STAGING and (
+            not file.startswith(STAGING_IN_EDITION) or file.startswith(STAGING_UNREVIEWED)):
         return "scope-staging", "Upstream staging tests"
     proposals = sorted(AFTER_EDITION.intersection(features))
     if proposals:
@@ -329,7 +385,7 @@ def execute(cases, command, timeout, harness_timeout, harness_blockers, syntax_o
             result = dict(file=case.file, group=case.group, mode=case.mode, features=case.features)
             if case.negative:
                 result["expected"] = case.negative
-            if case.exclusion and (not syntax_only or case.exclusion[0].startswith("scope-")):
+            if case.exclusion and (not syntax_only or case.exclusion[0].startswith("scope-") or case.exclusion[0] in SYNTAX_ISSUES):
                 issue, reason = case.exclusion
                 yield result | dict(status="excluded", issue=issue, reason=reason)
                 continue
@@ -363,10 +419,14 @@ def main():
     parser.add_argument("--syntax-only", action="store_true",
                         help="Check Mellow's native parser against positive syntax and parse-time negative Test262 cases")
     parser.add_argument("--constructor-syntax", action="store_true",
-                        help="Check the in-development ECMAScript constructor grammar without evaluation")
+                        help="Check the ECMAScript constructor grammar without evaluation")
     parser.add_argument("--standards-runtime", action="store_true",
-                        help="Execute parsed ECMAScript Script roots in a new realm for each Test262 case")
+                        help="Execute ECMAScript Script and Module variants in a fresh realm")
+    parser.add_argument("--probe-staging", action="store_true",
+                        help="Diagnose unreviewed staging tests instead of excluding them; not for release gates")
     options = parser.parse_args()
+    global PROBE_STAGING
+    PROBE_STAGING = options.probe_staging
     syntax_only = options.syntax_only or options.constructor_syntax
     if options.standards_runtime and syntax_only:
         parser.error("--standards-runtime runs execution cases and cannot be combined with syntax-only checks")
@@ -377,6 +437,11 @@ def main():
     worker = options.worker.resolve()
     if not worker.is_file():
         parser.error(f"Worker DLL not found: {worker}")
+    worker_assemblies = {
+        assembly.name: sha256(assembly.read_bytes()).hexdigest()
+        for assembly in sorted({worker, worker.with_name("Mellow.Compilers.dll"), worker.with_name("Mellow.EcmaScript.dll")})
+        if assembly.is_file()
+    }
     actual = subprocess.check_output(["git", "-C", str(suite), "rev-parse", "HEAD"], text=True).strip()
     if actual != REVISION:
         parser.error(f"Expected Test262 revision {REVISION}, found {actual}")
@@ -449,7 +514,8 @@ def main():
     summary = dict(revision=REVISION, select=options.select, maxFiles=options.max_files, timeoutSeconds=options.timeout,
                    variants=processed, totals=totals, groups=groups, features=features, modes=modes, exclusions=issues,
                    harnessPreflightTimeoutSeconds=harness_timeout, harnessBlockers=harness_blockers,
-                   population=population, samplePerGroup=options.sample_per_group, syntaxOnly=syntax_only)
+                   population=population, samplePerGroup=options.sample_per_group, syntaxOnly=syntax_only,
+                   workerAssemblySha256=worker_assemblies, probeStaging=PROBE_STAGING)
     if syntax_only:
         summary["parser"] = "Mellow.EcmaScript.EcmaScriptParser" if options.constructor_syntax else "Mellow.EcmaScript.Interpreter.Parse"
     if options.standards_runtime:

@@ -20,7 +20,7 @@ namespace Mellow.EcmaScript.Tests
         /// <summary>Parses and evaluates an expression.</summary>
         public static string Evaluate(string source)
         {
-            try { return Show(Parser.Parse<IExpression>(source).Resolve(new Context())); }
+            try { return Show(Interpreter.Evaluate(source)); }
             catch (ParseException) { return "ERROR Not complete"; }
             catch (Exception exception) { return "ERROR " + exception.Message; }
         }

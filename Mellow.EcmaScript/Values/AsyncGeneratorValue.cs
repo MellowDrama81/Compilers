@@ -1,5 +1,7 @@
 ﻿using Mellow.EcmaScript.Coroutines;
 
+using Mellow.EcmaScript.Runtime;
+
 namespace Mellow.EcmaScript.Values
 {
     /// <summary>
@@ -27,6 +29,7 @@ namespace Mellow.EcmaScript.Values
         private readonly Context? scope;
         private readonly Slot<IValue>? completion;
         private readonly Realm? realm;
+        private readonly ScriptOrModule? origin;
         private readonly FunctionValue? function;
         private readonly Queue<Request> requests = new Queue<Request>();
         private State state = State.NotStarted;
@@ -42,9 +45,10 @@ namespace Mellow.EcmaScript.Values
             steps = Resumable.Body(function.Body, scope).GetEnumerator();
         }
 
-        internal AsyncGeneratorValue(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm, IValue prototype)
+        internal AsyncGeneratorValue(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm, IValue prototype, ScriptOrModule? origin)
         {
             this.realm = realm;
+            this.origin = origin;
             this.completion = completion;
             steps = body.GetEnumerator();
             OwnPropertyStore = new ObjectValue(prototype);
@@ -52,10 +56,10 @@ namespace Mellow.EcmaScript.Values
 
         internal ObjectValue? OwnPropertyStore { get; }
 
-        internal static void InitializePrototype(ObjectValue prototype)
+        internal static void InitializePrototype(ObjectValue prototype, Realm realm)
         {
             foreach (NativeFunction method in new[] { next, returnMethod, throwMethod })
-                prototype.DefineOwn(new StringValue(method.Name), method, enumerable: false);
+                prototype.DefineOwn(new StringValue(method.Name), method.InRealm(realm), enumerable: false);
             prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue("AsyncGenerator"), false, false, true);
         }
 
@@ -81,6 +85,12 @@ namespace Mellow.EcmaScript.Values
         private PromiseValue Enqueue(ResumeKind kind, IValue value)
         {
             PromiseValue promise = new PromiseValue();
+            if (state == State.Finished && !busy && requests.Count == 0 && kind != ResumeKind.Return)
+            {
+                if (kind == ResumeKind.Throw) promise.Reject(value);
+                else promise.Resolve(GeneratorValue.Result(UndefinedValue.Instance, true));
+                return promise;
+            }
             requests.Enqueue(new Request(kind, value, promise));
             if (!busy) Serve();
             return promise;
@@ -89,7 +99,6 @@ namespace Mellow.EcmaScript.Values
         /// <summary>Works on the request at the front of the queue, if there is one and nothing is in progress.</summary>
         private void Serve()
         {
-            using IDisposable? realmScope = realm?.Enter();
             while (!busy && requests.Count > 0)
             {
                 Request request = requests.Peek();
@@ -129,14 +138,16 @@ namespace Mellow.EcmaScript.Values
                 if (state == State.SuspendedAtYield) paused!.Resume(request.Kind, request.Value);
                 busy = true;
                 state = State.Running;
-                Step();
+                Step(Realm.Current);
             }
         }
 
         /// <summary>Runs the body until it yields, returns, throws, or awaits something that hasn't settled.</summary>
-        private void Step()
+        private void Step(Realm resumer)
         {
+            ScriptOrModule? resumerOrigin = ScriptOrModule.Current;
             using IDisposable? realmScope = realm?.Enter();
+            using var sourceScope = ScriptOrModule.EnterIfPresent(origin);
             bool more;
             try
             {
@@ -146,14 +157,18 @@ namespace Mellow.EcmaScript.Values
             catch (GeneratorReturn returned)
             {
                 Finish();
-                Complete(returned.Value);
+                using var source = ScriptOrModule.Enter(resumerOrigin);
+                Complete(returned.Value, resumer);
                 return;
             }
             catch (Exception exception)
             {
+                IValue reason = ScriptException.ToValue(exception);
                 Finish();
                 busy = false;
-                SettleRejected(ScriptException.ToValue(exception));
+                using IDisposable scope = resumer.Enter();
+                using var source = ScriptOrModule.Enter(resumerOrigin);
+                SettleRejected(reason);
                 Serve();
                 return;
             }
@@ -168,13 +183,16 @@ namespace Mellow.EcmaScript.Values
                     Serve();
                     return;
                 }
-                Complete(completion?.Value ?? scope?.Return ?? UndefinedValue.Instance);
+                using var source = ScriptOrModule.Enter(resumerOrigin);
+                Complete(completion?.Value ?? scope?.Return ?? UndefinedValue.Instance, resumer);
                 return;
             }
 
             Suspension suspension = steps.Current;
             if (suspension.Kind == SuspensionKind.DelegatedYield)
             {
+                using IDisposable scope = resumer.Enter();
+                using var source = ScriptOrModule.Enter(resumerOrigin);
                 Yield(suspension, suspension.Value);
                 Serve();
                 return;
@@ -185,21 +203,22 @@ namespace Mellow.EcmaScript.Values
             catch (ScriptException error)
             {
                 suspension.Resume(ResumeKind.Throw, error.Value);
-                Step();
+                using var source = ScriptOrModule.Enter(resumerOrigin);
+                Step(resumer);
                 return;
             }
             if (suspension.Kind == SuspensionKind.Await)
             {
                 awaited.Subscribe(
-                    value => { suspension.Resume(ResumeKind.Next, value); Step(); },
-                    reason => { suspension.Resume(ResumeKind.Throw, reason); Step(); });
+                    value => { suspension.Resume(ResumeKind.Next, value); Step(Realm.Current); },
+                    reason => { suspension.Resume(ResumeKind.Throw, reason); Step(Realm.Current); });
                 return;
             }
 
             // A yielded value is awaited first; a rejection is thrown at the yield.
             awaited.Subscribe(
                 value => { Yield(suspension, value); Serve(); },
-                reason => { suspension.Resume(ResumeKind.Throw, reason); Step(); });
+                reason => { suspension.Resume(ResumeKind.Throw, reason); Step(Realm.Current); });
         }
 
         private void Yield(Suspension suspension, IValue value)
@@ -211,10 +230,11 @@ namespace Mellow.EcmaScript.Values
         }
 
         /// <summary>The body has returned <paramref name="value"/>, which is awaited before it's given as <c>{value, done: true}</c>.</summary>
-        private void Complete(IValue value)
+        private void Complete(IValue value, Realm resumer)
         {
             if (realm is not null)
             {
+                using IDisposable scope = resumer.Enter();
                 busy = false;
                 Settle(GeneratorValue.Result(value, true));
                 Serve();
@@ -225,9 +245,16 @@ namespace Mellow.EcmaScript.Values
                 reason => { busy = false; SettleRejected(reason); Serve(); });
         }
 
-        private void Settle(IValue result) => requests.Dequeue().Promise.Resolve(result);
+        private void Settle(IValue result)
+        {
+            // Resolving the result reads its then property. Reentrant requests are queued until that call returns.
+            bool wasBusy = busy;
+            busy = true;
+            try { requests.Dequeue().Promise.ResolveInOwnRealm(result); }
+            finally { busy = wasBusy; }
+        }
 
-        private void SettleRejected(IValue reason) => requests.Dequeue().Promise.Reject(reason);
+        private void SettleRejected(IValue reason) => requests.Dequeue().Promise.RejectInOwnRealm(reason);
 
         private void Finish()
         {

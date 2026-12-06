@@ -21,6 +21,80 @@ public class StandardsRuntimeTests
     }
 
     [Fact]
+    public void ExhaustedRecursionThrowsACatchableRangeError()
+    {
+        EcmaScriptRuntime runtime = new();
+        // The handler runs with the try statement's stack, and recursion works again afterwards.
+        Assert.Equal(new StringValue("RangeError closed 100"), runtime.Execute("""
+            function deep() { return deep(); }
+            function count(n) { return n === 0 ? 0 : 1 + count(n - 1); }
+            let name;
+            try { deep(); } catch (error) { name = error.name; }
+            let closed = false;
+            const items = { [Symbol.iterator]() { return { next: () => ({ done: false }), return() { closed = true; return {}; } }; } };
+            try { for (const item of items) deep(); } catch (error) { name += closed ? " closed" : " open"; }
+            name + " " + count(100);
+            """));
+    }
+
+    [Theory]
+    [InlineData("if (true) function g() {}")]
+    [InlineData("if (true) ; else function g() {}")]
+    [InlineData("l: function g() {}")]
+    [InlineData("l: m: function g() {}")]
+    [InlineData("{ function g() {} function g() {} }")]
+    [InlineData("switch (1) { case 1: function g() {} case 2: function g() {} }")]
+    [InlineData("for (var i = 0 in {}) ;")]
+    [InlineData("function h(a, a) {}")]
+    [InlineData("var f = function eval() {};")]
+    [InlineData("function* eval() {}")]
+    public void FunctionDirectivesApplyStrictEarlyErrors(string body)
+    {
+        // V8 and SpiderMonkey agree: each is valid sloppy code and a SyntaxError under the enclosing function's directive.
+        using IDisposable allow = Interpreter.AllowEval();
+        EcmaScriptRuntime runtime = new();
+        string quoted = body.Replace("\\", "\\\\").Replace("'", "\\'");
+        Assert.Equal(new StringValue("ok SyntaxError SyntaxError"), runtime.Execute($$"""
+            function parse(source) { try { Function(source); return "ok"; } catch (error) { return error.name; } }
+            [parse('{{quoted}}'), parse("function outer() { 'use strict'; " + '{{quoted}}' + " }"),
+             parse("'use strict'; " + '{{quoted}}')].join(" ");
+            """));
+    }
+
+    [Theory]
+    [InlineData("(function () { var before = typeof arguments; { function arguments() {} } return before + ' ' + typeof arguments; })()",
+        "object function")]
+    [InlineData("(function () { eval('0'); { function arguments() {} } return typeof arguments; })()", "function")]
+    [InlineData("(function (arguments) { { function arguments() {} } return typeof arguments; })(1)", "number")]
+    [InlineData("for (var named = function () {} in {}) ; named.name", "named")]
+    [InlineData("for (var named = class {} in {}) ; named.name", "named")]
+    [InlineData("{ function twice() { return 1; } function twice() { return 2; } } typeof twice", "undefined")]
+    public void LegacyBlockFunctionsAndForInInitializersFollowAnnexB(string source, string expected)
+    {
+        // The duplicate case follows the published algorithm: replacing either declaration with a var would be an early
+        // error, so neither is copied to the var scope. V8 and SpiderMonkey copy the last declaration instead.
+        using IDisposable allow = Interpreter.AllowEval();
+        Assert.Equal(new StringValue(expected), new EcmaScriptRuntime().Execute(source));
+    }
+
+    [Theory]
+    [InlineData("Error", "")]
+    [InlineData("TypeError", "")]
+    [InlineData("AggregateError", "[], ")]
+    public void ErrorConstructorsReadThePrototypeBeforeTheMessage(string constructor, string leading)
+    {
+        // OrdinaryCreateFromConstructor precedes ToString(message), InstallErrorCause and IterableToList(errors).
+        Assert.Equal(new StringValue("prototype message cause"), new EcmaScriptRuntime().Execute($$"""
+            const order = [];
+            const target = new Proxy({{constructor}}, { get(target, key) { order.push(key); return target[key]; } });
+            const message = { toString() { order.push("message"); return "text"; } };
+            const options = { get cause() { order.push("cause"); } };
+            Reflect.construct({{constructor}}, [{{leading}}message, options], target);
+            order.join(" ");
+            """));
+    }
+
+    [Fact]
     public void DeclarationConflictsLeaveTheGlobalEnvironmentIntact()
     {
         EcmaScriptRuntime runtime = new();
@@ -157,7 +231,7 @@ public class StandardsRuntimeTests
     [InlineData("!Reflect.setPrototypeOf(Object.prototype, {}) && Reflect.setPrototypeOf(Object.prototype, null);")]
     [InlineData("let s = Symbol('key'); let object = [].sort.call(s); object instanceof Symbol && object.valueOf() === s && object.description === 'key';")]
     [InlineData("let object = [].sort.call(9n); object instanceof BigInt && object.valueOf() === 9n;")]
-    [InlineData("function outer() { { function arguments() {} } return Object.prototype.toString.call(arguments); } outer() === '[object Arguments]';")]
+    [InlineData("function outer() { let before = Object.prototype.toString.call(arguments); { function arguments() {} } return before + ' ' + typeof arguments; } outer() === '[object Arguments] function';")]
     [InlineData("let order = ''; let key = { toString() { order += 'key'; return 'x'; } }; let a = {}; a[key] = (order += 'rhs', 1); order === 'rhskey' && a.x === 1;")]
     [InlineData("let a = new Uint8Array([2]); Object.defineProperty(a, '0', { value: 258 }); a.extra = 3; let d = Object.getOwnPropertyDescriptor(a, '0'); d.value === 2 && d.configurable && d.writable && d.enumerable && !Reflect.deleteProperty(a, '0') && Object.keys(a).join(',') === '0,extra';")]
     [InlineData("let err = Error('example', Object.create({ cause: undefined })); Object.defineProperty(err, 'value', { value: 2, enumerable: true }); let clone = Object.assign({}, err); err.hasOwnProperty('cause') && !err.hasOwnProperty('name') && Object.keys(clone).join(',') === 'value' && clone.value === 2;")]
@@ -177,6 +251,59 @@ public class StandardsRuntimeTests
         Assert.Equal("TypeError", Error(() => new EcmaScriptRuntime().Execute(source)));
 
     [Fact]
+    public void OwnKeyEnumerationUsesPropertyStoresOnBuiltInInstances()
+    {
+        Assert.Equal(BooleanValue.True, new EcmaScriptRuntime().Execute("""
+            const symbol = Symbol('extra');
+            const targetValues = [
+                new Map(), new Set(), new WeakMap(), new WeakSet(), new WeakRef({}),
+                new FinalizationRegistry(() => {}), new ArrayBuffer(2), new SharedArrayBuffer(2),
+                new DataView(new ArrayBuffer(2))
+            ];
+            function hasExpectedKeys(keys) {
+                return keys.length === 3 && keys[0] === 'shown' && keys[1] === 'hidden' && keys[2] === symbol;
+            }
+            targetValues.every(target => {
+                target.shown = 1;
+                Object.defineProperty(target, 'hidden', { value: 2 });
+                target[symbol] = 3;
+                const plainProxy = new Proxy(target, {});
+                const hidingProxy = new Proxy(target, { ownKeys() { return ['shown', symbol]; } });
+                let error;
+                try { Reflect.ownKeys(hidingProxy); } catch (caught) { error = caught; }
+                return hasExpectedKeys(Reflect.ownKeys(target)) && hasExpectedKeys(Reflect.ownKeys(plainProxy)) &&
+                    Object.keys(target).join(',') === 'shown' && Object.getOwnPropertySymbols(target)[0] === symbol &&
+                    JSON.stringify(target) === '{"shown":1}' && Object.assign({}, target)[symbol] === 3 &&
+                    error instanceof TypeError;
+            });
+            """));
+    }
+
+    [Fact]
+    public void ProxyOwnKeysValidatesEachTypeBeforeReadingTheNextElement()
+    {
+        Assert.Equal(BooleanValue.True, new EcmaScriptRuntime().Execute("""
+            const marker = {};
+            const target = new Proxy({}, { isExtensible() { throw 'target checked'; } });
+            function observe(first, second) {
+                let reads = '';
+                const proxy = new Proxy(target, { ownKeys() {
+                    return { get length() { reads += 'l'; return 3; },
+                        get 0() { reads += '0'; return first; },
+                        get 1() { reads += '1'; return second; },
+                        get 2() { reads += '2'; throw marker; } };
+                }});
+                let caught;
+                try { Reflect.ownKeys(proxy); } catch (error) { caught = error; }
+                return [reads, caught];
+            }
+            const invalid = observe(0, 'b'), duplicate = observe('a', 'a');
+            invalid[0] === 'l0' && invalid[1] instanceof TypeError &&
+                duplicate[0] === 'l012' && duplicate[1] === marker;
+            """));
+    }
+
+    [Fact]
     public void DirectEvalUsesClassReferencesAndPrivateNames()
     {
         EcmaScriptRuntime runtime = new();
@@ -193,6 +320,110 @@ public class StandardsRuntimeTests
     }
 
     [Fact]
+    public void BuiltinPrototypeMethodsAndObjectsBelongToTheirDefiningRealm()
+    {
+        EcmaScriptRuntime runtime = new();
+        EcmaScriptRuntime foreign = new();
+        runtime.GlobalObject.DefineOwn(new StringValue("other"), foreign.GlobalObject);
+        Assert.Equal(BooleanValue.True, runtime.Execute("""
+            const foreignArray = other.Array.prototype.with.call([1, 2], 0, 3);
+            let caught, proxyError, symbolError, bigintError;
+            try { other.Array.prototype.toSorted.call([1], false); } catch (error) { caught = error; }
+            try { new other.Proxy(0, {}); } catch (error) { proxyError = error; }
+            try { other.Symbol.prototype.toString.call(0); } catch (error) { symbolError = error; }
+            try { other.BigInt.prototype.toString.call(1n, 37); } catch (error) { bigintError = error; }
+            const revocable = other.Proxy.revocable({}, {});
+            const arraySpecies = Object.getOwnPropertyDescriptor(Array, Symbol.species).get;
+            const foreignSpecies = Object.getOwnPropertyDescriptor(other.Array, Symbol.species).get;
+            foreignArray[0] === 3 && Object.getPrototypeOf(foreignArray) === other.Array.prototype &&
+                caught instanceof other.TypeError && !(caught instanceof TypeError) &&
+                Array.prototype.values !== other.Array.prototype.values &&
+                other.Array.prototype[Symbol.iterator] === other.Array.prototype.values &&
+                other.Object.prototype.hasOwnProperty !== Object.prototype.hasOwnProperty &&
+                other.Number.prototype.toFixed !== Number.prototype.toFixed &&
+                other.Boolean.prototype.valueOf !== Boolean.prototype.valueOf &&
+                arraySpecies !== foreignSpecies &&
+                Math !== other.Math && Math.abs !== other.Math.abs &&
+                Object.getPrototypeOf(other.Math) === other.Object.prototype &&
+                Reflect !== other.Reflect && Reflect.get !== other.Reflect.get &&
+                Object.getPrototypeOf(other.Reflect) === other.Object.prototype &&
+                other.Proxy !== Proxy && proxyError instanceof other.TypeError &&
+                Object.getPrototypeOf(revocable) === other.Object.prototype &&
+                Object.getPrototypeOf(revocable.revoke) === other.Function.prototype &&
+                other.Symbol.prototype.toString !== Symbol.prototype.toString &&
+                other.BigInt.prototype.toString !== BigInt.prototype.toString &&
+                symbolError instanceof other.TypeError && bigintError instanceof other.RangeError &&
+                Object.getPrototypeOf(other.eval) === other.Function.prototype;
+            """));
+    }
+
+    [Fact]
+    public void ArrayBuiltinAliasesKeepTheOriginalMethodsInTheirRealm()
+    {
+        Assert.Equal(BooleanValue.True, new EcmaScriptRuntime().Execute("""
+            const values = Array.prototype.values;
+            const toString = Array.prototype.toString;
+            const typedArrays = Object.getPrototypeOf(Uint8Array.prototype);
+            Array.prototype.values = function replaced() {};
+            Array.prototype.toString = function replaced() {};
+            function mapped(a) { return arguments[Symbol.iterator]; }
+            function unmapped() { 'use strict'; return arguments[Symbol.iterator]; }
+            Array.prototype[Symbol.iterator] === values && mapped(1) === values &&
+                unmapped() === values && typedArrays.toString === toString;
+            """));
+    }
+
+    [Fact]
+    public void DynamicFunctionCoercesArgumentsBeforeTheHostChecksCompilation()
+    {
+        Assert.Equal(BooleanValue.True, new EcmaScriptRuntime().Execute("""
+            const marker = {};
+            let trace = '';
+            const parameter = { toString() { trace += 'parameter;'; return 'x'; } };
+            const body = { toString() { trace += 'body;'; throw marker; } };
+            let conversionError, policyError;
+            try { Function(parameter, body); } catch (error) { conversionError = error; }
+            try { Function(parameter, 'return x;'); } catch (error) { policyError = error; }
+            conversionError === marker && policyError instanceof EvalError &&
+                trace === 'parameter;body;parameter;' && eval(42) === 42;
+            """));
+    }
+
+    [Fact]
+    public void SuperCallResolvesConstructorBeforeArgumentsAndChecksItAfterwards()
+    {
+        Assert.Equal(BooleanValue.True, new EcmaScriptRuntime().Execute("""
+            class Base { constructor() { this.fromBase = true; } }
+            class ChangesPrototype extends Base {
+                constructor() { super(Object.setPrototypeOf(ChangesPrototype, null)); }
+            }
+            class ThrowsInArgument extends Base {
+                constructor() { super((() => { throw 23; })()); }
+            }
+            Object.setPrototypeOf(ThrowsInArgument, Math.sin);
+            let caught;
+            try { new ThrowsInArgument(); } catch (error) { caught = error; }
+            new ChangesPrototype().fromBase && caught === 23;
+            """));
+    }
+
+    [Fact]
+    public void SuperCallKeepsItsConstructorAcrossSuspendedArguments()
+    {
+        EcmaScriptRuntime runtime = new();
+        runtime.Execute("""
+            class Base { constructor(value) { this.value = value; } }
+            class Derived extends Base {
+                constructor() { return (async () => super(await 42))(); }
+            }
+            let result;
+            new Derived().then(object => { result = object.value; });
+            Object.setPrototypeOf(Derived, null);
+            """);
+        Assert.Equal(new IntegerValue(42), runtime.Execute("result"));
+    }
+
+    [Fact]
     public void ResumableFunctionsKeepTheirLexicalEnvironment()
     {
         EcmaScriptRuntime runtime = new();
@@ -206,6 +437,56 @@ public class StandardsRuntimeTests
             """);
 
         Assert.Equal(new StringValue("4,5"), runtime.Execute("results.join(',');"));
+    }
+
+    [Fact]
+    public void BorrowedGeneratorMethodsUseTheRealmOfEachOperation()
+    {
+        EcmaScriptRuntime runtime = new();
+        EcmaScriptRuntime foreign = new();
+        foreign.Execute("""
+            function* syncGenerator() { yield 1; return 2; }
+            async function* asyncGenerator() { yield 1; return 2; }
+            async function* emptyGenerator() {}
+            """);
+        runtime.GlobalObject.DefineOwn(new StringValue("other"), foreign.GlobalObject);
+        runtime.Execute("""
+            const sync = other.syncGenerator();
+            const next = (function* () {})().next;
+            const foreignNext = sync.next;
+            let syncError, errorToString, reentrantError;
+            try { foreignNext.call({}); } catch (error) { syncError = error; }
+            try { other.Error.prototype.toString.call(0); } catch (error) { errorToString = error; }
+            const running = (function* () {
+                try { foreignNext.call(running); } catch (error) { reentrantError = error; }
+            })();
+            running.next();
+            const samePrototype = (value, prototype) => Object.getPrototypeOf(value) === prototype;
+            const syncChecks = next !== foreignNext && syncError instanceof other.TypeError &&
+                errorToString instanceof other.TypeError && reentrantError instanceof other.TypeError &&
+                samePrototype(next.call(sync), other.Object.prototype) &&
+                samePrototype(next.call(sync), Object.prototype) &&
+                samePrototype(foreignNext.call(sync), other.Object.prototype);
+            const asyncGen = other.asyncGenerator();
+            const asyncNext = (async function* () {})().next;
+            const foreignAsyncNext = asyncGen.next;
+            const first = asyncNext.call(asyncGen);
+            const invalid = foreignAsyncNext.call({});
+            const empty = asyncNext.call(other.emptyGenerator());
+            let asyncChecks = false, invalidChecks = false, emptyChecks = false;
+            invalid.catch(error => { invalidChecks = error instanceof other.TypeError; });
+            empty.then(result => { emptyChecks = result.done && samePrototype(result, Object.prototype); });
+            first.then(yielded => asyncNext.call(asyncGen).then(returned =>
+                asyncNext.call(asyncGen).then(done => {
+                    asyncChecks = asyncNext !== foreignAsyncNext &&
+                        samePrototype(first, Promise.prototype) &&
+                        samePrototype(invalid, other.Promise.prototype) &&
+                        samePrototype(yielded, other.Object.prototype) &&
+                        samePrototype(returned, other.Object.prototype) &&
+                        samePrototype(done, Object.prototype);
+                })));
+            """);
+        Assert.Equal(BooleanValue.True, runtime.Execute("syncChecks && asyncChecks && invalidChecks && emptyChecks;"));
     }
 
     private static string Error(Action action) => Assert.IsType<ErrorValue>(Assert.ThrowsAny<ScriptException>(action).Value).Name;

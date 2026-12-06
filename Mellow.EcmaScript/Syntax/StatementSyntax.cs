@@ -42,7 +42,7 @@ internal sealed class ExpressionStatementSyntax : IScriptStatementSyntax, IModul
     public IExpressionSyntax Expression { get; }
 }
 
-internal sealed class FunctionDeclarationSyntax : IScriptStatementSyntax, IModuleDeclarationSyntax
+internal sealed class FunctionDeclarationSyntax : IScriptStatementSyntax, IModuleDeclarationSyntax, IStrictValidatedSyntax
 {
     [Nonterminal]
     public FunctionDeclarationSyntax([Terminal("function")] Token keyword, [Terminal("identifier")] Token name,
@@ -65,6 +65,13 @@ internal sealed class FunctionDeclarationSyntax : IScriptStatementSyntax, IModul
     public FormalParametersSyntax Parameters { get; }
     public FunctionBodySyntax FunctionBody { get; }
     public StatementListSyntax<IStatementSyntax> Body => FunctionBody.Statements;
+
+    // A nested function inherits strictness from an enclosing function's directive after its own tokens were read.
+    public void ValidateStrict()
+    {
+        SyntaxDirectives.RequireStrictBinding(Name);
+        SyntaxDirectives.ValidateParameters(Parameters, null, strict: true);
+    }
 }
 
 internal sealed class ReturnStatementSyntax : IStatementSyntax

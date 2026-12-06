@@ -1,6 +1,5 @@
 using Mellow.EcmaScript.Operators;
 using Mellow.EcmaScript.Values;
-using System.Text.RegularExpressions;
 
 namespace Mellow.EcmaScript.Builtins
 {
@@ -13,7 +12,7 @@ namespace Mellow.EcmaScript.Builtins
             Method("exec", (regex, args) =>
             {
                 string input = Input(args);
-                Match? match = regex.Exec(input);
+                RegexValue.MatchResult? match = regex.Exec(input);
                 return match is null ? NullValue.Instance : regex.MatchArray(match, input);
             }),
             Method("toString", (regex, args) => new StringValue(regex.ToString())),

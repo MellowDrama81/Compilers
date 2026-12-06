@@ -30,6 +30,7 @@ namespace Mellow.EcmaScript.Values
         private readonly Context? scope;
         private readonly Slot<IValue>? completion;
         private readonly Realm? realm;
+        private readonly ScriptOrModule? origin;
         private readonly FunctionValue? function;
         private State state = State.NotStarted;
         private Suspension? paused;
@@ -41,9 +42,10 @@ namespace Mellow.EcmaScript.Values
             steps = Resumable.Body(function.Body, scope).GetEnumerator();
         }
 
-        internal GeneratorValue(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm, IValue prototype)
+        internal GeneratorValue(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm, IValue prototype, ScriptOrModule? origin)
         {
             this.realm = realm;
+            this.origin = origin;
             this.completion = completion;
             steps = body.GetEnumerator();
             OwnPropertyStore = new ObjectValue(prototype);
@@ -51,10 +53,10 @@ namespace Mellow.EcmaScript.Values
 
         internal ObjectValue? OwnPropertyStore { get; }
 
-        internal static void InitializePrototype(ObjectValue prototype)
+        internal static void InitializePrototype(ObjectValue prototype, Realm realm)
         {
             foreach (NativeFunction method in new[] { next, returnMethod, throwMethod })
-                prototype.DefineOwn(new StringValue(method.Name), method, enumerable: false);
+                prototype.DefineOwn(new StringValue(method.Name), method.InRealm(realm), enumerable: false);
             prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue("Generator"), false, false, true);
         }
 
@@ -89,12 +91,11 @@ namespace Mellow.EcmaScript.Values
 
         private (IValue Value, bool Done, bool Delegated) ResumeCore(ResumeKind kind, IValue value)
         {
+            if (state == State.Running)
+                throw new ScriptException(new ErrorValue("TypeError", "Generator is already running"));
             using IDisposable? realmScope = realm?.Enter();
             switch (state)
             {
-                case State.Running:
-                    throw new ScriptException(new ErrorValue("TypeError", "Generator is already running"));
-
                 case State.Finished:
                     return kind switch
                     {
@@ -114,6 +115,7 @@ namespace Mellow.EcmaScript.Values
             }
 
             StackGuard.Check();
+            using var sourceScope = ScriptOrModule.EnterIfPresent(origin);
             state = State.Running;
             bool more;
             try
@@ -189,7 +191,9 @@ namespace Mellow.EcmaScript.Values
                 GeneratorValue generator = thisValue as GeneratorValue
                     ?? throw new ScriptException(new ErrorValue("TypeError", $"{name} called on something that isn't a generator"));
                 (IValue value, bool done, bool delegated) = generator.ResumeCore(kind, Arguments.Get(args, 0));
-                return delegated ? value : Result(value, done);
+                if (delegated) return value;
+                using IDisposable? resultScope = done ? null : generator.realm?.Enter();
+                return Result(value, done);
             }) { Arity = 1 };
 
         public bool Equals(IValue? other) => ReferenceEquals(this, other);

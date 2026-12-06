@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using Mellow.EcmaScript.Operators;
 using Mellow.EcmaScript.Values;
 
@@ -56,7 +55,7 @@ internal sealed partial class StandardsRegExp
         }
     }
 
-    internal void RecordMatch(RegexValue regex, Match match, string input)
+    internal void RecordMatch(RegexValue regex, RegexValue.MatchResult match, string input)
     {
         legacyValid = regex.LegacyFeatures;
         if (!legacyValid) return;

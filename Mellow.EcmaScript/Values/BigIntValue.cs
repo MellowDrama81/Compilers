@@ -22,14 +22,15 @@ namespace Mellow.EcmaScript.Values
 
         private static readonly NativeFunction valueOfMethod = new NativeFunction("valueOf", (thisValue, args) => new BigIntValue(Of(thisValue, "valueOf")));
 
-        internal static void InitializePrototype(ObjectValue prototype)
+        internal static void InitializePrototype(Realm realm)
         {
+            ObjectValue prototype = realm.BigIntPrototype;
             prototype.DefineOwn(new StringValue("constructor"), Builtins.BigIntConstructor.Instance, enumerable: false);
-            prototype.DefineOwn(new StringValue("toString"), toStringMethod, enumerable: false);
+            prototype.DefineOwn(new StringValue("toString"), toStringMethod.InRealm(realm), enumerable: false);
             prototype.DefineOwn(new StringValue("toLocaleString"), new NativeFunction("toLocaleString", (receiver, args) =>
                 Builtins.StandardsIntl.NumberToLocaleString(new BigIntValue(Of(receiver, "toLocaleString")),
-                    Arguments.Get(args, 0), Arguments.Get(args, 1))), enumerable: false);
-            prototype.DefineOwn(new StringValue("valueOf"), valueOfMethod, enumerable: false);
+                    Arguments.Get(args, 0), Arguments.Get(args, 1))).InRealm(realm), enumerable: false);
+            prototype.DefineOwn(new StringValue("valueOf"), valueOfMethod.InRealm(realm), enumerable: false);
             prototype.DefineDataProperty(SymbolValue.ToStringTag, new StringValue("BigInt"), false, false, true);
         }
 

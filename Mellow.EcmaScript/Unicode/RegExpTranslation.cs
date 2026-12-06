@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using static Mellow.EcmaScript.Unicode.RegExpMatcher;
 
 namespace Mellow.EcmaScript.Unicode;
 
@@ -19,17 +20,19 @@ internal sealed class RegExpTranslation(string pattern, string flags)
     private int position;
     private int capture;
     private int guard;
+    private bool requiresNativeMatcher;
 
     private int Maximum => unicode ? 0x10FFFF : 0xFFFF;
     private char Current => Peek(0);
 
-    internal (string Pattern, string?[] Names, Func<string, bool>? WholeInputMatcher) Translate()
+    internal (string Pattern, string?[] Names, Func<string, bool>? WholeInputMatcher, RegExpMatcher? Matcher) Translate()
     {
         CollectCaptures();
         Mode mode = new(flags.Contains('i'), flags.Contains('m'), flags.Contains('s'), Backward: false);
         StringBuilder output = new();
-        ReadTerms(output, mode);
-        return (output.ToString(), captures.ToArray(), WholeInputMatcher(mode));
+        Term root = ReadTerms(output, mode);
+        return (output.ToString(), captures.ToArray(), WholeInputMatcher(mode),
+            requiresNativeMatcher ? new RegExpMatcher(root, captures.Count, unicode) : null);
     }
 
     private Func<string, bool>? WholeInputMatcher(Mode mode)
@@ -90,74 +93,95 @@ internal sealed class RegExpTranslation(string pattern, string flags)
         }
     }
 
-    private void ReadTerms(StringBuilder output, Mode mode)
+    private Term ReadTerms(StringBuilder output, Mode mode)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
+        List<Term> sequence = [];
+        List<Term> alternatives = [];
         while (position < pattern.Length && Current != ')')
         {
             if (Current == '|')
             {
                 position++;
                 output.Append('|');
+                alternatives.Add(new Sequence(sequence.ToArray()));
+                sequence.Clear();
                 continue;
             }
             int beginning = output.Length;
             int firstCapture = capture + 1;
             bool nullable = false;
+            Term term;
             char current = Take();
             switch (current)
             {
                 case '(':
-                    ReadGroup(output, mode);
+                    term = ReadGroup(output, mode);
                     nullable = true;
                     break;
                 case '[':
                     RegExpCharacterSet set = ReadClass(mode);
                     output.Append(set.Pattern(unicode));
+                    term = new CharacterClass(set);
                     nullable = set.CanMatchEmpty;
                     break;
                 case '\\':
-                    output.Append(ReadEscapePattern(mode, out nullable));
+                    output.Append(ReadEscapePattern(mode, out nullable, out term));
                     break;
                 case '.':
-                    output.Append((mode.DotAll ? RegExpCharacterSet.Range(0, Maximum) : lineTerminators.Complement(Maximum)).Pattern(unicode));
+                    RegExpCharacterSet dot = mode.DotAll ? RegExpCharacterSet.Range(0, Maximum) : lineTerminators.Complement(Maximum);
+                    output.Append(dot.Pattern(unicode));
+                    term = new CharacterClass(dot);
                     break;
                 case '^':
                     output.Append(mode.Multiline ? @"(?:\A|(?<=[\r\n\u2028\u2029]))" : @"\A");
+                    term = new Anchor(true, mode.Multiline ? lineTerminators : null);
                     break;
                 case '$':
                     output.Append(mode.Multiline ? @"(?:\z|(?=[\r\n\u2028\u2029]))" : @"\z");
+                    term = new Anchor(false, mode.Multiline ? lineTerminators : null);
                     break;
                 default:
-                    output.Append(Character(CompleteCodePoint(current), mode).Pattern(unicode));
+                    RegExpCharacterSet literal = Character(CompleteCodePoint(current), mode);
+                    output.Append(literal.Pattern(unicode));
+                    term = new CharacterClass(literal);
                     break;
             }
-            AppendQuantifier(output, beginning, firstCapture, nullable, mode.Backward);
+            AppendQuantifier(output, beginning, firstCapture, nullable, mode.Backward, ref term);
+            sequence.Add(term);
         }
+        Term last = new Sequence(sequence.ToArray());
+        if (alternatives.Count == 0) return last;
+        alternatives.Add(last);
+        return new Choice(alternatives.ToArray());
     }
 
-    private void ReadGroup(StringBuilder output, Mode mode)
+    private Term ReadGroup(StringBuilder output, Mode mode)
     {
         int groupStart = position - 1;
+        int group = 0;
+        char assertion = '\0';
         string prefix;
-        if (!Consume('?')) prefix = "(?<" + GroupKey(++capture) + ">";
+        if (!Consume('?')) prefix = "(?<" + GroupKey(group = ++capture) + ">";
         else if (Consume(':')) prefix = "(?:";
         else if (Current is '=' or '!')
         {
-            prefix = "(?" + Take();
+            assertion = Take();
+            prefix = "(?" + assertion;
             mode = mode with { Backward = false };
         }
         else if (Consume('<'))
         {
             if (Current is '=' or '!')
             {
-                prefix = "(?<" + Take();
+                assertion = Take();
+                prefix = "(?<" + assertion;
                 mode = mode with { Backward = true };
             }
             else
             {
                 position = pattern.IndexOf('>', position) + 1;
-                prefix = "(?<" + GroupKey(++capture) + ">";
+                prefix = "(?<" + GroupKey(group = ++capture) + ">";
             }
         }
         else
@@ -179,12 +203,14 @@ internal sealed class RegExpTranslation(string pattern, string flags)
             prefix = "(?:";
         }
         output.Append(prefix);
-        ReadTerms(output, mode);
+        Term body = ReadTerms(output, mode);
         position++;
         output.Append(')');
+        if (assertion != '\0') return new Assertion(body, mode.Backward, assertion == '=');
+        return group == 0 ? body : new Capture(group, body);
     }
 
-    private void AppendQuantifier(StringBuilder output, int beginning, int firstCapture, bool nullable, bool backwards)
+    private void AppendQuantifier(StringBuilder output, int beginning, int firstCapture, bool nullable, bool backwards, ref Term term)
     {
         int start = position;
         int minimum;
@@ -212,6 +238,8 @@ internal sealed class RegExpTranslation(string pattern, string flags)
         }
         else return;
         bool lazy = Consume('?');
+        term = new RegExpMatcher.Repeat(term, minimum, maximum == int.MaxValue ? null : maximum, lazy,
+            firstCapture, capture - firstCapture + 1);
         if (!nullable && firstCapture > capture)
         {
             if (minimum == int.MaxValue)
@@ -271,14 +299,16 @@ internal sealed class RegExpTranslation(string pattern, string flags)
         return lazy ? suffix + "?" : suffix;
     }
 
-    private string ReadEscapePattern(Mode mode, out bool nullable)
+    private string ReadEscapePattern(Mode mode, out bool nullable, out Term term)
     {
         nullable = true;
         char next = Current;
         if (next is 'b' or 'B')
         {
             position++;
-            string symbol = Predefined('w', mode).Pattern(unicode);
+            RegExpCharacterSet wordCharacters = Predefined('w', mode);
+            term = new Boundary(wordCharacters, next == 'b');
+            string symbol = wordCharacters.Pattern(unicode);
             string boundary = $"(?:(?<={symbol})(?!{symbol})|(?<!{symbol})(?={symbol}))";
             return next == 'b' ? boundary : $"(?!{boundary})";
         }
@@ -287,9 +317,17 @@ internal sealed class RegExpTranslation(string pattern, string flags)
             int close = pattern.IndexOf('>', position + 2);
             string name = GroupName(pattern[(position + 2)..close]);
             position = close + 1;
+            List<int> groups = [];
             string reference = "";
             for (int group = captures.Count - 1; group > 0; group--)
-                if (captures[group] == name) reference = Reference(group, mode, reference);
+                if (captures[group] == name)
+                {
+                    groups.Add(group);
+                    reference = ReferencePattern(group, reference);
+                }
+            groups.Reverse();
+            requiresNativeMatcher |= unicode || mode.IgnoreCase;
+            term = new Reference(groups.ToArray(), mode.IgnoreCase);
             return reference;
         }
         if (next is >= '1' and <= '9')
@@ -300,21 +338,23 @@ internal sealed class RegExpTranslation(string pattern, string flags)
                 out int group) && group < captures.Count)
             {
                 position = end;
-                return Reference(group, mode, "");
+                requiresNativeMatcher |= unicode || mode.IgnoreCase;
+                term = new Reference([group], mode.IgnoreCase);
+                return ReferencePattern(group, "");
             }
         }
         RegExpCharacterSet set = Include(Escape(mode, inClass: false), mode);
         nullable = set.CanMatchEmpty;
+        term = new CharacterClass(set);
         return set.Pattern(unicode);
     }
 
     internal static string GroupKey(int group) => "JS" + group.ToString(CultureInfo.InvariantCulture);
 
-    private static string Reference(int group, Mode mode, string fallback)
+    private static string ReferencePattern(int group, string fallback)
     {
         string key = GroupKey(group);
         string reference = @"\k<" + key + ">";
-        if (mode.IgnoreCase) reference = "(?i:" + reference + ")";
         return $"(?({key}){reference}|{fallback})";
     }
 

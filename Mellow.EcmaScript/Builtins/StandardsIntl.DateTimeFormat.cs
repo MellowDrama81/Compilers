@@ -135,6 +135,11 @@ internal sealed partial class StandardsIntl
     private static double DateArgument(IValue value)
     {
         double time = value is UndefinedValue ? DateValue.Now().Time : Operations.ToArithmetic(value).AsDouble();
+        return ClipDateArgument(time);
+    }
+
+    private static double ClipDateArgument(double time)
+    {
         double clipped = DateValue.TimeClip(time);
         return double.IsNaN(clipped) ? throw RangeError("Invalid time value") : clipped;
     }
@@ -200,8 +205,10 @@ internal sealed partial class StandardsIntl
     {
         if (Arguments.IsMissing(args, 0) || Arguments.IsMissing(args, 1))
             throw IntlLocaleId.TypeError("Intl.DateTimeFormat requires both range endpoints");
-        double start = DateArgument(args[0]);
-        double end = DateArgument(args[1]);
+        double start = Operations.ToArithmetic(args[0]).AsDouble();
+        double end = Operations.ToArithmetic(args[1]).AsDouble();
+        start = ClipDateArgument(start);
+        end = ClipDateArgument(end);
         IReadOnlyList<FormatPart> first = DateParts(format, start);
         IReadOnlyList<FormatPart> last = DateParts(format, end);
         if (first.SequenceEqual(last)) return first.Select(part => part with { Source = "shared" }).ToArray();

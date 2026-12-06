@@ -148,6 +148,7 @@ internal sealed partial class StandardsRegExp
             if (replacement is not IFunction && groups is not UndefinedValue) groups = Conversions.ToObject(groups);
             string text = RegexValue.Replacement(captures, position, input, groups, replacement);
             if (position < next) continue;
+            Operations.RequireStringLength((long)result.Length + (position - next) + text.Length);
             result.Append(input, (int)next, position - (int)next).Append(text);
             next = (long)position + matched.Length;
         }

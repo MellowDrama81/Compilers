@@ -87,7 +87,7 @@ internal static class DeclarationValidation
 
     internal static IEnumerable<Token> VarNames(object statement)
     {
-        RuntimeHelpers.EnsureSufficientExecutionStack();
+        StackGuard.Check();
         return statement switch
         {
             VariableDeclarationSyntax { Keyword.Value: "var" } declaration =>

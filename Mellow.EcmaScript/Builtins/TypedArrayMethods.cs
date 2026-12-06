@@ -371,11 +371,7 @@ namespace Mellow.EcmaScript.Builtins
             if (Realm.Current.IsStandards) array.Validate();
             Comparison<IValue> compare = comparer is null
                 ? (a, b) => a is BigIntValue x && b is BigIntValue y ? x.Value.CompareTo(y.Value) : CompareNumbers(a.AsDouble(), b.AsDouble())
-                : (a, b) =>
-                {
-                    double result = comparer.Call(UndefinedValue.Instance, new[] { a, b }).AsDouble();
-                    return double.IsNaN(result) ? 0 : Math.Sign(result);
-                };
+                : ArrayMethods.CompareWith(comparer);
             // A stable sort, as JavaScript's is.
             try { return array.Elements().OrderBy(item => item, Comparer<IValue>.Create(compare)).ToList(); }
             catch (InvalidOperationException exception) when (exception.InnerException is ScriptException abrupt)

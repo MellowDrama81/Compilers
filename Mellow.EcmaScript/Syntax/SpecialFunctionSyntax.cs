@@ -4,7 +4,7 @@ namespace Mellow.EcmaScript.Syntax;
 
 public enum FunctionFlavor { Ordinary, Generator, Async, AsyncGenerator }
 
-internal abstract class SpecialFunctionSyntax
+internal abstract class SpecialFunctionSyntax : IStrictValidatedSyntax
 {
     protected SpecialFunctionSyntax(Token start, Token? name, FormalParametersSyntax parameters, FunctionBodySyntax body,
         FunctionFlavor flavor)
@@ -24,6 +24,13 @@ internal abstract class SpecialFunctionSyntax
     public FormalParametersSyntax Parameters { get; }
     public FunctionBodySyntax FunctionBody { get; }
     public FunctionFlavor Flavor { get; }
+
+    // A nested function inherits strictness from an enclosing function's directive after its own tokens were read.
+    public void ValidateStrict()
+    {
+        if (Name is Token name) SyntaxDirectives.RequireStrictBinding(name);
+        SyntaxDirectives.ValidateParameters(Parameters, null, strict: true);
+    }
 }
 
 internal sealed class GeneratorFunctionDeclarationSyntax : SpecialFunctionSyntax, IScriptStatementSyntax, IModuleDeclarationSyntax

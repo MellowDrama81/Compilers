@@ -54,15 +54,14 @@ public sealed partial class EcmaScriptRuntime
                 return frame.NewTarget;
             case SuperPropertySyntax super:
                 IValue receiver = frame.GetThis();
-                IValue parent = PropertyAccess.PrototypeOf(frame.HomeObject!);
-                return Reference.Property(parent, MemberKey(super.Name, super.Key, frame), strict: true, receiver);
+                IValue superKey = MemberKey(super.Name, super.Key, frame);
+                return Reference.SuperProperty(PropertyAccess.PrototypeOf(frame.HomeObject!), superKey, receiver, frame.Strict);
             case SuperInvocationSyntax super:
-                return frame.Construction!.Super(EvaluateArguments(super.Arguments, frame));
+                ClassConstruction construction = frame.Construction!;
+                IValue superConstructor = construction.SuperConstructor;
+                return construction.Super(superConstructor, EvaluateArguments(super.Arguments, frame));
             case PrivateInSyntax brand:
-                IValue privateTarget = Evaluate(brand.Target, frame);
-                if (!PropertyAccess.IsObject(privateTarget))
-                    throw EnvironmentRecord.Error("TypeError", "The right operand of 'in' must be an object");
-                return BooleanValue.From(PrivateElements.Has(privateTarget, PrivateName(brand.Name, frame)));
+                return CheckPrivateBrand(brand, Evaluate(brand.Target, frame), frame);
             case MemberSyntax member:
                 object result = EvaluateReference(member.Target, frame);
                 if (ReferenceEquals(result, shortCircuit)) return shortCircuit;
@@ -123,6 +122,13 @@ public sealed partial class EcmaScriptRuntime
 
     private PrivateName PrivateName(Token name, Frame frame) => (PrivateName)Resolve("#" + name.Value, frame).Get();
 
+    private IValue CheckPrivateBrand(PrivateInSyntax brand, IValue target, Frame frame)
+    {
+        if (!PropertyAccess.IsObject(target))
+            throw EnvironmentRecord.Error("TypeError", "The right operand of 'in' must be an object");
+        return BooleanValue.From(PrivateElements.Has(target, PrivateName(brand.Name, frame)));
+    }
+
     private static IValue ReadLiteral(Token token, Frame frame) => token.Kind switch
     {
         TokenKind.String => new StringValue(token.Value!),
@@ -171,17 +177,21 @@ public sealed partial class EcmaScriptRuntime
         Reference reference = RequireReference(assignment.Left, frame);
         if (operation == "=")
         {
-            IValue value = EvaluateNamed(assignment.Right, frame, reference.Name);
+            IValue value = EvaluateNamed(assignment.Right, frame, AssignmentName(assignment));
             reference.Set(value);
             return value;
         }
         IValue previous = reference.Get();
         if (ShouldShortCircuit(operation[..^1], previous)) return previous;
-        IValue right = Evaluate(assignment.Right, frame);
+        IValue right = EvaluateNamed(assignment.Right, frame, AssignmentName(assignment));
         IValue assigned = ApplyBinary(operation[..^1], previous, right);
         reference.Set(assigned);
         return assigned;
     }
+
+    private static string? AssignmentName(AssignmentSyntax assignment) =>
+        assignment.Operator.Value is "=" or "&&=" or "||=" or "??=" && assignment.Left is IdentifierSyntax identifier
+            ? identifier.Token.Value : null;
 
     private IValue EvaluateBinary(BinarySyntax binary, Frame frame)
     {
@@ -287,7 +297,7 @@ public sealed partial class EcmaScriptRuntime
                 DefineObjectMethod(result, key, method, frame);
                 continue;
             }
-            IValue value = EvaluateNamed(property.Value!, frame, NameForKey(key));
+            IValue value = EvaluateNamed(property.Value!, frame, IsPrototypeSetter(property, key) ? null : NameForKey(key));
             DefineObjectProperty(result, key, property, value);
         }
         return result;
@@ -306,12 +316,15 @@ public sealed partial class EcmaScriptRuntime
 
     private static void DefineObjectProperty(ObjectValue target, IValue key, ObjectPropertySyntax property, IValue value)
     {
-        if (property.IsDataProperty && property.Name!.Name is not null && key is StringValue { Value: "__proto__" })
+        if (IsPrototypeSetter(property, key))
         {
             if (value is NullValue || PropertyAccess.IsObject(value)) target.Prototype = value;
         }
         else target.DefineOwn(key, value);
     }
+
+    private static bool IsPrototypeSetter(ObjectPropertySyntax property, IValue key) =>
+        property.IsDataProperty && property.Name!.Name is not null && key is StringValue { Value: "__proto__" };
 
     private IValue PropertyKey(PropertyNameSyntax name, Frame frame) => name.Name is not Token token
         ? ObjectOperations.ToPropertyKey(Evaluate(name.Expression!, frame))

@@ -9,6 +9,9 @@ internal static class UnicodeText
     private const int cased = 1, caseIgnorable = 2, softDotted = 4;
     private static readonly Lazy<CaseData> caseData = new(Load);
 
+    internal static char UppercaseCodeUnit(char code) =>
+        caseData.Value.Upper.TryGetValue(code, out string? upper) && upper.Length == 1 ? upper[0] : code;
+
     internal static string ChangeCase(string text, bool upper, string locale = "")
     {
         if (text.Length == 0) return text;

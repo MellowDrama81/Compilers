@@ -1,0 +1,90 @@
+name: ECMAScript verification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repository-tests:
+    name: Repository tests
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test Mellow.Compilers.sln -c Release
+
+  test262:
+    name: Test262 ${{ matrix.mode }}
+    runs-on: windows-2025
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: syntax
+            flag: --constructor-syntax
+            timeout: 90
+          - mode: runtime
+            flag: --standards-runtime
+            timeout: 250
+    env:
+      TEST262_REVISION: 6eec1ac9ee144dafd8f344d73a21f36bfc9f6755
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Fetch pinned Test262 sources
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init artifacts/test262
+          git -C artifacts/test262 config core.autocrlf false
+          git -C artifacts/test262 config core.longpaths true
+          git -C artifacts/test262 fetch --depth=1 https://github.com/tc39/test262.git $env:TEST262_REVISION
+          git -C artifacts/test262 checkout --detach FETCH_HEAD
+      - name: Build Test262 worker
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install -r Mellow.EcmaScript.Test262/requirements.txt
+          dotnet build Mellow.EcmaScript.Test262 -c Release
+      - name: Run full Test262 ${{ matrix.mode }} gate
+        run: |
+          $worker = 'Mellow.EcmaScript.Test262/bin/Release/net10.0/Mellow.EcmaScript.Test262.dll'
+          python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/reports/${{ matrix.mode }} --jobs 4 --timeout ${{ matrix.timeout }} ${{ matrix.flag }}
+      - name: Upload Test262 reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test262-${{ matrix.mode }}
+          path: artifacts/reports/${{ matrix.mode }}
+          if-no-files-found: ignore
+
+  release-verification:
+    name: Release verification
+    if: always()
+    needs: [repository-tests, test262]
+    runs-on: windows-2025
+    steps:
+      - name: Require all gates to pass
+        env:
+          REPOSITORY_TESTS: ${{ needs.repository-tests.result }}
+          TEST262: ${{ needs.test262.result }}
+        run: |
+          if ($env:REPOSITORY_TESTS -ne 'success' -or $env:TEST262 -ne 'success') {
+            throw 'Release verification requires the repository tests and both Test262 gates to pass.'
+          }

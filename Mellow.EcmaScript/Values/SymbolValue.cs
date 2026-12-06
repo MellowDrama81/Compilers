@@ -18,16 +18,18 @@
         private static SymbolValue RequireSymbol(IValue value) => PrimitiveObject.Unwrap(value) as SymbolValue ??
             throw new ScriptException(new ErrorValue("TypeError", "Symbol method called on a value without a symbol"));
 
-        internal static void InitializePrototype(ObjectValue prototype)
+        internal static void InitializePrototype(Realm realm)
         {
+            ObjectValue prototype = realm.SymbolPrototype;
             prototype.DefineOwn(new StringValue("constructor"), Builtins.SymbolConstructor.Instance, enumerable: false);
-            prototype.DefineOwn(new StringValue("toString"), toStringMethod, enumerable: false);
-            prototype.DefineOwn(new StringValue("valueOf"), new NativeFunction("valueOf", (receiver, _) => RequireSymbol(receiver)), enumerable: false);
+            prototype.DefineOwn(new StringValue("toString"), toStringMethod.InRealm(realm), enumerable: false);
+            prototype.DefineOwn(new StringValue("valueOf"), new NativeFunction("valueOf", (receiver, _) => RequireSymbol(receiver))
+                .InRealm(realm), enumerable: false);
             prototype.DefineAccessor(new StringValue("description"), new NativeFunction("get description", (receiver, _) =>
-                RequireSymbol(receiver).Description is string description ? new StringValue(description) : UndefinedValue.Instance),
+                RequireSymbol(receiver).Description is string description ? new StringValue(description) : UndefinedValue.Instance).InRealm(realm),
                 null, enumerable: false);
-            prototype.DefineDataProperty(ToPrimitive, new NativeFunction("[Symbol.toPrimitive]", (receiver, _) => RequireSymbol(receiver))
-                { Arity = 1 }, false, false, true);
+            NativeFunction toPrimitive = new("[Symbol.toPrimitive]", (receiver, _) => RequireSymbol(receiver)) { Arity = 1 };
+            prototype.DefineDataProperty(ToPrimitive, toPrimitive.InRealm(realm), false, false, true);
             prototype.DefineDataProperty(ToStringTag, new StringValue("Symbol"), false, false, true);
         }
 

@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Mellow.EcmaScript.Operators;
 using Mellow.EcmaScript.Runtime;
 using Mellow.EcmaScript.Syntax;
@@ -130,11 +131,19 @@ public sealed partial class EcmaScriptRuntime
         ScriptException? error = null;
         try
         {
+            result = ExecuteBlock(attempt.Body.Statements.ToArray(), frame with { CanTailCall = false });
+        }
+        catch (ScriptException thrown)
+        {
+            error = thrown;
+        }
+        // A .NET catch block runs before the frames above it unwind. The script's handler runs after it, so stack
+        // exhaustion in the try block leaves the handler the stack of the try statement itself.
+        if (error is not null && attempt.Handler is not null)
+        {
+            ScriptException thrown = error;
+            error = null;
             try
-            {
-                result = ExecuteBlock(attempt.Body.Statements.ToArray(), frame with { CanTailCall = false });
-            }
-            catch (ScriptException thrown) when (attempt.Handler is not null)
             {
                 Frame handler = frame with
                 {
@@ -148,10 +157,10 @@ public sealed partial class EcmaScriptRuntime
                 }
                 result = ExecuteBlock(attempt.Handler.Body.Statements.ToArray(), handler);
             }
-        }
-        catch (ScriptException thrown)
-        {
-            error = thrown;
+            catch (ScriptException again)
+            {
+                error = again;
+            }
         }
         if (attempt.Finalizer is not null)
         {
@@ -252,7 +261,9 @@ public sealed partial class EcmaScriptRuntime
         ForBindingSyntax? binding = loop.Binding;
         bool lexical = binding is not null && binding.Keyword.Value != "var";
         if (loop.Initializer is not null)
-            Bind(binding!.Binding.Pattern, Evaluate(loop.Initializer, frame), frame, null);
+            // Annex B for (var x = Initializer in o): an anonymous function initializer is named after x.
+            Bind(binding!.Binding.Pattern, EvaluateNamed(loop.Initializer, frame,
+                (binding.Binding.Pattern as IdentifierSyntax)?.Token.Value), frame, null);
 
         IValue source = Evaluate(loop.Sequence, IterationFrame(binding, frame));
         bool enumerate = loop.Operator.Value == "in";
@@ -272,11 +283,18 @@ public sealed partial class EcmaScriptRuntime
             while (iterator.TryStep(out IValue item))
             {
                 Completion completion;
+                ExceptionDispatchInfo? thrown = null;
                 try { completion = ExecuteIteration(item); }
-                catch (ScriptException)
+                catch (ScriptException exception)
+                {
+                    thrown = ExceptionDispatchInfo.Capture(exception);
+                    completion = default;
+                }
+                // Closed after the .NET catch block, which still runs at the depth of the throw (see ExecuteTry).
+                if (thrown is not null)
                 {
                     iterator.CloseAfterThrow();
-                    throw;
+                    thrown.Throw();
                 }
                 if (!Continues(completion, labels))
                 {

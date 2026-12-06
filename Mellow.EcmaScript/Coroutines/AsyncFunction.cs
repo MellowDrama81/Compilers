@@ -1,5 +1,7 @@
 ﻿using Mellow.EcmaScript.Values;
 
+using Mellow.EcmaScript.Runtime;
+
 namespace Mellow.EcmaScript.Coroutines
 {
     /// <summary>
@@ -13,6 +15,7 @@ namespace Mellow.EcmaScript.Coroutines
         private readonly Context? scope;
         private readonly Slot<IValue>? completion;
         private readonly Realm? realm;
+        private readonly ScriptOrModule? origin;
         private readonly PromiseValue promise = new PromiseValue();
 
         private AsyncFunction(IBlock body, Context scope)
@@ -29,16 +32,17 @@ namespace Mellow.EcmaScript.Coroutines
             return function.promise;
         }
 
-        private AsyncFunction(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm)
+        private AsyncFunction(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm, ScriptOrModule? origin)
         {
             this.completion = completion;
             this.realm = realm;
+            this.origin = origin;
             steps = body.GetEnumerator();
         }
 
-        internal static PromiseValue Start(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm)
+        internal static PromiseValue Start(IEnumerable<Suspension> body, Slot<IValue> completion, Realm realm, ScriptOrModule? origin = null)
         {
-            AsyncFunction function = new AsyncFunction(body, completion, realm);
+            AsyncFunction function = new AsyncFunction(body, completion, realm, origin);
             function.Step();
             return function.promise;
         }
@@ -46,6 +50,7 @@ namespace Mellow.EcmaScript.Coroutines
         private void Step()
         {
             using IDisposable? realmScope = realm?.Enter();
+            using var sourceScope = ScriptOrModule.EnterIfPresent(origin);
             bool more;
             try
             {

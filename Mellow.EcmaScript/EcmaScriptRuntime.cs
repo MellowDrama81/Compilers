@@ -7,7 +7,7 @@ using Mellow.EcmaScript.Values;
 
 namespace Mellow.EcmaScript;
 
-/// <summary>Evaluates ECMAScript Script roots in a persistent realm.</summary>
+/// <summary>Evaluates ECMAScript Script and Module code in a persistent realm.</summary>
 public sealed partial class EcmaScriptRuntime
 {
     private readonly Realm realm = Realm.Create();
@@ -20,7 +20,7 @@ public sealed partial class EcmaScriptRuntime
         using IDisposable scope = realm.Enter();
         GlobalObject = Realm.NewObject();
         global = new GlobalEnvironment(GlobalObject);
-        eval = new NativeFunction("eval", (_, args) => EvaluateSource(Arguments.Get(args, 0), null)) { Arity = 1 };
+        eval = new NativeFunction("eval", (_, args) => EvaluateSource(Arguments.Get(args, 0), null)) { Arity = 1 }.InRealm(realm);
         Dictionary<string, NativeFunction> binaryConstructors = realm.BinaryIntrinsics.Constructors
             .ToDictionary(entry => entry.Name, entry => entry.Constructor);
         realm.IntrinsicRegExpConstructor!.Initialize(realm);
@@ -40,6 +40,7 @@ public sealed partial class EcmaScriptRuntime
                 "Intl" => StandardsIntl.Create(realm),
                 "JSON" => StandardsJson.Create(realm),
                 "RegExp" => realm.IntrinsicRegExpConstructor,
+                "Proxy" => ReflectMethods.CreateProxyConstructor(realm),
                 "Date" => DateMethods.CreateConstructor(realm),
                 "Map" => realm.Collections.MapConstructor,
                 "Set" => realm.Collections.SetConstructor,
@@ -49,9 +50,13 @@ public sealed partial class EcmaScriptRuntime
                 "FinalizationRegistry" => realm.Collections.FinalizationRegistryConstructor,
                 "BigInt" => new BigIntConstructor(realm),
                 "Symbol" => new SymbolConstructor(realm),
-                "Object" or "Array" or "Boolean" or "Number" or "String" or "parseInt" or "parseFloat" or
-                    "isNaN" or "isFinite" => ((NativeFunction)Globals.Get(name)).InRealm(realm),
-                _ => Globals.Get(name) is ErrorConstructor ? realm.ErrorIntrinsic(name) : Globals.Get(name),
+                _ => Globals.Get(name) switch
+                {
+                    ErrorConstructor => realm.ErrorIntrinsic(name),
+                    NamespaceValue members => members.CreateProperties(realm),
+                    NativeFunction function when function.GetType() == typeof(NativeFunction) => function.InRealm(realm),
+                    IValue other => other,
+                },
             };
             DefineGlobal(name, value, name is not ("NaN" or "Infinity"));
         }
@@ -156,6 +161,14 @@ public sealed partial class EcmaScriptRuntime
     /// <summary>Evaluates a parsed Script, returning its completion value.</summary>
     public IValue Execute(ScriptRoot script) => ExecuteScript(script);
 
+    /// <summary>Runs the jobs ready to execute in this runtime's realm.</summary>
+    public void RunPendingJobs()
+    {
+        using IDisposable scope = realm.Enter();
+        using IDisposable loop = eventLoop.Enter();
+        eventLoop.RunUntilIdle();
+    }
+
     private IValue ExecuteScript(ScriptRoot script, ModuleGraph? modules = null, string? referrer = null)
     {
         using IDisposable scope = realm.Enter();
@@ -169,8 +182,10 @@ public sealed partial class EcmaScriptRuntime
     {
         ArgumentNullException.ThrowIfNull(script);
         using IDisposable scope = realm.Enter();
+        ScriptOrModule origin = new(modules, referrer);
+        using var sourceScope = ScriptOrModule.Enter(origin);
         Frame frame = GlobalFrame(script.Tree.Text, SyntaxDirectives.UseStrict(script.Statements) is not null)
-            with { Modules = modules, Referrer = referrer };
+            with { Origin = origin };
         object[] statements = script.Statements.ToArray();
         frame = InstantiateBody(statements, frame);
         return ExecuteList(statements, frame).Value ?? UndefinedValue.Instance;
@@ -199,7 +214,7 @@ public sealed partial class EcmaScriptRuntime
         IValue ThisValue, IValue NewTarget, IValue? HomeObject, bool InFunction,
         ClassConstruction? Construction = null, bool InFieldInitializer = false,
         IReadOnlySet<FunctionDeclarationSyntax>? LegacyBlockFunctions = null, bool CanTailCall = false,
-        ModuleGraph? Modules = null, string? Referrer = null, ObjectValue? ImportMeta = null, bool AsyncGenerator = false)
+        ScriptOrModule? Origin = null, ObjectValue? ImportMeta = null, bool AsyncGenerator = false)
     {
         public IValue GetThis() => (Construction?.Receiver ?? ThisValue) is IValue value and not UninitialisedThis
             ? value : throw UninitialisedThis.Error();

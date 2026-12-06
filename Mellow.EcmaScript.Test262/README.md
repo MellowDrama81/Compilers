@@ -4,14 +4,15 @@ This runner measures the existing Mellow interpreter against [ECMA-262, 17th edi
 
 ## Reproduce
 
-From the repository root, with Git, the .NET 9 SDK or later, and Python 3.10 or later:
+From the repository root, with Git, the .NET 10 SDK or later, and Python 3.10 or later:
 
 ```powershell
 git clone --no-checkout --filter=blob:none https://github.com/tc39/test262.git artifacts/test262
+git -C artifacts/test262 config core.longpaths true
 git -C artifacts/test262 -c core.autocrlf=false checkout --detach 6eec1ac9ee144dafd8f344d73a21f36bfc9f6755
 python -m pip install -r Mellow.EcmaScript.Test262/requirements.txt
 dotnet build Mellow.EcmaScript.Test262 -c Release
-python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker Mellow.EcmaScript.Test262/bin/Release/net9.0/Mellow.EcmaScript.Test262.dll --output artifacts/test262-phase0 --jobs 12 --timeout 5 --sample-per-group 4
+python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker Mellow.EcmaScript.Test262/bin/Release/net10.0/Mellow.EcmaScript.Test262.dll --output artifacts/test262-phase0 --jobs 12 --timeout 5 --sample-per-group 4
 dotnet test Mellow.EcmaScript.Tests
 ```
 
@@ -37,7 +38,7 @@ The runner checks the suite revision and rejects modifications to its test or ha
 Use the same pinned checkout and worker build to check syntax without evaluating the tests:
 
 ```powershell
-python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker Mellow.EcmaScript.Test262/bin/Release/net9.0/Mellow.EcmaScript.Test262.dll --output artifacts/test262-native-syntax --jobs 6 --syntax-only --sample-per-group 4
+python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker Mellow.EcmaScript.Test262/bin/Release/net10.0/Mellow.EcmaScript.Test262.dll --output artifacts/test262-native-syntax --jobs 6 --syntax-only --sample-per-group 4
 ```
 
 The worker passes Script and Module inputs through the shared `Interpreter.Parse` entry point. A parse-negative case must produce its expected error type. Every other in-profile case is expected to parse, including cases whose expected failure occurs during linking or evaluation. Strict variants receive the Test262 directive prefix and raw inputs reach the parser without a runner-added prefix. The report measures gaps in the native grammar and early-error handling. The command exits unsuccessfully on any syntax mismatch or worker failure.
@@ -45,12 +46,30 @@ The worker passes Script and Module inputs through the shared `Interpreter.Parse
 The `--constructor-syntax` option runs the ECMAScript syntax gate through `EcmaScriptParser.ParseScript` and `EcmaScriptParser.ParseModule`. The gate checks parse errors and skips evaluation and harness setup. Save its reports separately from the interpreter baseline.
 
 ```powershell
-python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker Mellow.EcmaScript.Test262/bin/Release/net9.0/Mellow.EcmaScript.Test262.dll --output artifacts/test262-constructor-syntax --constructor-syntax --jobs 6 --timeout 35
+python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker Mellow.EcmaScript.Test262/bin/Release/net10.0/Mellow.EcmaScript.Test262.dll --output artifacts/test262-constructor-syntax --constructor-syntax --jobs 6 --timeout 35
 ```
 
-## Standards Script execution
+## Standards execution
 
-Use `--standards-runtime` with `--select` to run focused tests through `EcmaScriptRuntime`. Each variant has a fresh realm. Test262 harness scripts and the parsed test Script run in that same realm. The runner records the observed phase and error type, and returns a nonzero exit code if an in-scope variant fails. The [Phase 2 handover](../handover.md#reproduce-the-checks) lists the focused runtime groups and sample command.
+Use `--standards-runtime` to execute Script and Module variants through `EcmaScriptRuntime`. Each variant has a fresh realm. Test262 harness scripts and the parsed test run in that realm, with additional realms and agents available to tests that request them. The runner records the observed phase and error type. It returns a nonzero exit code if an in-scope variant fails, times out, or cannot run because a harness helper failed.
+
+## Release verification
+
+The [ECMAScript verification workflow](../.github/workflows/ecmascript-verification.yml) runs the repository tests and both unsampled Test262 gates. Its `Release verification` check requires all three to pass. The full runtime includes asynchronous, cross-realm, module and shared-memory agent tests. Keep the Test262 pin in the workflow in sync with the runner. GitHub Actions uploads each Test262 report even when a gate fails.
+
+Each new report records SHA-256 hashes for the worker and the Mellow assemblies next to it. Use a separate worker output directory for each candidate so a running gate continues to use the binaries identified in its report.
+
+With the pinned checkout from [Reproduce](#reproduce), run the same gates locally in PowerShell:
+
+```powershell
+dotnet test Mellow.Compilers.sln -c Release
+dotnet build Mellow.EcmaScript.Test262 -c Release
+$worker = 'Mellow.EcmaScript.Test262/bin/Release/net10.0/Mellow.EcmaScript.Test262.dll'
+python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-release-syntax --jobs 4 --timeout 90 --constructor-syntax
+python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-release-runtime --jobs 4 --timeout 250 --standards-runtime
+```
+
+The release gates use the pinned scope described below. Staging, tracked post-edition features, the browser's `document.all` host behavior, and the optional sloppy function `caller` extension are reported by reason. Use `--select` to diagnose an individual group between full runs.
 
 ## Recorded Phase 0 baseline
 
@@ -95,8 +114,10 @@ Every temporary exclusion has a local issue ID in the individual and aggregate r
 | T262-05 | `IsHTMLDDA` | Revisit if a web-compatibility profile includes the browser's `document.all` behavior. |
 | T262-06 | `$262.AbstractModuleSource` if encountered independently of proposal tags | Add the source-phase host binding when that proposal enters the target edition. |
 | T262-07 | Negative cases that expect a resolution error in compatibility mode | The standards runner links before executing a module body and checks both the resolution phase and the reported error type. |
+| T262-09 | Two SpiderMonkey staging files whose source exceeds the parse timeout: 2**21 empty blocks evaluated at runtime, and a 3 MB case-mapping table. The table is also excluded from the syntax gate. | Improve parser throughput for long statement lists and large array literals. |
+| T262-10 | `staging/sm/regress/regress-1507322-deep-weakmap.js` in the standards runtime | Replace chained .NET dependent handles in WeakMap with a structure whose collection cost is not quadratic in the chain length. |
 
-`scope-staging` and `scope-post-edition` identify suite material outside this baseline profile. They do not count as measured failures.
+`scope-staging` identifies staging cases still outside the measured profile, including the unreviewed SpiderMonkey `extensions/` directory. `scope-implementation-defined` marks reviewed cases that assert one permitted implementation-defined result. `scope-engine-behavior` marks a case that follows V8 and SpiderMonkey where they depart from the published algorithm. `scope-superseded` marks a case that asserts wording an earlier edition replaced, where the current text and another Test262 case agree on the new behavior. `run.py` lists each reviewed file with its reason. Pass `--probe-staging` to execute unreviewed staging files for diagnosis. Its summary records `probeStaging`, and it is not a release gate. Both gates include reviewed cases for published built-ins, set methods, top-level `await`, Uint8Array decoding, cross-realm arrays, and Promise and async function requirements. Review this list when changing the Test262 pin. An unobserved Promise rejection does not establish that asynchronous assertions ran successfully. `scope-post-edition` identifies tagged cases for behavior outside the target editions.
 
 The `canonical-tz` feature tag expects `Intl.DateTimeFormat.resolvedOptions().timeZone` to preserve an input alias. ECMA-402 13th edition specifies the primary identifier, including `UTC` for the UTC aliases. [CreateDateTimeFormat](https://tc39.es/ecma402/2026/#sec-createdatetimeformat)
 

@@ -23,11 +23,8 @@ public static partial class ArrayMethods
             throw new ScriptException(new ErrorValue("TypeError", $"Cannot set array property '{key}'"));
     }
 
-    private static long ReadLength(IValue target)
-    {
-        double value = Read(target, lengthProperty).AsDouble();
-        return double.IsNaN(value) || value <= 0 ? 0 : (long)Math.Min(Math.Truncate(value), Operations.MaxExactInteger - 1);
-    }
+    private static long ReadLength(IValue target) =>
+        (long)Math.Clamp(Operations.ToIntegerOrInfinity(Read(target, lengthProperty)), 0, Operations.MaxExactInteger - 1);
 
     private static void WriteLength(IValue target, long length) => Write(target, lengthProperty, new IntegerValue(length));
 
@@ -37,22 +34,16 @@ public static partial class ArrayMethods
             throw new ScriptException(new ErrorValue("TypeError", "The array-like length exceeds the maximum safe integer"));
     }
 
-    private static double IntegerOrInfinity(IValue value)
-    {
-        double number = Math.Truncate(Operations.ToArithmetic(value).AsDouble());
-        return double.IsNaN(number) ? 0 : number;
-    }
-
     private static long Position(IValue value, long length)
     {
-        double index = IntegerOrInfinity(value);
+        double index = Operations.ToIntegerOrInfinity(value);
         return index < 0 ? (long)Math.Max(0, length + index) : (long)Math.Min(index, length);
     }
 
     private static IValue At(IValue array, IReadOnlyList<IValue> args)
     {
         long length = ReadLength(array);
-        double index = IntegerOrInfinity(Arguments.Get(args, 0));
+        double index = Operations.ToIntegerOrInfinity(Arguments.Get(args, 0));
         if (index < 0) index += length;
         return index >= 0 && index < length ? Read(array, ElementKey((long)index)) : UndefinedValue.Instance;
     }
@@ -61,7 +52,7 @@ public static partial class ArrayMethods
     {
         long length = ReadLength(array);
         if (length == 0) return -1;
-        double bound = args.Count < 2 && backwards ? length - 1 : IntegerOrInfinity(Arguments.Get(args, 1));
+        double bound = args.Count < 2 && backwards ? length - 1 : Operations.ToIntegerOrInfinity(Arguments.Get(args, 1));
         if (bound < 0) bound += length;
         if (backwards ? bound < 0 : bound >= length) return -1;
         long start = (long)Math.Clamp(bound, 0, length - 1);
@@ -177,7 +168,7 @@ public static partial class ArrayMethods
     private static IValue FlattenArray(IValue array, IReadOnlyList<IValue> args, bool map)
     {
         long length = ReadLength(array);
-        double depth = map || Arguments.IsMissing(args, 0) ? 1 : Math.Max(0, IntegerOrInfinity(args[0]));
+        double depth = map || Arguments.IsMissing(args, 0) ? 1 : Math.Max(0, Operations.ToIntegerOrInfinity(args[0]));
         IFunction? mapper = map ? Arguments.Function(args, 0, "flatMap") : null;
         IValue result = ArraySpeciesCreate(array, 0);
         IValue thisArg = Arguments.Get(args, 1);
@@ -284,7 +275,7 @@ public static partial class ArrayMethods
             {
                 0 => 0,
                 1 => length - start,
-                _ => (long)Math.Clamp(IntegerOrInfinity(args[1]), 0, length - start),
+                _ => (long)Math.Clamp(Operations.ToIntegerOrInfinity(args[1]), 0, length - start),
             };
             int inserted = Math.Max(0, args.Count - 2);
             long resultLength = length - skip + inserted;
@@ -299,7 +290,7 @@ public static partial class ArrayMethods
         double replacement = -1;
         if (method == "with")
         {
-            replacement = IntegerOrInfinity(Arguments.Get(args, 0));
+            replacement = Operations.ToIntegerOrInfinity(Arguments.Get(args, 0));
             if (replacement < 0) replacement += length;
             if (replacement < 0 || replacement >= length)
                 throw new ScriptException(new ErrorValue("RangeError", "Invalid array index"));
@@ -392,7 +383,7 @@ public static partial class ArrayMethods
         {
             0 => 0,
             1 => length - start,
-            _ => DeleteCount(args[1], length - start),
+            _ => (long)Math.Clamp(Operations.ToIntegerOrInfinity(args[1]), 0, length - start),
         };
         long inserted = Math.Max(0, args.Count - 2);
         long newLength = length - removedCount + inserted;
@@ -440,12 +431,6 @@ public static partial class ArrayMethods
         }
         WriteLength(result, count);
         return result;
-    }
-
-    private static long DeleteCount(IValue value, long remaining)
-    {
-        double count = Math.Truncate(value.AsDouble());
-        return double.IsNaN(count) ? 0 : (long)Math.Clamp(count, 0, remaining);
     }
 
     private static IValue Reverse(IValue list)

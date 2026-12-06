@@ -121,27 +121,41 @@ namespace Mellow.EcmaScript.Builtins
         /// </summary>
         public static NativeFunction Proxy { get; } = new ProxyConstructor();
 
+        internal static NativeFunction CreateProxyConstructor(Realm realm) => new ProxyConstructor(realm);
+
         private sealed class ProxyConstructor : NativeFunction, IConstructor
         {
-            public ProxyConstructor()
-                : base("Proxy", (thisValue, args) => throw new ScriptException(new ErrorValue("TypeError", "Constructor Proxy requires 'new'")), new[]
+            public ProxyConstructor(Realm? realm = null)
+                : base("Proxy", (_, _) =>
                 {
-                    Member("revocable", args =>
-                    {
-                        ProxyValue proxy = Create(args);
-                        ObjectValue result = Realm.NewObject();
-                        result[new StringValue("proxy")] = proxy;
-                        result[new StringValue("revoke")] = new NativeFunction(Realm.Current.IsStandards ? "" : "revoke",
-                            (_, _) => { proxy.Revoke(); return UndefinedValue.Instance; });
-                        return result;
-                    }),
-                })
+                    using IDisposable? scope = realm?.Enter();
+                    throw new ScriptException(new ErrorValue("TypeError", "Constructor Proxy requires 'new'"));
+                }, [Revocable(realm)])
             {
+                FunctionRealm = realm;
                 InstanceTest = value => false;
                 Arity = 2;
             }
 
-            public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget) => Create(arguments);
+            public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
+            {
+                using IDisposable? scope = FunctionRealm?.Enter();
+                return Create(arguments);
+            }
+
+            private static KeyValuePair<string, IValue> Revocable(Realm? realm)
+            {
+                NativeFunction method = new("revocable", (_, args) =>
+                {
+                    ProxyValue proxy = Create(args);
+                    ObjectValue result = Realm.NewObject();
+                    result[new StringValue("proxy")] = proxy;
+                    result[new StringValue("revoke")] = new NativeFunction(Realm.Current.IsStandards ? "" : "revoke",
+                        (_, _) => { proxy.Revoke(); return UndefinedValue.Instance; }) { FunctionRealm = realm };
+                    return result;
+                }) { Arity = 2 };
+                return new("revocable", realm is null ? method : method.InRealm(realm));
+            }
 
             private static ProxyValue Create(IReadOnlyList<IValue> args)
             {

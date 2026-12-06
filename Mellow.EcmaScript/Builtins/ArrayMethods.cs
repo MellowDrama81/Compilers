@@ -225,9 +225,10 @@ namespace Mellow.EcmaScript.Builtins
             }
         }
 
-        private static Comparison<IValue> CompareWith(IFunction comparer) => (left, right) =>
+        internal static Comparison<IValue> CompareWith(IFunction comparer) => (left, right) =>
         {
-            double result = comparer.Call(UndefinedValue.Instance, new[] { left, right }).AsDouble();
+            IValue value = comparer.Call(UndefinedValue.Instance, new[] { left, right });
+            double result = Operations.ToArithmetic(value).AsDouble();
             return result < 0 ? -1 : result > 0 ? 1 : 0;
         };
 

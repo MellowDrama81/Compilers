@@ -2,6 +2,15 @@ using Mellow.Compilers;
 
 namespace Mellow.EcmaScript.Syntax;
 
+/// <summary>
+/// A construct with strict-mode early errors that its constructor checks only when its tokens were read as strict. A
+/// function's own "use strict" directive is known after those tokens, so validation repeats the strict checks.
+/// </summary>
+internal interface IStrictValidatedSyntax
+{
+    void ValidateStrict();
+}
+
 internal static class SyntaxTreeValidation
 {
     private sealed record PrivateScope(IReadOnlySet<string> Names, PrivateScope? Parent);
@@ -63,6 +72,7 @@ internal static class SyntaxTreeValidation
 
     private static Context ValidateNode(object value, Context context)
     {
+        if (context.Strict && value is IStrictValidatedSyntax strictSyntax) strictSyntax.ValidateStrict();
         switch (value)
         {
             case ClassBodySyntax body:

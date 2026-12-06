@@ -21,7 +21,7 @@ internal sealed class Reference
         this.strict = strict;
     }
 
-    private Reference(IValue target, IValue key, IValue receiver, bool strict)
+    private Reference(IValue target, IValue key, IValue? receiver, bool strict)
     {
         this.target = target;
         this.key = key;
@@ -29,12 +29,14 @@ internal sealed class Reference
         this.strict = strict;
     }
 
-    public static Reference Property(IValue target, IValue key, bool strict, IValue? receiver = null) =>
-        new(target, key, receiver ?? target, strict);
+    public static Reference Property(IValue target, IValue key, bool strict) => new(target, key, null, strict);
+
+    public static Reference SuperProperty(IValue target, IValue key, IValue receiver, bool strict) =>
+        new(target, key, receiver, strict);
 
     public string? Name { get; }
     public bool IsUnresolvable => target is null && environment is null;
-    public IValue ThisValue => receiver ?? environment?.WithBaseObject ?? UndefinedValue.Instance;
+    public IValue ThisValue => receiver ?? target ?? environment?.WithBaseObject ?? UndefinedValue.Instance;
 
     public IValue Get()
     {
@@ -69,6 +71,7 @@ internal sealed class Reference
     public bool Delete()
     {
         if (target is null) return environment?.Delete(Name!) ?? true;
+        if (receiver is not null) throw EnvironmentRecord.Error("ReferenceError", "Cannot delete a super property");
         CheckTarget();
         IValue property = PropertyKey();
         bool deleted = ObjectOperations.Delete(Conversions.ToObject(target), property);

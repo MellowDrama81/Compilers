@@ -98,7 +98,7 @@ namespace Mellow.EcmaScript.Builtins
                 RegexValue regex = ToRegex(Arguments.Get(args, 0));
                 if (!regex.Global)
                 {
-                    Match? first = regex.Exec(text);
+                    RegexValue.MatchResult? first = regex.Exec(text);
                     return first is null ? NullValue.Instance : regex.MatchArray(first, text);
                 }
 
@@ -112,7 +112,7 @@ namespace Mellow.EcmaScript.Builtins
                 RegexValue regex = ToRegex(Arguments.Get(args, 0), defaultFlags: "g");
                 if (!regex.Global) throw new Exception("matchAll needs a regular expression with the g flag");
                 return new ListValue(regex.Regex.Matches(text, Math.Min(regex.LastIndex, text.Length))
-                    .Select(match => (IValue)regex.MatchArray(match, text)).ToArray());
+                    .Select(match => (IValue)regex.MatchArray(new RegexValue.MatchResult(match), text)).ToArray());
             }),
 
             // Transforming
@@ -318,7 +318,7 @@ namespace Mellow.EcmaScript.Builtins
         {
             if (!all)
             {
-                Match? match = regex.Exec(text);
+                RegexValue.MatchResult? match = regex.Exec(text);
                 if (match is null) return text;
                 return text[..match.Index] + regex.Replacement(match, text, replacement) + text[(match.Index + match.Length)..];
             }
@@ -337,8 +337,9 @@ namespace Mellow.EcmaScript.Builtins
                 if (index < 0) break;
 
                 IValue[] groups = { new StringValue(search) };
-                result.Append(text, position, index - position)
-                      .Append(RegexValue.Replacement(groups, index, text, UndefinedValue.Instance, replacement));
+                string expansion = RegexValue.Replacement(groups, index, text, UndefinedValue.Instance, replacement);
+                Operations.RequireStringLength((long)result.Length + (index - position) + expansion.Length);
+                result.Append(text, position, index - position).Append(expansion);
 
                 if (search.Length == 0)
                 {

@@ -207,20 +207,20 @@ internal sealed class StandardsBinaryData
     {
         if (Arguments.Get(args, 0) is not ArrayBufferValue buffer)
             throw BinaryData.TypeError("DataView requires an ArrayBuffer or SharedArrayBuffer");
-        int offset = BinaryData.Index(Arguments.Get(args, 1), "DataView offset");
+        long offset = BinaryData.ToIndex(Arguments.Get(args, 1), "DataView offset");
         buffer.CheckAttached();
         int initialLength = buffer.ByteLength;
         if (offset > initialLength) throw BinaryData.RangeError("DataView offset exceeds the buffer length");
-        int? length = Arguments.IsMissing(args, 2)
+        long? length = Arguments.IsMissing(args, 2)
             ? buffer.MaxLength is null ? initialLength - offset : null
-            : BinaryData.Index(args[2], "DataView length");
-        if ((long)offset + length > initialLength) throw BinaryData.RangeError("DataView exceeds the buffer length");
+            : BinaryData.ToIndex(args[2], "DataView length");
+        if (offset + length > initialLength) throw BinaryData.RangeError("DataView exceeds the buffer length");
         IValue prototype = PrototypeFrom(target, binary => binary.ViewPrototype);
         buffer.CheckAttached();
         int currentLength = buffer.ByteLength;
-        if (offset > currentLength || (long)offset + length > currentLength)
+        if (offset > currentLength || offset + length > currentLength)
             throw BinaryData.RangeError("DataView exceeds the buffer length");
-        return new DataViewValue(buffer, offset, length, prototype);
+        return new DataViewValue(buffer, (int)offset, (int?)length, prototype);
     }
 
     private static IValue TypedFrom(IValue receiver, IReadOnlyList<IValue> args)

@@ -18,16 +18,17 @@ public sealed partial class EcmaScriptRuntime
     {
         IValue specifier = Evaluate(import.Specifier, frame);
         IValue options = import.Options is null ? UndefinedValue.Instance : Evaluate(import.Options, frame);
-        return ImportModule(specifier, options, frame);
+        return ImportModule(specifier, options);
     }
 
-    private PromiseValue ImportModule(IValue specifier, IValue options, Frame frame)
+    private PromiseValue ImportModule(IValue specifier, IValue options)
     {
+        ScriptOrModule? origin = ScriptOrModule.Current;
         PromiseValue promise = new();
         try
         {
             string name = specifier.AsString();
-            bool json = false;
+            (string Key, string Value)[] importAttributes = [];
             if (options is not UndefinedValue)
             {
                 if (!PropertyAccess.IsObject(options)) throw EnvironmentRecord.Error("TypeError", "Import options must be an object");
@@ -36,30 +37,29 @@ public sealed partial class EcmaScriptRuntime
                 if (attributes is not UndefinedValue)
                 {
                     if (!PropertyAccess.IsObject(attributes)) throw EnvironmentRecord.Error("TypeError", "Import attributes must be an object");
+                    var entries = ObjectOperations.EnumerableOwnKeys(attributes, stringsOnly: true)
+                        .Select(key => (Key: key.AsString(), Value: PropertyAccess.Get(attributes, key, attributes))).ToArray();
+                    if (entries.Any(entry => entry.Value is not (StringValue or CharacterValue)))
+                        throw EnvironmentRecord.Error("TypeError", "Import attribute values must be strings");
+
+                    importAttributes = entries.Select(entry => (entry.Key, entry.Value.AsString())).ToArray();
                     string? unsupported = null;
-                    foreach (IValue key in ObjectOperations.EnumerableOwnKeys(attributes, stringsOnly: true))
-                    {
-                        if (PropertyAccess.Get(attributes, key, attributes) is not StringValue value)
-                            throw EnvironmentRecord.Error("TypeError", "Import attribute values must be strings");
-                        string attributeName = key.AsString();
-                        if (frame.Modules?.SupportsImportAttribute(attributeName, value.Value) != true)
-                            unsupported ??= attributeName;
-                        json |= attributeName == "type" && value.Value == "json";
-                    }
-                    if (unsupported is not null)
-                        throw EnvironmentRecord.Error("TypeError", $"Unsupported import attribute '{unsupported}'");
+                    foreach ((string key, string value) in importAttributes)
+                        if (origin?.Modules?.SupportsImportAttribute(key, value) != true) unsupported ??= key;
+                    if (unsupported is not null) throw EnvironmentRecord.Error("TypeError", $"Unsupported import attribute '{unsupported}'");
                 }
             }
-            if (frame.Modules is null) throw EnvironmentRecord.Error("TypeError", "The runtime has no module host");
-            frame.Modules.ImportDynamically(name, frame.Referrer, json, promise);
+            if (origin?.Modules is not ModuleGraph modules) throw EnvironmentRecord.Error("TypeError", "The runtime has no module host");
+            modules.ImportDynamically(origin, name, importAttributes, promise);
         }
         catch (Exception exception)
         {
-            promise.Reject(ModuleGraph.ModuleFailure(exception));
+            promise.RejectInOwnRealm(ModuleGraph.ModuleFailure(exception));
         }
         return promise;
     }
 
+    /// <summary>Loads and caches modules in a single runtime using a host-supplied resolver.</summary>
     public sealed class ModuleGraph
     {
         private const string defaultBinding = "*default*";
@@ -101,7 +101,8 @@ public sealed partial class EcmaScriptRuntime
             }
         }
 
-        /// <summary>Starts evaluation of a linked module and returns its completion promise.</summary>
+        /// <summary>Starts evaluation of a linked module on the active job queue.</summary>
+        /// <remarks>Use <see cref="ExecuteModule"/> when the runtime should process its own job queue.</remarks>
         public PromiseValue Evaluate(string specifier)
         {
             using IDisposable scope = runtime.realm.Enter();
@@ -113,6 +114,21 @@ public sealed partial class EcmaScriptRuntime
         /// <summary>Returns the linked module's namespace. Reading an export observes its current binding.</summary>
         public ModuleNamespaceValue GetNamespace(string specifier) => GetLinkedModule(specifier).GetNamespace();
 
+        /// <summary>Links a module, starts evaluation, and drains the runtime's job queue.</summary>
+        /// <remarks>The returned promise can remain pending when evaluation awaits work from the host.</remarks>
+        public PromiseValue ExecuteModule(string specifier, ModuleRoot? root = null)
+        {
+            using IDisposable loop = runtime.eventLoop.Enter();
+            Link(specifier, root);
+            PromiseValue evaluation = Evaluate(specifier);
+            runtime.RunPendingJobs();
+            return evaluation;
+        }
+
+        /// <summary>Parses and runs a Script whose dynamic imports use this graph and its resolver.</summary>
+        public IValue ExecuteScript(string source, string? sourceName = null) =>
+            ExecuteScript(Parser.Parse<ScriptRoot>(source, new ParseOptions(sourceName)));
+
         /// <summary>Runs a Script whose dynamic imports use this graph and its resolver.</summary>
         public IValue ExecuteScript(ScriptRoot script, string? referrer = null)
         {
@@ -120,22 +136,21 @@ public sealed partial class EcmaScriptRuntime
             return runtime.ExecuteScript(script, this, referrer ?? script.Tree.Span.SourceName);
         }
 
-        internal void ImportDynamically(string specifier, string? referrer, bool json, PromiseValue promise)
+        internal void ImportDynamically(ScriptOrModule origin, string specifier, (string Key, string Value)[] attributes, PromiseValue promise)
         {
             EventLoop.Current.Enqueue(() =>
             {
                 using IDisposable scope = runtime.realm.Enter();
                 try
                 {
-                    string name = referrer is null ? specifier : resolve?.Invoke(specifier, referrer) ?? specifier;
-                    SourceModule entry = GetOrParse(name, json: json);
+                    SourceModule entry = LoadRequest(origin, specifier, attributes);
                     Link(entry);
                     AssignCycles(entry);
-                    EvaluateCycle(entry).Subscribe(_ => promise.Resolve(entry.GetNamespace()), promise.Reject);
+                    EvaluateCycle(entry).Subscribe(_ => promise.ResolveInOwnRealm(entry.GetNamespace()), promise.RejectInOwnRealm);
                 }
                 catch (Exception exception)
                 {
-                    promise.Reject(ModuleFailure(exception));
+                    promise.RejectInOwnRealm(ModuleFailure(exception));
                 }
             });
         }
@@ -156,12 +171,28 @@ public sealed partial class EcmaScriptRuntime
             IValue? jsonValue = null;
             if (root is null)
             {
-                string text = source(name) ?? throw EnvironmentRecord.Error("SyntaxError", $"Cannot find module '{name}'");
+                string? text = source(name);
+                if (modules.TryGetValue((name, json), out module)) return module;
+                if (text is null) throw EnvironmentRecord.Error("SyntaxError", $"Cannot find module '{name}'");
                 if (json) jsonValue = Builtins.Json.Parse(text);
                 else root = Parser.Parse<ModuleRoot>(text, new ParseOptions(name));
             }
             module = new SourceModule(name, root, runtime.global, this, jsonValue);
             modules.Add((name, json), module);
+            return module;
+        }
+
+        private SourceModule LoadRequest(ScriptOrModule origin, string specifier, (string Key, string Value)[] attributes)
+        {
+            Array.Sort(attributes, static (left, right) => StringComparer.Ordinal.Compare(left.Key, right.Key));
+            if (origin.FindLoadedModule(specifier, attributes) is { } cached) return cached;
+
+            // A host callback can enter this graph again and complete the same request.
+            string name = origin.Referrer is string referrer ? resolve?.Invoke(specifier, referrer) ?? specifier : specifier;
+            if (origin.FindLoadedModule(specifier, attributes) is { } resolved) return resolved;
+            SourceModule module = GetOrParse(name, json: attributes.Contains(("type", "json")));
+            if (origin.FindLoadedModule(specifier, attributes) is { } loaded) return loaded;
+            origin.RememberLoadedModule(specifier, attributes, module);
             return module;
         }
 
@@ -174,9 +205,8 @@ public sealed partial class EcmaScriptRuntime
                 foreach (ModuleAttributeSyntax attribute in request.Attributes)
                     if (!SupportsImportAttribute(attribute.Key.Value!, attribute.Value.Value!))
                         throw EnvironmentRecord.Error("TypeError", $"Unsupported import attribute '{attribute.Key.Value}'");
-                string specifier = request.Specifier.Value!;
-                bool json = request.Attributes.Any(attribute => attribute.Key.Value == "type" && attribute.Value.Value == "json");
-                SourceModule dependency = GetOrParse(resolve?.Invoke(specifier, module.Name) ?? specifier, json: json);
+                var attributes = request.Attributes.Select(attribute => (attribute.Key.Value!, attribute.Value.Value!)).ToArray();
+                SourceModule dependency = LoadRequest(module.Origin, request.Specifier.Value!, attributes);
                 module.Dependencies[request] = dependency;
                 LoadDependencies(dependency, seen, graph);
             }
@@ -357,7 +387,7 @@ public sealed partial class EcmaScriptRuntime
                 }
                 using IDisposable scope = runtime.realm.Enter();
                 Slot<IValue> result = new(UndefinedValue.Instance);
-                PromiseValue body = AsyncFunction.Start(module.Execute(runtime), result, runtime.realm);
+                PromiseValue body = AsyncFunction.Start(module.Execute(runtime), result, runtime.realm, module.Origin);
                 if (body.IsFulfilled) evaluation.Resolve(UndefinedValue.Instance);
                 else if (body.IsRejected)
                 {
@@ -407,8 +437,9 @@ public sealed partial class EcmaScriptRuntime
                 Name = name;
                 this.jsonValue = jsonValue;
                 Environment = new(global);
+                Origin = new(graph, name);
                 Frame = new(Environment, Environment, root?.Tree.Text ?? "", true, UndefinedValue.Instance,
-                    UndefinedValue.Instance, null, false, Modules: graph, Referrer: name, ImportMeta: new ObjectValue(NullValue.Instance));
+                    UndefinedValue.Instance, null, false, Origin: Origin, ImportMeta: new ObjectValue(NullValue.Instance));
                 Items = root?.Items.ToArray() ?? [];
                 if (jsonValue is not null) ExplicitExports.Add("default", new(null, defaultBinding));
                 foreach (IModuleItemSyntax item in Items)
@@ -428,6 +459,7 @@ public sealed partial class EcmaScriptRuntime
             public string Name { get; }
             internal ModuleEnvironment Environment { get; }
             private Frame Frame { get; }
+            internal ScriptOrModule Origin { get; }
             public IModuleItemSyntax[] Items { get; }
             public List<ModuleRequestSyntax> Requests { get; } = [];
             public List<ModuleImportSyntax> Imports { get; } = [];

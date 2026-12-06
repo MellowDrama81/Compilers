@@ -28,7 +28,7 @@ Dependencies run one way: `Cli → Mellow.EcmaScript → Mellow.Compilers`.
 
 ## Getting started
 
-You need the [.NET 9 SDK](https://dotnet.microsoft.com/download).
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
 dotnet build Mellow.Compilers.sln

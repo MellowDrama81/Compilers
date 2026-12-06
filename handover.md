@@ -1,112 +1,148 @@
-# Mellow.EcmaScript ECMAScript handover
+# Mellow.EcmaScript conformance handover
 
-## Where to resume
+## Target and current status
 
-Continue **Phase 5 — release and verification**. The target is ECMAScript 2026, ECMA-262 17th edition, for Script and Module code, with the corresponding ECMA-402 13th edition requirements for `Intl`. Preserve the existing embedding API while adding standards-mode execution. Keep Mellow.EcmaScript free of third-party libraries. Mellow.Compilers owns generic tokenization and parsing, and Mellow.EcmaScript supplies ECMAScript grammar and language semantics. [Test262 scope and runner](Mellow.EcmaScript.Test262/README.md) · [Mellow.Compilers](Mellow.Compilers/README.md)
+Full conformance remains open. Phases 0–5 established the parser, runtime, built-ins, and release checks. The .NET 10 migration reproduced the full .NET 9 Test262 baseline. The confirmed RegExp backreference defects are fixed and locally verified with focused coverage. The [conformance audit](Mellow.EcmaScript.Test262/conformance.md) records the requirements reviewed so far and the work still open.
 
-Commit `c22ed27` contains the project rename and the shared parser work. The runtime checkpoint builds on that parser and adds the standards execution path.
+The target is ECMAScript 2026 for the standalone Script and Module host, including ECMA-262, 17th edition, and ECMA-402, 13th edition. The audit also covers eval and dynamically constructed functions. Browser and Node APIs belong to their respective hosts. Record how the standalone host implements the hooks required by the standards and which optional Annex B features it supports. [ECMA-262 conformance](https://tc39.es/ecma262/2026/multipage/conformance.html#sec-conformance) · [ECMA-402 conformance](https://tc39.es/ecma402/2026/#conformance)
 
-## Completed phases
+Mellow.Compilers owns generic tokenization and parsing through its class-based grammar framework. Mellow.EcmaScript defines ECMAScript's grammar and language semantics and uses no third-party libraries. Use `EcmaScriptRuntime` and its module graph for standards execution. Preserve compatibility behavior for existing `Interpreter` and `ModuleLoader` callers. [Compiler architecture](Mellow.Compilers/README.md) · [Standards embedding](Mellow.EcmaScript/README.md#standards-execution)
 
-| Phase | Evidence |
-| --- | --- |
-| **0 — Conformance baseline** | Test262 is pinned to `6eec1ac9ee144dafd8f344d73a21f36bfc9f6755`. The original baseline and audit rerun each classified 1,863 variants spanning 244 in-scope groups and 178 feature tags. The audit selected one different variant, and three shared variants timed out on rerun. Use the original report as the historical comparison and the audit report for the latest measurement. [Baseline](artifacts/test262-phase0/summary.json) · [Audit rerun](artifacts/test262-phase0-audit/summary.json) |
-| **1 — Standards parser and early errors** | The full syntax gate classified 102,578 variants. All 83,946 in-scope variants passed, including 8,075 expected parse errors. The other 18,632 were staging or post-edition exclusions. The refactor passed 3,130 unit tests across Mellow.Compilers and Mellow.EcmaScript. A later audit reran the 233 native frontend tests successfully. [Syntax gate](artifacts/test262-shared-grammar/summary.json) · [Frontend tests](Mellow.EcmaScript.Tests/NativeSyntaxTests.cs) |
-| **2 — Runtime foundations** | The standards Script evaluator and compatibility API passed the repository tests. The focused runtime reports below cover the exit gate and account for the remaining module, library and optional extension cases. |
-| **3 — Execution protocols** | All targeted module, Promise, iterator, generator, async and Script host variants within Phase 3 scope passed. The focused runs also identified resizable ArrayBuffer cases for Phase 4. The full syntax gate passed. |
-| **4 — Standard libraries** | All 39,558 applicable variants passed across 99 runtime groups. The inventory covers 996 clause annotations. The latest calendar and collation changes were verified against their full affected groups. [Runtime gate](artifacts/test262-phase4-revised-acceptance/summary.json) · [Clause inventory](artifacts/test262-phase4-revised-acceptance/inventory.json) |
+## Verified .NET 10 baseline
 
-Use `Parser.Parse<ScriptRoot>`, `Parser.Parse<ModuleRoot>`, or `Parser.Parse<EvalRoot>` for syntax trees and source spans. `EcmaScriptParser` also provides these goals and a dynamic-function API that parses parameter and body fragments separately. `EcmaScriptRuntime.Execute(ScriptRoot)` runs standards Script code in a persistent realm. The compatibility API continues through `Interpreter` and `ModuleLoader`. [Root grammars](Mellow.EcmaScript/EcmaRoots.cs) · [Parser API](Mellow.EcmaScript/EcmaScriptParser.cs) · [Standards runtime](Mellow.EcmaScript/EcmaScriptRuntime.cs)
+| Check | Pass | Excluded | Evidence |
+| --- | ---: | ---: | --- |
+| Full Test262 runtime | 83,845 | 18,733 | [Runtime summary](artifacts/test262-net10-runtime/summary.json) |
+| Full Test262 syntax | 83,938 | 18,640 | [Syntax summary](artifacts/test262-net10-syntax/summary.json) |
+| Release solution tests | 3,252 | | Local .NET 10 run |
 
-## Phase 2 — Runtime foundations
+Both Test262 runs classified all 102,578 variants of revision `6eec1ac9ee144dafd8f344d73a21f36bfc9f6755`. The runtime excluded 15,859 post-edition, 2,781 staging, 70 browser `document.all`, and 23 optional sloppy function `caller` variants. Treat those classifications as the starting point for the exclusion audit. Test262 coverage is incomplete. The baseline is local, and hosted CI verification of the release commit remains pending. [Test262 coverage goals](https://github.com/tc39/test262#goals--state-of-the-test262) · [Release verification workflow](.github/workflows/ecmascript-verification.yml)
 
-1. **Connect the standards Script tree to an evaluator.** Choose the execution representation and implement a small end-to-end slice with declarations, identifier lookup, assignment, calls, and abrupt completion. Add an explicit standards-mode execution path that accepts a parsed Script and a persistent realm.
-2. **Implement environments and declaration instantiation.** Model global, declarative, object, and function environments. Implement lexical initialization and the temporal dead zone, global `var` and function bindings, closure capture, and reference resolution. Carry strictness from the parsed goal into execution. Start with the existing realm and context implementations. [Realm](Mellow.EcmaScript/Values/Realm.cs) · [Context](Mellow.EcmaScript/Context.cs)
-3. **Unify call, construct, and eval behavior.** Implement call-site `this`, strict and sloppy receiver rules, mapped and unmapped `arguments`, parameter initialization order, and direct versus indirect eval. Feed caller context into direct eval and use the dynamic-function parse goal for constructors that accept source text.
-4. **Centralize values, references, completions, and object operations.** Share coercion, property keys, descriptors, prototype lookup, property ordering, sparse array behavior, and proxy invariants across the evaluator and built-ins. Reuse the existing operations where they match the specification. [Object operations](Mellow.EcmaScript/Values/ObjectOperations.cs)
+The current runtime embeds Unicode 17, CLDR 48, and IANA tzdb 2026b data. Existing approximations at extreme calendar dates are a starting point for the ECMA-402 audit.
 
-**Exit gate.** Run focused execution suites for global code, declarations, scope, functions, coercion, objects, arrays, reflection, and proxies. Check observable values, error types, and error phases. Keep the full syntax gate and the existing embedding tests green.
+## Open work
 
-The standards path evaluates functions, control flow, destructuring, classes and private members, direct and indirect eval, and dynamic function constructors. Its global environment persists across Script roots. Annex B block functions create and update outer bindings in sloppy Script, function and eval code. Generator and async function declarations share the ordinary declaration and parameter initialization machinery. Sparse arrays support indexes across the full array-length range. Reflection, array mutators and proxy traps share property operations, including descriptors for fixed-length typed arrays and errors. Module evaluation and the full resumable execution protocols have separate Phase 3 gates. [ECMAScript Annex B](https://tc39.es/ecma262/2026/multipage/additional-ecmascript-features-for-web-browsers.html#sec-web-legacy-compatibility-semantics-for-block-level-function-declarations)
+### 1. Inventory the requirements and review exclusions
 
-- The declaration and scope run passed all 3,350 attempted variants and excluded 27. It covers `var`, `let`, `const`, function declarations, `with`, `for...in`, blocks, reference types and Annex B block functions. [Declarations, scope and Annex B](artifacts/test262-phase2-final-scope/summary.json)
-- The global code, calls, arguments, eval, tagged template and tail-position run passed 1,925 of 1,954 attempted variants and excluded 48. Of the 29 failures, 23 exercise the optional sloppy function `caller` extension, four require module execution, and two require resizable ArrayBuffers. The standards profile uses the inherited restricted accessors. Strict tail calls reuse the evaluator's call loop, including forwarding through `call`, `apply`, bound functions and proxies. [Global code and calls](artifacts/test262-phase2-final-calls/summary.json) · [Restrictions on the `caller` extension](https://tc39.es/ecma262/2026/multipage/error-handling-and-language-extensions.html#sec-forbidden-extensions)
-- The coercion and array run passed 1,646 of 1,656 attempted variants and excluded six. All 1,119 arithmetic, comparison and update-operator variants passed. The ten array failures require resizable ArrayBuffers. [Operator coercion and arrays](artifacts/test262-phase2-final-array-coercion/summary.json)
-- The Object, Reflect and Proxy run passed 5,797 of 5,808 attempted variants and excluded 73. The remaining failures are six resizable ArrayBuffer cases and four locale-sensitive String method descriptor cases for Phase 4, plus one module execution case for Phase 3. The evaluator enumerates strings, sparse arrays and prototype properties through the same object operations as reflection. [Object, Reflect and Proxy](artifacts/test262-phase2-final-reflection/summary.json)
-- The full constructor syntax rerun passed all 83,946 in-scope variants and excluded 18,632. [Full syntax run](artifacts/test262-phase2-enumeration-syntax/summary.json)
-- The .NET suites passed 3,063 ECMAScript tests and 159 compiler tests, including the compatibility API tests.
+- [ ] Map each applicable normative requirement to its specification clause, implementation, evidence, and status. The published clause index contains 2,645 entries. Direct Test262 annotations match 975 entries, and 334 annotation keys require review or mapping. Start with the [clause index](artifacts/conformance-specifications/clause-index.json) and the [audit inventory](Mellow.EcmaScript.Test262/conformance.md).
+- [ ] Review the runtime and syntax exclusions against the pinned editions. Restore any required cases, and link each retained exclusion to the applicable clause and reason. Track post-edition work separately from the 2026 release gate.
+- [ ] Record the supported host profile, applicable optional features, host hooks, implementation-defined choices, and reference data versions. Verify the constraints that apply to each choice.
 
-## Phase 3 — Execution protocols
+The staging review now restores `test/staging/sm/`, except the 118 variants in `extensions/`, which still need a file-by-file review. The staging runtime gate passes 2,500 variants with 281 exclusions, and the syntax gate passes 2,537 with 244 exclusions, up from 802 and 810. A diagnostic run with the new `--probe-staging` option found 39 failing SpiderMonkey variants. Seven deviations were fixed, as described under item 3. The remaining reviewed exclusions are listed in `run.py` with their reasons:
 
-- Share evaluation semantics between ordinary and resumable execution. Verify iterator closing on abrupt completion, async iteration, async-generator delegation, and promise job ordering with the correct realm.
-- Separate module loading, linking, and evaluation. Implement live bindings, export resolution, namespace objects, cycle handling, cached failures, and top-level `await`. Surface resolution failures to Test262 as their own phase.
-- Revisit the runtime harness exclusions as their dependencies land. In particular, wire explicit realm creation, same-realm Script evaluation, and module resolution before reopening the corresponding tests.
+- Optional sloppy `caller` access: 10 variants
+- Implementation-defined results (Date.parse fallbacks, Math.expm1 precision, slash escaping): 8 variants
+- A V8 and SpiderMonkey hoisting behavior that the published algorithm forbids: 1 variant
+- Two new performance issues: T262-09 for parser throughput (4 variants) and T262-10 for quadratic WeakMap chain collection (2 variants)
 
-**Exit gate.** Run iterator, generator, async, Promise, and module execution tests, including cycles and abrupt completion. [Standards module graph](Mellow.EcmaScript/Runtime/Modules.cs) · [Test262 runner issues](Mellow.EcmaScript.Test262/README.md#open-runner-issues)
+[Staging runtime](artifacts/test262-conformance-restored-sm-runtime/summary.json) · [Staging syntax](artifacts/test262-conformance-restored-sm-syntax/summary.json) · [Exclusion review](Mellow.EcmaScript.Test262/conformance.md#exclusions)
 
-The standards module graph separates loading, linking and evaluation. Imports and namespace properties read live bindings. Evaluation caches completion across each cycle and uses the shared async driver for top-level await. The standards runner now checks resolution errors and runs the tests that use `$262.createRealm` and `$262.evalScript`. [Standards modules](Mellow.EcmaScript/Runtime/Modules.cs) · [Module regression tests](Mellow.EcmaScript.Tests/StandardsModuleTests.cs)
+### 2. Fix Unicode case-insensitive RegExp backreferences
 
-- Module execution passed 1,791 variants and excluded 740 post-edition variants. The run covers resolution failures, namespace objects, cycles, top-level `await` and dynamic import. The graph also provides `ExecuteScript` for Script roots that use dynamic import. [Module execution](artifacts/test262-phase3-acceptance-modules/summary.json) · [Execution protocol regression tests](Mellow.EcmaScript.Tests/StandardsExecutionProtocolTests.cs)
-- The generator, async and iteration run passed 7,704 variants and excluded 38. All eight failures require resizable ArrayBuffers, which Phase 4 covers. [Generators, async and iteration](artifacts/test262-phase3-acceptance-coroutines/summary.json)
-- Promise and iterator intrinsics passed 2,228 variants and excluded 356. The reopened Script host run passed all 682 variants. [Promise and iterator intrinsics](artifacts/test262-phase3-acceptance-intrinsics/summary.json) · [Script host](artifacts/test262-phase3-acceptance-script-host/summary.json)
-- The Object, Reflect and Proxy regression run passed 3,993 variants, and the Array regression run passed 723. Their 38 remaining failures require resizable ArrayBuffers. The full constructor syntax run passed all 83,946 in-scope variants and excluded 18,632. [Object, Reflect and Proxy](artifacts/test262-phase3-acceptance-object-regression/summary.json) · [Arrays](artifacts/test262-phase3-acceptance-array-regression/summary.json) · [Full syntax run](artifacts/test262-phase3-final-syntax/summary.json)
-- The .NET suites passed 3,077 ECMAScript tests and 159 compiler tests, including the compatibility API tests.
+- [x] Fix the confirmed case-insensitive failures and prevent case-sensitive Unicode backreferences from matching half a surrogate pair. Standards patterns with Unicode or case-insensitive backreferences now compare input elements directly and keep captures in original UTF-16 coordinates. All 6,256 checks generated from Unicode 17 case folding data passed, and 7,656 generated execution cases agreed with V8 and SpiderMonkey. [Matcher](Mellow.EcmaScript/Unicode/RegExpMatcher.cs) · [Regressions](Mellow.EcmaScript.Tests/StandardsLibraryTests.cs) · [BackreferenceMatcher](https://tc39.es/ecma262/2026/multipage/text-processing.html#sec-backreference-matcher)
+- [x] Coerce RegExp lastIndex through the standard numeric conversion. A Date object's overridden valueOf now determines the starting index and can throw, even for a non-global RegExp. All 46 targeted repository tests and 456 focused Test262 variants passed after this fix. [RegExp regressions](Mellow.EcmaScript.Tests/StandardsLibraryTests.cs) · [Test262 execution](artifacts/test262-conformance-regexp-index/summary.json)
+- [ ] Audit numeric and named references, unmatched and empty captures, capture rollback, lookaround, legacy and Unicode modes, scoped modifiers, astral characters, and UTF-16 result indices. Keep the original text in captures. Verify the fixes with focused regressions and the full RegExp Test262 groups.
 
-## Phase 4 — Standard libraries
+The following expressions now return `true` in the standards runtime.
 
-- Use `inventory.json` to audit intrinsics, constructors, methods, and property descriptors against the pinned edition. The current baseline provides clause and feature mappings for this work.
-- Treat RegExp execution, binary data and shared memory, and ECMA-402 as separate workstreams. Verify Unicode matching and flags, ArrayBuffer and typed array semantics, SharedArrayBuffer and Atomics, and locale negotiation and formatting behavior.
-- Track host facilities separately. Node APIs, the DOM, timers, and `structuredClone` are host integrations. Document which optional Annex B behaviors the execution profile supports.
+```javascript
+/(s)\1/iu.test("s\u017F")
+/(\u03C3)\1/iu.test("\u03C3\u03C2")
+/(\u{10400})\1/iu.test("\u{10400}\u{10428}")
+/foo(.+)bar\1/u.exec("foo\uD834bar\uD834\uDC00") === null
+```
 
-The standards runtime includes the standard collection, JSON, numeric, string, date, RegExp, binary-data, and Intl families. Internationalization data comes from CLDR 48, Unicode 17, and IANA tzdb 2026b. The runtime embeds those data sets and uses .NET functionality where appropriate. Shared buffers use stable pages and overlapping atomic integer accesses operate on the same storage words across growth. The C# `ArrayBufferValue.Data` property exposes a byte snapshot for shared buffers.
+The focused gate passed all 3,916 variants for RegExp, its string iterator prototype, Annex B RegExp and the restored Unicode backreference case. The audit of matching limits and cases outside that selection remains open. [RegExp Test262](artifacts/test262-conformance-regexp-lazy-focused/summary.json)
 
-The legacy profile includes HTML-style Script comments, sloppy block functions, legacy numeric and string escapes, global `escape` and `unescape`, Object's legacy accessor methods, String HTML wrapper and `substr` methods, Date's legacy year methods and `toGMTString`, and RegExp's legacy syntax, `compile`, and static accessors. Sloppy functions use the required inherited restrictions on `caller` and `arguments`. The standalone host has no `document.all`, and the Test262 agent, realm, GC, and detachment hooks live in the runner. [Annex B](https://tc39.es/ecma262/2026/multipage/additional-ecmascript-features-for-web-browsers.html)
+### 3. Audit the language and standard libraries
 
-The repository exposes timers, `queueMicrotask`, and `structuredClone` as host helpers. Node and browser APIs are outside the library acceptance scope. Mellow.EcmaScript has a project reference to Mellow.Compilers and no package references.
+- [ ] Check lexical goals, grammar, and early errors across Script, Module, eval, and dynamic function constructors.
+- [ ] Check evaluation order, coercion and numeric boundaries, property descriptors and proxy invariants, completion records, realms and error identity, and iterator closing.
+- [ ] Check Promise job ordering, module linking and cycles, top-level `await`, and the required host hooks for execution.
+- [ ] Check all built-ins, including binary data and shared memory. Exercise overlap, buffer growth, and Atomics with concurrency tests that check the permitted outcomes. Review observable weak-reference and finalization behavior under the standard's constraints.
+- [ ] Audit ECMA-402 separately for locale negotiation, option access and evaluation order, rounding, formatting parts, calendar and time-zone behavior, and permitted data-dependent results.
 
-| Check | Evidence |
-| --- | --- |
-| Built-ins, Intl and Annex B built-ins | All 39,558 applicable variants passed, with no harness blocks. The other 14,637 cases cover 14,598 post-edition variants, 21 optional sloppy `caller` variants, and 18 browser `document.all` variants. The linked calendar and collation reruns cover the subsequent changes and reproduce the gate's outcomes for each affected case. [Runtime gate](artifacts/test262-phase4-revised-acceptance/summary.json) |
-| Binary data and shared memory | 5,598 passed and 128 were outside the profile. This run includes resizable buffers, DataView, typed arrays, Uint8Array encoding, and the focused Function source changes. [Binary data and Atomics](artifacts/test262-phase4-shared-block/summary.json) |
-| RegExp Unicode sets | All 304 variants passed after fixing case folding for strings inside `v` character classes. [Unicode-set rerun](artifacts/test262-phase4-v-sets/summary.json) |
-| Date and DateTimeFormat | 1,536 passed and 164 were outside the profile after the calendar changes. Repository tests cover historic and future dates, local era transitions, Adar and Adar II, leap-month labels, and the Date range limits. [Calendar rerun](artifacts/test262-phase4-calendar-edges/summary.json) |
-| Intl collation and String | All 194 variants passed after the numeric collation fix, including the core `String.prototype.localeCompare` group. A repository regression covers supplementary decimal digits and case ordering when numeric runs compare equal. [Intl collation rerun](artifacts/test262-phase4-collation/summary.json) · [Core localeCompare rerun](artifacts/test262-phase4-localecompare/summary.json) |
-| Full syntax | 83,938 passed and 18,640 were outside the profile. [Syntax gate](artifacts/test262-phase4-syntax-gate/summary.json) |
-| Repository tests | 3,090 interpreter and 159 compiler tests passed. |
+The evaluation-order audit fixed parent constructor lookup in super(), attribute collection and validation in dynamic import, the compilation policy check in dynamic function constructors, and endpoint conversion in both DateTimeFormat range methods. The numeric audit fixed Number exponentiation with a NaN exponent. The realm audit fixed borrowed array, primitive, generator and Error prototype methods, per-realm Math and Reflect objects, and the owning realms of Proxy and eval. A cross-agent regression exercises atomic updates to overlapping views during shared buffer growth. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md)
 
-A direct audit confirmed all 42 global constructor properties from ECMA-262 §19.3, the other specified global properties, and the constructor and function properties of `Intl`. It checked namespace methods, constants, and tags on `Math`, `JSON`, `Atomics`, `Reflect`, and `Intl`, including their types and descriptor flags. [Global object](https://tc39.es/ecma262/2026/multipage/global-object.html) · [Intl object](https://tc39.es/ecma402/2026/#intl-object)
+The generator and Error audit passed 2,307 Test262 variants. The host-hook audit passed 637 variants for import.meta, weak references, finalization and Atomics waiting and notification. The audit records the host choices and the remaining work on cross-realm jobs and module loading. [Generator and Error report](artifacts/test262-conformance-generator-realms/summary.json) · [Host-hook report](artifacts/test262-conformance-host-hooks/summary.json)
 
-DateTimeFormat uses Gregorian-derived year arithmetic for Buddhist and ROC dates, calendar arithmetic for Hebrew and the Islamic tabular variants, and CLDR era boundaries for Japanese dates. Chinese and Dangi have an astronomical approximation outside the .NET tables, and the Persian calendar uses a 33-year cycle from the nearest supported boundary. Named zones use the embedded IANA rules. Extreme calendar dates outside modern reference data are approximate. [ECMA-402 calendar conversion](https://tc39.es/ecma402/2026/#sec-tolocaltime)
+Finalization jobs now stop processing a registry when its callback throws and drain other ready jobs before the host reports the error. A later checkpoint can process the registry's remaining cells. The regression checks the original error identity, another registry's cleanup, and a Promise reaction queued by the failing callback. The updated worker passed all 603 WeakRef, FinalizationRegistry, WeakMap and WeakSet Test262 variants. [Host operation and regression evidence](Mellow.EcmaScript.Test262/conformance.md#standalone-host-profile) · [Focused Test262](artifacts/test262-conformance-finalization/summary.json)
 
-The Phase 4 exit gate passed. The full runtime run includes 3,790 RegExp and RegExp string iterator variants, the binary-data and Atomics families, and all applicable ECMA-402 groups. Phase 5 owns the full-language runtime gate and CI integration.
+Promise reaction and thenable jobs now select the handler's realm when queued. The regression verifies the error realm when a handler is revoked before or after queueing. Capability executors, thenable resolving functions and finally handlers also expose the prototype for their creating realm. The focused Promise and async run passed 3,845 variants, and both independent engines agreed with the new realm regressions. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md) · [Promise and async report](artifacts/test262-conformance-promise-jobs/summary.json)
 
-## Phase 5 — Release and verification
+Async generator results now finish their synchronous Promise resolution step before processing reentrant requests made by a `then` getter. The regression covers reentrant `next`, `throw` and `return` during yield and completion, and verifies immediate settlement once the generator queue is empty. All 1,944 focused Test262 variants passed. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md#realm-ownership) · [Async generator Test262](artifacts/test262-conformance-async-generator-queue/summary.json)
 
-- Expose and document standards-mode Script and Module execution alongside the compatibility API. Verify migration and embedding behavior for current callers.
-- Add the full pinned Test262 run to CI, including async, cross-realm, and agent coverage. Close required host and phase gaps, and document any remaining scope exclusions with their rationale.
-- Require the full applicable runtime suite, the Phase 1 syntax gate, and the repository tests for the release.
+Async generator requests now resolve or reject in the realm of the method that created the request's Promise. The cross-realm regression checks errors from a revoked result `then` and a revoked rejection handler. The published algorithms give both errors the Promise's realm. The tested V8 and SpiderMonkey builds produce errors in the generator's realm for these cases. The updated worker passed 3,845 Promise and async Test262 variants and classified the other 178 selected variants as post-edition. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md#realm-ownership) · [Promise and async rerun](artifacts/test262-conformance-async-generator-realm/summary.json)
 
-## Reproduce the checks
+The runtime now tracks the active script or module separately from the realm. Indirect eval and Function use it for dynamic import resolution, including after async resumptions. Promise jobs restore the source that was active when the job was queued. The regression distinguishes module and script referrers, including a Promise registered by one script and settled by another. Test262 passed 6,226 variants across eval, functions, Promises, generators and modules, with 939 exclusions. [Source and job evidence](Mellow.EcmaScript.Test262/conformance.md#promise-jobs) · [Focused Test262](artifacts/test262-conformance-active-source/summary.json)
 
-Use the pinned checkout and Python dependencies described in the [runner setup](Mellow.EcmaScript.Test262/README.md#reproduce). Generated reports live under the ignored `artifacts/` directory. Choose a fresh report directory for each measurement so earlier evidence remains available.
+Static and dynamic imports now reuse successful module records for the same referrer, specifier and attribute set. The regressions cover reversed attribute order, distinct attribute values, a distinct script record with the same name, and retry after a failed load. The focused Test262 run passed 1,760 variants and recorded 745 exclusions. [Host operation and evidence](Mellow.EcmaScript.Test262/conformance.md#standalone-host-profile) · [Module Test262](artifacts/test262-conformance-module-requests/summary.json)
+
+Dynamic import now settles its Promise in the Promise's own realm. The cross-realm regression uses a namespace with a revoked `then` export to verify the error realm. The focused module rerun passed all 1,760 in-scope variants. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md#promise-jobs) · [Module rerun](artifacts/test262-conformance-import-realm/summary.json)
+
+Proxy ownKeys now rejects an invalid element type before reading a later getter. Duplicate detection still follows collection of the complete list. The regression matches V8 and SpiderMonkey, and all 913 Proxy and Reflect Test262 variants in the focused run passed. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md#proxy-operations) · [Proxy and Reflect Test262](artifacts/test262-conformance-proxy-keys/summary.json)
+
+Own-key enumeration now reads the shared property stores on collection, weak-reference and binary-data objects. Object and Reflect enumeration, JSON serialization and property copying see those keys, and a Proxy trap cannot hide a non-configurable key from those targets. The regression agrees with V8 and SpiderMonkey. The focused run passed 11,548 variants with 84 exclusions. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md#proxy-operations) · [Built-in Test262](artifacts/test262-conformance-builtin-keys/summary.json)
+
+Iterator helpers now mark unstarted helpers complete before calling the underlying iterator's return method. Borrowed methods also run the helper body in its creating realm, which determines yielded results and errors raised while the body runs. The focused Iterator run passed 852 variants. The audit records reference-engine differences for reentry and cross-realm results. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md#iterator-helpers) · [Iterator Test262](artifacts/test262-conformance-iterator-helpers/summary.json)
+
+DataView and TypedArray now retain wide JavaScript indices through coercion, alignment and detached-buffer checks. The regression verifies exception precedence when the index exceeds .NET's integer range and when it exceeds JavaScript's allowed range. All 126 additional probes agreed with V8 and SpiderMonkey across attached, detached and resized buffers. The focused binary-data run passed 5,994 Test262 variants with 100 post-edition exclusions. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md#numbers-and-shared-memory) · [Binary-data Test262](artifacts/test262-conformance-buffer-wide-indices/summary.json)
+
+The SpiderMonkey staging review fixed seven deviations, and V8 and SpiderMonkey agree with each fix:
+
+- **Error constructors** now read `newTarget.prototype` before converting the message.
+- **For-in initializers:** the Annex B `for (var x = function () {} in o)` form now names the function after `x`.
+- **Block functions named `arguments`** now replace the arguments binding, as FunctionDeclarationInstantiation step 32 requires.
+- **Function-level `"use strict"`** now applies the strict early errors that the parser checked only for strict scripts and class bodies: function declarations as if or labelled bodies, duplicate block functions, for-in initializers, and duplicate parameters or restricted names in nested functions.
+- **Catchable stack exhaustion:** a `try` statement could not catch it, because the .NET catch block ran at the exhausted depth. The handler and for-of iterator closing now run after the .NET handler.
+- **Var-name collection and the RegExp matcher** now report stack exhaustion as a RangeError instead of a .NET exception.
+- **Oversized replacement results** throw a RangeError instead of escaping as a .NET exception.
+
+Twenty new regression cases cover these fixes. [Language requirement evidence](Mellow.EcmaScript.Test262/conformance.md#language-semantics-and-early-errors)
+
+Open follow-ups from this review:
+
+- **Recursion depth:** the standards runtime reaches about 290 ordinary frames on a 1 MB stack, compared with 10,457 in V8 and 5,915 in SpiderMonkey.
+- **Catch blocks that call script:** about 20 other .NET catch blocks still run script code at the exhausted depth, including iterator helpers, Promise rejection and Array.from.
+- **String length checks:** concatenation, join and padding do not apply the string length limit yet.
+
+Array-like lengths, splice delete counts, and custom comparator results now use the standard numeric conversion. The regression verifies Date overrides and propagation of a throwing length conversion. V8 and SpiderMonkey agree. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md#numbers-and-shared-memory)
+
+The Intl audit corrected string overflow and signed underflow without losing exact finite precision. It also corrected exponent grammar and plural range comparison of rounded, unsigned digits. The audit records where available reference engines disagree with the published 2026 algorithms. [Intl requirement evidence](Mellow.EcmaScript.Test262/conformance.md#internationalization)
+
+### 4. Add evidence for uncovered behavior
+
+- [ ] Add a regression for each confirmed deviation. Generate boundary cases for Unicode folding, numeric conversions, and observable evaluation order.
+- [ ] Compare deterministic cases with two independent engines during development. Minimize differences and resolve them against the specification. Verify host- and data-dependent behavior against the applicable constraints.
+
+### 5. Verify on the release commit
+
+- [ ] Close all required deviations, attach verification evidence to every applicable normative requirement, and account for every exclusion.
+- [ ] Run both full pinned Test262 gates, the Release solution tests, and the targeted regressions on the supported .NET 10 platforms. The existing hosted workflow runs on Windows. Record hosted results for the exact release commit.
+- [ ] Publish the target editions, supported host profile, pinned revisions and data versions, and verification results with the release.
+
+The evaluation-order checkpoint passed 83,975 syntax variants. Its runtime run passed 83,879 variants with three timeouts on exhaustive RegExp literal cases. The generator checkpoint passed 83,981 syntax variants. Its runtime run passed 83,884 variants and exposed four Array intrinsic alias failures. The current worker preserves the original per-realm Array methods for arguments objects and typed arrays. All four failures passed in a targeted rerun that passed 460 variants overall. [Evaluation-order runtime](artifacts/test262-conformance-order-runtime/summary.json) · [Generator runtime](artifacts/test262-conformance-generator-candidate-runtime/summary.json) · [Alias rerun](artifacts/test262-conformance-array-aliases/summary.json)
+
+Standards-mode RegExp still validates flags and syntax at construction. It now prepares its execution engine on first use so source-only cases avoid matching setup. Both the control and the deferred-setup runs passed all four exhaustive RegExp literal variants using the original timeout. The earlier Promise and RegExp checkpoint classified all 102,578 pinned variants in both full gates. Syntax passed 84,007 with 18,571 exclusions. Runtime passed 83,914 with 18,664 exclusions. Reports record the worker and runtime assembly hashes. [Focused control](artifacts/test262-conformance-regexp-timeout-control/summary.json) · [Deferred-setup run](artifacts/test262-conformance-regexp-timeout-optimized/summary.json) · [Full runtime](artifacts/test262-conformance-promise-candidate-runtime/summary.json) · [Full syntax](artifacts/test262-conformance-promise-candidate-syntax/summary.json)
+
+The newer Intl checkpoint passed 2,472 Test262 variants covering ECMA-402 and the Number and BigInt locale-formatting methods. The run classified the other 4,220 selected variants as post-edition. The full syntax gate on the subsequent source-tracking checkpoint passed 84,007 variants with 18,571 exclusions. The full runtime gate on the module request caching checkpoint classified all 102,578 variants. It passed 83,914 with 18,664 exclusions and no failures. [ECMA-402 report](artifacts/test262-conformance-intl-numeric/summary.json) · [Source-tracking syntax](artifacts/test262-conformance-active-source-syntax/summary.json) · [Module request runtime](artifacts/test262-conformance-module-requests-runtime/summary.json)
+
+After the staging review, both full gates classified all 102,578 variants with no failures. Runtime passed 86,344 with 16,234 exclusions. Syntax passed 86,475 with 16,103 exclusions. The first runtime run failed one case. `annexB/language/function-code/block-decl-func-skip-arguments.js` asserts the pre-2026 text for block functions named `arguments`, which contradicts the 17th edition and a staging test. It is now excluded as `scope-superseded`. A rerun of both cases confirmed the exclusion. The full runtime report predates it and still shows the one failure. [Staging runtime](artifacts/test262-conformance-sm-staging-runtime/summary.json) · [Staging syntax](artifacts/test262-conformance-sm-staging-syntax/summary.json)
+
+The latest Release checks passed all 3,322 repository tests on .NET 10, with 3,163 ECMAScript tests and 159 compiler tests. The compiler project and tests were rebuilt with output and intermediate files under `artifacts/` because the local sandbox denied writes to the default compiler test directories. The ECMAScript expression test helper now uses the host entry point, which clears script call frames after exceptions and prevents order-dependent stack trace failures in the test suite. The finalization regression now roots its targets until the checkpoint where it explicitly triggers collection.
+
+## Reproduce verification
+
+Use the [runner setup](Mellow.EcmaScript.Test262/README.md#reproduce) for the pinned checkout and Python dependencies. If Git reports dubious ownership of `artifacts/test262`, set `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=safe.directory` and `GIT_CONFIG_VALUE_0` to the checkout path for the session rather than changing the global configuration. The commands below mirror the release gates. Use a fresh report directory for each run. For focused diagnostics, add `--select`, for example `--select '^test/built-ins/RegExp/'`.
 
 ```powershell
-dotnet test Mellow.Compilers.Tests
-dotnet test Mellow.EcmaScript.Tests
+dotnet test Mellow.Compilers.sln -c Release
 dotnet build Mellow.EcmaScript.Test262 -c Release
-$worker = 'Mellow.EcmaScript.Test262/bin/Release/net9.0/Mellow.EcmaScript.Test262.dll'
-python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-handover-runtime --jobs 12 --timeout 5 --sample-per-group 4
-python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-handover-syntax --constructor-syntax --jobs 12 --timeout 70
+$worker = 'Mellow.EcmaScript.Test262/bin/Release/net10.0/Mellow.EcmaScript.Test262.dll'
+python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-conformance-syntax --jobs 4 --timeout 90 --constructor-syntax
+python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-conformance-runtime --jobs 4 --timeout 250 --standards-runtime
 ```
 
-For Phase 2 execution checks, run the standards evaluator with `--standards-runtime` and use `--select` for the affected groups. The runner checks both the expected error type and the phase. The sample below is diagnostic. Omit the sample limit for a complete run of the selected groups.
+## Keep this handover current
 
-```powershell
-python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-phase2-runtime --standards-runtime --select '^test/(language/(global-code|block-scope|identifier-resolution|function-code|arguments-object|eval-code|statements/(let|const|variable|function)|types)|built-ins/(Object|Reflect|Array|Proxy|Function)/)' --sample-per-group 3 --jobs 4
-```
-
-The Phase 4 runtime gate covers the standard-library groups, Annex B built-ins, and ECMA-402. Its timeout accommodates the exhaustive RegExp escape and Unicode cases.
-
-```powershell
-python Mellow.EcmaScript.Test262/run.py --suite artifacts/test262 --worker $worker --output artifacts/test262-phase4-runtime --standards-runtime --select '^test/(built-ins|annexB/built-ins|intl402)/' --jobs 12 --timeout 250
-```
+Update this file in the same change as each conformance milestone. Check off an item after verification and link the relevant clauses, regression tests, and reports or CI run. Record new deviations, changed exclusions, and blocked checks with their current evidence and next action. Keep the baseline for comparison and add newer results alongside it until they become the release baseline. Reports under `artifacts/` are local and ignored by Git, so link to hosted evidence when available.

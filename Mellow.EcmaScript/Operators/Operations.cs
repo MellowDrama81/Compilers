@@ -1,4 +1,4 @@
-﻿using Mellow.EcmaScript.Builtins;
+using Mellow.EcmaScript.Builtins;
 using Mellow.EcmaScript.Values;
 using Mellow.EcmaScript.Syntax;
 using System.Numerics;
@@ -12,6 +12,15 @@ namespace Mellow.EcmaScript.Operators
 {
     public static class Operations
     {
+        /// <summary>The longest string the runtime creates; longer results throw a RangeError, as engines do.</summary>
+        internal const int MaxStringLength = int.MaxValue / sizeof(char);
+
+        /// <summary>Throws a RangeError if a string of <paramref name="length"/> code units would exceed <see cref="MaxStringLength"/>.</summary>
+        internal static void RequireStringLength(long length)
+        {
+            if (length > MaxStringLength) throw new ScriptException(new ErrorValue("RangeError", "Invalid string length"));
+        }
+
         public static IValue Negative(IValue value)
         {
             value = ToNumeric(value);
@@ -169,6 +178,7 @@ namespace Mellow.EcmaScript.Operators
             }
 
             double @base = baseValue.AsDouble(), power = exponent.AsDouble();
+            if (Realm.Current.IsStandards) return new NumberValue(StandardsMath.Power(@base, power));
             return new NumberValue(double.IsInfinity(power) && Math.Abs(@base) == 1 ? double.NaN : Math.Pow(@base, power));
         }
 

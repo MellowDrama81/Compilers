@@ -132,11 +132,13 @@ namespace Mellow.EcmaScript.Values
             if (trap is null) return Reflection.OwnKeys(current, includeHidden);
             IValue collection = trap.Call(trapHandler, [current]);
             if (!PropertyAccess.IsObject(collection)) throw InvalidTrap("ownKeys", "must return an object");
-            IValue[] result = Arguments.FromArrayLike(collection);
+            bool standards = Realm.Current.IsStandards;
+            IValue[] result = Arguments.FromArrayLike(collection, standards ? RequirePropertyKey : null);
             HashSet<IValue> keys = [];
             foreach (IValue key in result)
             {
-                if (key is not (StringValue or SymbolValue)) throw InvalidTrap("ownKeys", "returned a key that is not a string or symbol");
+                if (!standards && key is not (StringValue or SymbolValue))
+                    throw InvalidTrap("ownKeys", "returned a key that is not a string or symbol");
                 if (!keys.Add(key)) throw InvalidTrap("ownKeys", "returned duplicate keys");
             }
             bool extensible = ObjectOperations.IsExtensible(current);
@@ -148,6 +150,13 @@ namespace Mellow.EcmaScript.Values
             if (!extensible && targets.Length != result.Length)
                 throw InvalidTrap("ownKeys", "returned extra keys for a non-extensible target");
             return result;
+
+            static IValue RequirePropertyKey(IValue element) => element switch
+            {
+                StringValue or SymbolValue => element,
+                CharacterValue character => new StringValue(character.Value.ToString()),
+                _ => throw InvalidTrap("ownKeys", "returned a key that is not a string or symbol"),
+            };
         }
 
         /// <summary>The own enumerable properties, as <c>Object.entries</c> and spread see them: each key read through <c>get</c>.</summary>
@@ -319,16 +328,6 @@ namespace Mellow.EcmaScript.Values
         public static IEnumerable<IValue> OwnKeys(IValue value, bool includeHidden) => value switch
         {
             ObjectValue obj => includeHidden ? obj.AllOwnKeys.Select(key => key.Key).ToArray() : obj.OwnKeys.Where(key => key is not SymbolValue).ToArray(),
-            FunctionValue function => OwnKeys(function.OwnPropertyStore, includeHidden),
-            Builtins.BoundFunction { OwnPropertyStore: { } store } => OwnKeys(store, includeHidden),
-            GeneratorValue { OwnPropertyStore: { } store } => OwnKeys(store, includeHidden),
-            AsyncGeneratorValue { OwnPropertyStore: { } store } => OwnKeys(store, includeHidden),
-            PromiseValue { OwnPropertyStore: { } store } => OwnKeys(store, includeHidden),
-            IteratorValue { OwnPropertyStore: { } store } => OwnKeys(store, includeHidden),
-            NativeFunction function when Realm.Current.IsStandards => OwnKeys(Realm.Current.NativeProperties(function), includeHidden),
-            NamespaceValue ns when Realm.Current.IsStandards => OwnKeys(Realm.Current.NamespaceProperties(ns), includeHidden),
-            DateValue date when Realm.Current.IsStandards => OwnKeys(date.OwnPropertyStore, includeHidden),
-            RegexValue regex when Realm.Current.IsStandards => OwnKeys(regex.OwnPropertyStore, includeHidden),
             ProxyValue proxy => proxy.OwnKeys(includeHidden),
             ListValue { IsExotic: true } list => list.ArrayOwnKeys(includeHidden).ToArray(),
             Builtins.TypedArrayValue { IsExotic: true } typed => typed.OwnKeys(includeHidden).ToArray(),
@@ -336,8 +335,10 @@ namespace Mellow.EcmaScript.Values
                 .Concat(includeHidden ? new IValue[] { new StringValue("length") } : Array.Empty<IValue>()).ToArray(),
             ModuleNamespaceValue { IsStandard: true } module when includeHidden => module.Keys.Append(SymbolValue.ToStringTag),
             ModuleNamespaceValue module => module.Keys,
-            ErrorValue { IsStandard: true } error => OwnKeys(error.OwnPropertyStore, includeHidden),
-            ErrorValue error => error.OwnProperties.Select(property => property.Key).ToArray(),
+            ErrorValue { IsStandard: false } error => error.OwnProperties.Select(property => property.Key).ToArray(),
+            _ when (Realm.Current.IsStandards || value is FunctionValue or Builtins.BoundFunction or GeneratorValue
+                or AsyncGeneratorValue or PromiseValue or IteratorValue or ErrorValue { IsStandard: true })
+                && ObjectOperations.Store(value) is { } store => OwnKeys(store, includeHidden),
             _ => Array.Empty<IValue>(),
         };
     }

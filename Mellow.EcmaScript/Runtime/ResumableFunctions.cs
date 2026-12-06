@@ -30,8 +30,8 @@ public sealed partial class EcmaScriptRuntime
 
             ObjectValue generator = flavor == FunctionFlavor.AsyncGenerator
                 ? new ObjectValue(realm.AsyncIteratorPrototype) : new ObjectValue(realm.IteratorPrototype);
-            if (flavor == FunctionFlavor.Generator) GeneratorValue.InitializePrototype(generator);
-            else AsyncGeneratorValue.InitializePrototype(generator);
+            if (flavor == FunctionFlavor.Generator) GeneratorValue.InitializePrototype(generator, realm);
+            else AsyncGeneratorValue.InitializePrototype(generator, realm);
             generator.DefineDataProperty(new StringValue("constructor"), prototype, false, false, true);
             generatorPrototypes.Add(flavor, generator);
             prototype.DefineDataProperty(new StringValue("prototype"), generator, false, false, true);
@@ -52,12 +52,12 @@ public sealed partial class EcmaScriptRuntime
         Slot<IValue> result = new(UndefinedValue.Instance);
         IEnumerable<Suspension> steps = ExecuteResumableBody(body, expression,
             frame with { AsyncGenerator = flavor == FunctionFlavor.AsyncGenerator }, result);
-        if (flavor == FunctionFlavor.Async) return AsyncFunction.Start(steps, result, realm);
+        if (flavor == FunctionFlavor.Async) return AsyncFunction.Start(steps, result, realm, frame.Origin);
         IValue prototype = function[new StringValue("prototype")];
         if (!PropertyAccess.IsObject(prototype)) prototype = GeneratorPrototype(flavor);
         return flavor == FunctionFlavor.Generator
-            ? new GeneratorValue(steps, result, realm, prototype)
-            : new AsyncGeneratorValue(steps, result, realm, prototype);
+            ? new GeneratorValue(steps, result, realm, prototype, frame.Origin)
+            : new AsyncGeneratorValue(steps, result, realm, prototype, frame.Origin);
     }
 
     private IEnumerable<Suspension> ExecuteResumableBody(object[] statements, IExpressionSyntax? expression,
@@ -308,7 +308,8 @@ public sealed partial class EcmaScriptRuntime
         if (loop.Initializer is not null)
         {
             Slot<IValue> value = new(UndefinedValue.Instance);
-            foreach (Suspension step in EvaluateResumable(loop.Initializer, frame, value)) yield return step;
+            foreach (Suspension step in EvaluateResumable(loop.Initializer, frame, value,
+                (binding!.Binding.Pattern as IdentifierSyntax)?.Token.Value)) yield return step;
             foreach (Suspension step in BindResumable(binding!.Binding.Pattern, value.Value, frame, null)) yield return step;
         }
 
@@ -495,10 +496,14 @@ public sealed partial class EcmaScriptRuntime
                 Slot<IValue> options = new(UndefinedValue.Instance);
                 if (import.Options is not null)
                     foreach (Suspension step in EvaluateResumable(import.Options, frame, options)) yield return step;
-                result.Value = ImportModule(operand.Value, options.Value, frame);
+                result.Value = ImportModule(operand.Value, options.Value);
                 break;
             case AssignmentSyntax assignment:
                 foreach (Suspension step in AssignResumable(assignment, frame, result)) yield return step;
+                break;
+            case PrivateInSyntax brand:
+                foreach (Suspension step in EvaluateResumable(brand.Target, frame, operand)) yield return step;
+                result.Value = CheckPrivateBrand(brand, operand.Value, frame);
                 break;
             case BinarySyntax binary:
                 foreach (Suspension step in EvaluateResumable(binary.Left, frame, operand)) yield return step;
@@ -540,9 +545,11 @@ public sealed partial class EcmaScriptRuntime
                 result.Value = CallOperations.Construct(callable, constructorArgs, callable);
                 break;
             case SuperInvocationSyntax super:
+                ClassConstruction construction = frame.Construction!;
+                IValue superConstructor = construction.SuperConstructor;
                 List<IValue> args = [];
                 foreach (Suspension step in ReadResumableArguments(super.Arguments, frame, args)) yield return step;
-                result.Value = frame.Construction!.Super(args);
+                result.Value = construction.Super(superConstructor, args);
                 break;
             case ArraySyntax array:
                 List<IValue> elements = [];
@@ -689,12 +696,11 @@ public sealed partial class EcmaScriptRuntime
                 break;
             case SuperPropertySyntax super:
                 IValue receiver = frame.GetThis();
-                IValue parent = PropertyAccess.PrototypeOf(frame.HomeObject!);
                 Slot<IValue> superKey = new(UndefinedValue.Instance);
                 if (super.Key is not null)
                     foreach (Suspension step in EvaluateResumable(super.Key, frame, superKey)) yield return step;
                 else superKey.Value = MemberKey(super.Name, null, frame);
-                result.Value = Reference.Property(parent, superKey.Value, strict: true, receiver);
+                result.Value = Reference.SuperProperty(PropertyAccess.PrototypeOf(frame.HomeObject!), superKey.Value, receiver, frame.Strict);
                 break;
             case InvocationSyntax invocation:
                 foreach (Suspension step in EvaluateResumableReference(invocation.Callee, frame, result)) yield return step;
@@ -755,7 +761,8 @@ public sealed partial class EcmaScriptRuntime
             if (property.Method is { } method) DefineObjectMethod(target, key.Value, method, frame);
             else
             {
-                foreach (Suspension step in EvaluateResumable(property.Value!, frame, value, NameForKey(key.Value))) yield return step;
+                string? name = IsPrototypeSetter(property, key.Value) ? null : NameForKey(key.Value);
+                foreach (Suspension step in EvaluateResumable(property.Value!, frame, value, name)) yield return step;
                 DefineObjectProperty(target, key.Value, property, value.Value);
             }
         }
@@ -781,7 +788,7 @@ public sealed partial class EcmaScriptRuntime
             result.Value = previous;
             yield break;
         }
-        foreach (Suspension step in EvaluateResumable(assignment.Right, frame, result, operation == "=" ? target.Name : null))
+        foreach (Suspension step in EvaluateResumable(assignment.Right, frame, result, AssignmentName(assignment)))
             yield return step;
         if (previous is not null) result.Value = ApplyBinary(operation[..^1], previous, result.Value);
         target.Set(result.Value);

@@ -49,7 +49,7 @@ namespace Mellow.EcmaScript.Values
             }
         }
 
-        internal static void InitializePrototype(ObjectValue prototype, string name, IFunction constructor)
+        internal static void InitializePrototype(ObjectValue prototype, string name, IFunction constructor, Realm realm)
         {
             prototype.DefineOwn(new StringValue("constructor"), constructor, enumerable: false);
             prototype.DefineOwn(new StringValue("name"), new StringValue(name), enumerable: false);
@@ -64,7 +64,7 @@ namespace Mellow.EcmaScript.Values
                     string errorName = ErrorText("name", "Error");
                     string message = ErrorText("message", "");
                     return new StringValue(errorName.Length == 0 ? message : message.Length == 0 ? errorName : $"{errorName}: {message}");
-                }), enumerable: false);
+                }).InRealm(realm), enumerable: false);
         }
 
         /// <summary>The calls in progress when it was created, for <see cref="Stack"/>.</summary>

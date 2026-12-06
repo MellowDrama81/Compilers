@@ -28,7 +28,7 @@ internal sealed partial class StandardsIntl
         {
             PluralRulesValue rules = RequireRules(receiver);
             IntlMathematicalValue value = IntlMathematicalValue.From(Arguments.Get(args, 0));
-            return new StringValue(rules.Select(value).Category);
+            return new StringValue(rules.Select(value));
         });
         Method(prototype, "selectRange", 2, (receiver, args) =>
         {
@@ -39,9 +39,9 @@ internal sealed partial class StandardsIntl
             IntlMathematicalValue end = IntlMathematicalValue.From(args[1]);
             if (start.Kind == IntlMathematicalValue.ValueKind.NaN || end.Kind == IntlMathematicalValue.ValueKind.NaN)
                 throw RangeError("A plural range cannot contain NaN");
-            (string first, IntlMathematicalValue firstRounded, int firstExponent) = rules.Select(start);
-            (string last, IntlMathematicalValue lastRounded, int lastExponent) = rules.Select(end);
-            if (firstRounded == lastRounded && firstExponent == lastExponent) return new StringValue(first);
+            string first = rules.Select(start);
+            string last = rules.Select(end);
+            if (rules.SameFormattedValue(start, end)) return new StringValue(first);
             Dictionary<string, string>? table = FindLocaleData(Data.PluralRanges, rules.Locale);
             return new StringValue(table?.GetValueOrDefault("pluralRange-start-" + first + "-end-" + last) ?? "other");
         });
@@ -178,10 +178,17 @@ internal sealed partial class StandardsIntl
         internal Digits Digits { get; } = digits;
         internal IEnumerable<string> Categories => Rules(Locale, Type == "ordinal").Select(rule => rule.Category).Append("other");
 
-        internal (string Category, IntlMathematicalValue Rounded, int Exponent) Select(IntlMathematicalValue value)
+        internal string Select(IntlMathematicalValue value)
         {
             (IntlMathematicalValue rounded, int exponent) = ScaleNotation(value, Notation, Digits, Locale.Split('-')[0]);
-            return (PluralCategory(Locale, Type == "ordinal", rounded, exponent), rounded, exponent);
+            return PluralCategory(Locale, Type == "ordinal", rounded, exponent);
+        }
+
+        internal bool SameFormattedValue(IntlMathematicalValue first, IntlMathematicalValue last)
+        {
+            if (!first.IsFinite || !last.IsFinite) return first == last;
+            // FormatNumericToString compares the unsigned formatted digits, including visible fraction digits.
+            return Digits.Round(first).Parts() == Digits.Round(last).Parts();
         }
     }
 }

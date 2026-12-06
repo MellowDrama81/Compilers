@@ -29,7 +29,7 @@ internal abstract class LabelledSyntax(Token label, object statement) : IControl
     public object Statement { get; } = statement;
 }
 
-internal sealed class LabelledSyntax<TStatement> : LabelledSyntax where TStatement : class
+internal sealed class LabelledSyntax<TStatement> : LabelledSyntax, IStrictValidatedSyntax where TStatement : class
 {
     [Nonterminal]
     public LabelledSyntax([Terminal("identifier")] Token label, [Terminal(":")] Token colon,
@@ -39,9 +39,11 @@ internal sealed class LabelledSyntax<TStatement> : LabelledSyntax where TStateme
         EmbeddedStatement.Require(statement, allowFunction: (label.Flags & TokenFlags.StrictContext) == 0,
             allowLabelledFunction: true);
     }
+
+    public void ValidateStrict() => EmbeddedStatement.Require(Statement, allowLabelledFunction: true);
 }
 
-internal sealed class SwitchSyntax<TStatement> : IBreakTargetSyntax where TStatement : class
+internal sealed class SwitchSyntax<TStatement> : IBreakTargetSyntax, IStrictValidatedSyntax where TStatement : class
 {
     [Nonterminal]
     public SwitchSyntax([Terminal("switch")] Token keyword, [Terminal("(")] Token open,
@@ -58,8 +60,18 @@ internal sealed class SwitchSyntax<TStatement> : IBreakTargetSyntax where TState
                 throw new EarlySyntaxError("Duplicate default clause", clause.Keyword.Start, clause.Keyword.End);
             hasDefault = true;
         }
+        parsedStrict = (keyword.Flags & TokenFlags.StrictContext) != 0;
         DeclarationValidation.Validate(Clauses.SelectMany(clause => clause.Statements.ToArray()),
-            functionsAreLexical: true, allowDuplicateFunctions: (keyword.Flags & TokenFlags.StrictContext) == 0);
+            functionsAreLexical: true, allowDuplicateFunctions: !parsedStrict);
+    }
+
+    private readonly bool parsedStrict;
+
+    public void ValidateStrict()
+    {
+        if (!parsedStrict)
+            DeclarationValidation.Validate(Clauses.SelectMany(clause => clause.Statements.ToArray()),
+                functionsAreLexical: true, allowDuplicateFunctions: false);
     }
 
     public IExpressionSyntax Value { get; }

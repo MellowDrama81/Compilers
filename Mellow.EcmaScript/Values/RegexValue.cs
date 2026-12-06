@@ -9,22 +9,47 @@ using System.Text.RegularExpressions;
 namespace Mellow.EcmaScript.Values
 {
     /// <summary>
-    /// A regular expression, from a <c>/pattern/flags</c> literal or <c>RegExp(pattern, flags)</c>. Matching uses .NET's
-    /// engine, adapted to behave like JavaScript where they differ (group numbering, <c>lastIndex</c>, replacement
-    /// strings and <c>split</c>).
+    /// A regular expression, from a <c>/pattern/flags</c> literal or <c>RegExp(pattern, flags)</c>. Standards patterns with
+    /// Unicode or case-insensitive backreferences use the ECMAScript matcher. Other patterns use the .NET engine with
+    /// ECMAScript pattern translation in standards mode.
     /// </summary>
     public class RegexValue : IValue
     {
         /// <summary>How long one match may run before it's abandoned, so a runaway pattern can't hang the host.</summary>
         public static TimeSpan MatchTimeout { get; } = TimeSpan.FromSeconds(2);
 
-        private sealed record Compiled(Regex Regex, string?[] GroupNames, Func<string, bool>? WholeInputMatcher = null);
+        private sealed record Compiled(Regex Regex, string?[] GroupNames, Func<string, bool>? WholeInputMatcher = null,
+            RegExpMatcher? Matcher = null);
         private static readonly Regex wholeInput = new(@"\A[\s\S]*\z", RegexOptions.CultureInvariant, MatchTimeout);
 
-        // Patterns are compiled once per (source, flags), since a literal in a loop is evaluated many times.
-        private static readonly ConcurrentDictionary<(string Source, string Flags, bool Standards), Compiled> cache = new();
+        internal readonly record struct CaptureResult(bool Success, string Value, int Index, int Length);
 
-        private Compiled compiled;
+        internal sealed class MatchResult(string? input, Match? platform, RegExpMatcher.Range?[]? ranges)
+        {
+            internal MatchResult(Match match) : this(null, match, null) { }
+            internal MatchResult(string input, RegExpMatcher.Range?[] ranges) : this(input, null, ranges) { }
+
+            internal int Index => platform?.Index ?? ranges![0]!.Value.Index;
+            internal int Length => platform?.Length ?? ranges![0]!.Value.Length;
+            internal string Value => platform?.Value ?? input!.Substring(Index, Length);
+
+            internal CaptureResult Capture(int index, bool standards)
+            {
+                if (platform is not null)
+                {
+                    Group group = !standards || index == 0 ? platform.Groups[index] : platform.Groups[RegExpTranslation.GroupKey(index)];
+                    return new CaptureResult(group.Success, group.Value, group.Index, group.Length);
+                }
+                return ranges![index] is { } range
+                    ? new CaptureResult(true, input!.Substring(range.Index, range.Length), range.Index, range.Length)
+                    : new CaptureResult(false, "", 0, 0);
+            }
+        }
+
+        // Repeated literals share validation and execution state. Standards-mode property reads only need validation.
+        private static readonly ConcurrentDictionary<(string Source, string Flags, bool Standards), Lazy<Compiled>> cache = new();
+
+        private Lazy<Compiled> compiled;
         internal Realm? OwnerRealm { get; }
         internal bool LegacyFeatures { get; private set; }
         private static readonly StringValue lastIndexKey = new("lastIndex");
@@ -57,7 +82,7 @@ namespace Mellow.EcmaScript.Values
 
         internal void Recompile(string source, string flags)
         {
-            Compiled replacement = cache.GetOrAdd((source, flags, true), key => Compile(key.Source, key.Flags, key.Standards));
+            Lazy<Compiled> replacement = cache.GetOrAdd((source, flags, true), key => Compile(key.Source, key.Flags, key.Standards));
             Source = source;
             Flags = flags;
             compiled = replacement;
@@ -68,8 +93,8 @@ namespace Mellow.EcmaScript.Values
             get
             {
                 if (properties is null) return lastIndex;
-                double index = properties.Get(lastIndexKey, this).AsDouble();
-                return double.IsNaN(index) ? 0 : (int)Math.Clamp(Math.Truncate(index), 0, int.MaxValue);
+                double index = Operations.ToIntegerOrInfinity(properties.Get(lastIndexKey, this));
+                return (int)Math.Clamp(index, 0, int.MaxValue);
             }
             set
             {
@@ -90,11 +115,23 @@ namespace Mellow.EcmaScript.Values
             }
         }
 
-        internal Regex Regex => compiled.Regex;
+        private Compiled ExecutionPattern
+        {
+            get
+            {
+                try { return compiled.Value; }
+                catch (ArgumentException exception)
+                {
+                    throw new ScriptException(new ErrorValue("SyntaxError", exception.Message));
+                }
+            }
+        }
+
+        internal Regex Regex => ExecutionPattern.Regex;
 
         /// <summary>Group names by group number (index 0 is the whole match), or null for unnamed groups.</summary>
-        internal string?[] GroupNames => compiled.GroupNames;
-        internal int GroupCount => compiled.GroupNames.Length - 1;
+        internal string?[] GroupNames => ExecutionPattern.GroupNames;
+        internal int GroupCount => GroupNames.Length - 1;
 
         public IValue this[IValue key]
         {
@@ -135,7 +172,7 @@ namespace Mellow.EcmaScript.Values
         /// Finds the next match as JavaScript's <c>exec</c> does: from <see cref="LastIndex"/> for a global or sticky
         /// regex (updating it), otherwise from the start. A sticky regex only matches exactly at <see cref="LastIndex"/>.
         /// </summary>
-        internal Match? Exec(string input)
+        internal MatchResult? Exec(string input)
         {
             int last = properties is not null ? LastIndex : 0;
             bool usesLastIndex = Global || Sticky;
@@ -143,10 +180,20 @@ namespace Mellow.EcmaScript.Values
             if (properties is not null && (Flags.Contains('u') || Flags.Contains('v')) && start > 0 && start < input.Length &&
                 char.IsSurrogatePair(input[start - 1], input[start])) start--;
 
-            Match? match = compiled.WholeInputMatcher is { } fast
-                ? start == 0 && fast(input) ? wholeInput.Match(input) : null
-                : start <= input.Length ? Regex.Match(input, start) : null;
-            if (match is null || !match.Success || (Sticky && match.Index != start))
+            MatchResult? match = null;
+            Compiled pattern = ExecutionPattern;
+            if (pattern.Matcher is { } matcher)
+            {
+                if (matcher.Match(input, start, Sticky, Source, MatchTimeout) is { } ranges) match = new(input, ranges);
+            }
+            else
+            {
+                Match? platform = pattern.WholeInputMatcher is { } fast
+                    ? start == 0 && fast(input) ? wholeInput.Match(input) : null
+                    : start <= input.Length ? pattern.Regex.Match(input, start) : null;
+                if (platform is { Success: true }) match = new(platform);
+            }
+            if (match is null || (Sticky && match.Index != start))
             {
                 if (usesLastIndex) LastIndex = 0;
                 return null;
@@ -162,7 +209,7 @@ namespace Mellow.EcmaScript.Values
         /// The JavaScript-style result of a match: a list of the whole match and each group (<c>undefined</c> for a group
         /// that didn't take part), with <c>index</c>, <c>input</c> and <c>groups</c> properties.
         /// </summary>
-        internal ListValue MatchArray(Match match, string input)
+        internal ListValue MatchArray(MatchResult match, string input)
         {
             ListValue result = new ListValue(GroupValues(match));
             if (Realm.Current.IsStandards)
@@ -174,7 +221,7 @@ namespace Mellow.EcmaScript.Values
                 {
                     IValue[] indices = Enumerable.Range(0, GroupCount + 1).Select(index =>
                     {
-                        Group group = Capture(match, index);
+                        CaptureResult group = Capture(match, index);
                         return group.Success ? (IValue)new ListValue([new IntegerValue(group.Index), new IntegerValue(group.Index + group.Length)])
                             : UndefinedValue.Instance;
                     }).ToArray();
@@ -196,15 +243,14 @@ namespace Mellow.EcmaScript.Values
                 ObjectOperations.Define(array, new StringValue(name), new PropertyDescriptor(true, true, value, true), throwing: true);
         }
 
-        private IEnumerable<IValue> GroupValues(Match match) =>
+        private IEnumerable<IValue> GroupValues(MatchResult match) =>
             Enumerable.Range(0, GroupCount + 1).Select(index =>
                 Capture(match, index) is { Success: true } group ? (IValue)new StringValue(group.Value) : UndefinedValue.Instance);
 
-        internal Group Capture(Match match, int index) => index == 0 || OwnerRealm is null
-            ? match.Groups[index] : match.Groups[RegExpTranslation.GroupKey(index)];
+        internal CaptureResult Capture(MatchResult match, int index) => match.Capture(index, OwnerRealm is not null);
 
         /// <summary>An object of the named groups' values, or <c>undefined</c> if the pattern has no named groups.</summary>
-        internal IValue NamedGroups(Match match, IValue[]? indices = null)
+        internal IValue NamedGroups(MatchResult match, IValue[]? indices = null)
         {
             if (GroupNames.All(name => name is null)) return UndefinedValue.Instance;
 
@@ -225,7 +271,10 @@ namespace Mellow.EcmaScript.Values
         /// as <c>(match, group1, ..., index, input[, groups])</c> if it's a function, or else the replacement text with
         /// <c>$&amp;</c>, <c>$1</c>, <c>$&lt;name&gt;</c>, <c>$`</c>, <c>$'</c> and <c>$$</c> expanded, as in JavaScript.
         /// </summary>
-        internal string Replacement(Match match, string input, IValue replacement)
+        internal string Replacement(Match match, string input, IValue replacement) =>
+            Replacement(new MatchResult(match), input, replacement);
+
+        internal string Replacement(MatchResult match, string input, IValue replacement)
         {
             IValue[] groups = GroupValues(match).ToArray();
             IValue named = NamedGroups(match);
@@ -245,6 +294,16 @@ namespace Mellow.EcmaScript.Values
             return ExpandReplacement(replacement.AsString(), groups, index, input, named);
         }
 
+        private static void Append(StringBuilder result, char value) => Append(result, value.ToString());
+
+        private static void Append(StringBuilder result, string value) => Append(result, value, 0, value.Length);
+
+        // Reject an oversized expansion before allocating it, so the caller sees a catchable RangeError.
+        private static void Append(StringBuilder result, string value, int start, int count)
+        {
+            Operations.RequireStringLength((long)result.Length + count);
+            result.Append(value, start, count);
+        }
         private static string ExpandReplacement(string template, IValue[] groups, int index, string input, IValue named)
         {
             string matched = groups[0].AsString();
@@ -253,26 +312,26 @@ namespace Mellow.EcmaScript.Values
             {
                 if (template[i] != '$' || i + 1 == template.Length)
                 {
-                    result.Append(template[i]);
+                    Append(result, template[i]);
                     continue;
                 }
 
                 char next = template[i + 1];
                 switch (next)
                 {
-                    case '$': result.Append('$'); i++; break;
-                    case '&': result.Append(matched); i++; break;
-                    case '`': result.Append(input, 0, index); i++; break;
+                    case '$': Append(result, '$'); i++; break;
+                    case '&': Append(result, matched); i++; break;
+                    case '`': Append(result, input, 0, index); i++; break;
                     case '\'':
                         int end = Math.Min(input.Length, index + matched.Length);
-                        result.Append(input, end, input.Length - end);
+                        Append(result, input, end, input.Length - end);
                         i++;
                         break;
                     case '<' when named is not UndefinedValue:
                         int close = template.IndexOf('>', i + 2);
-                        if (close < 0) { result.Append('$'); break; }
+                        if (close < 0) { Append(result, '$'); break; }
                         IValue value = named[new StringValue(template[(i + 2)..close])];
-                        if (value is not UndefinedValue) result.Append(value.AsString());
+                        if (value is not UndefinedValue) Append(result, value.AsString());
                         i = close;
                         break;
                     case >= '0' and <= '9':
@@ -282,21 +341,21 @@ namespace Mellow.EcmaScript.Values
                         int two = hasTwo ? one * 10 + (template[i + 2] - '0') : -1;
                         if (hasTwo && two >= 1 && two < groups.Length)
                         {
-                            if (groups[two] is not UndefinedValue) result.Append(groups[two].AsString());
+                            if (groups[two] is not UndefinedValue) Append(result, groups[two].AsString());
                             i += 2;
                         }
                         else if (one >= 1 && one < groups.Length)
                         {
-                            if (groups[one] is not UndefinedValue) result.Append(groups[one].AsString());
+                            if (groups[one] is not UndefinedValue) Append(result, groups[one].AsString());
                             i += 1;
                         }
                         else
                         {
-                            result.Append('$');
+                            Append(result, '$');
                         }
                         break;
                     default:
-                        result.Append('$');
+                        Append(result, '$');
                         break;
                 }
             }
@@ -307,7 +366,7 @@ namespace Mellow.EcmaScript.Values
 
         public override string ToString() => $"/{Source}/{Flags}";
 
-        private static Compiled Compile(string source, string flags, bool standards)
+        private static Lazy<Compiled> Compile(string source, string flags, bool standards)
         {
             string supported = standards ? "dgimsuvy" : "gimsuy";
             if (flags.Any(flag => !supported.Contains(flag)) || flags.Distinct().Count() != flags.Length ||
@@ -324,15 +383,20 @@ namespace Mellow.EcmaScript.Values
                 {
                     RegexPattern.Validate(new SourceText(source, null), 0, source.Length,
                         flags.Contains('u') || flags.Contains('v'), flags.Contains('v'));
-                    (string translated, string?[] captures, Func<string, bool>? fast) = new RegExpTranslation(source, flags).Translate();
-                    return new Compiled(new Regex(translated, RegexOptions.CultureInvariant, MatchTimeout), captures, fast);
+                    return new Lazy<Compiled>(() =>
+                    {
+                        (string translated, string?[] captures, Func<string, bool>? fast, RegExpMatcher? matcher) =
+                            new RegExpTranslation(source, flags).Translate();
+                        return new Compiled(new Regex(translated, RegexOptions.CultureInvariant, MatchTimeout), captures, fast, matcher);
+                    });
                 }
                 RegexOptions options = RegexOptions.CultureInvariant;
                 if (flags.Contains('i')) options |= RegexOptions.IgnoreCase;
                 if (flags.Contains('m')) options |= RegexOptions.Multiline;
                 if (flags.Contains('s')) options |= RegexOptions.Singleline;
                 (string pattern, string?[] names) = Translate(source);
-                return new Compiled(new Regex(pattern, options, MatchTimeout), names);
+                Compiled legacy = new(new Regex(pattern, options, MatchTimeout), names);
+                return new Lazy<Compiled>(() => legacy);
             }
             catch (Exception exception) when (exception is ArgumentException or EcmaSyntaxException)
             {

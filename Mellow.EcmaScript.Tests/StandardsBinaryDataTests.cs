@@ -1,9 +1,39 @@
+using Mellow.EcmaScript.Builtins;
 using Mellow.EcmaScript.Values;
 
 namespace Mellow.EcmaScript.Tests;
 
 public class StandardsBinaryDataTests
 {
+    [Fact]
+    public void BufferViewsCheckWideIndicesAfterTheRequiredConversions()
+    {
+        Assert.Equal(BooleanValue.True, new EcmaScriptRuntime().Execute("""
+            const buffer = new ArrayBuffer(8);
+            const view = new DataView(buffer);
+            const wide = 2 ** 31;
+            const marker = {};
+            let conversions = 0;
+            const value = { valueOf() { conversions++; throw marker; } };
+            function raised(call) {
+                try { call(); } catch (error) { return error; }
+            }
+            const setterConverted = raised(() => view.setUint8(wide, value)) === marker;
+            const unsafeOffset = raised(() => view.setUint8(2 ** 53, value)) instanceof RangeError;
+            const attachedBounds = raised(() => view.getUint8(wide)) instanceof RangeError;
+            buffer.transfer();
+            const getterDetached = raised(() => view.getUint8(wide)) instanceof TypeError;
+            const viewDetached = raised(() => new DataView(buffer, wide)) instanceof TypeError;
+            const typedLengthConverted = raised(() => new Uint16Array(buffer, wide, value)) === marker;
+            const typedMisaligned = raised(() => new Uint16Array(buffer, wide + 1, value)) instanceof RangeError;
+            const typedOffsetDetached = raised(() => new Uint16Array(buffer, wide)) instanceof TypeError;
+            const typedLengthDetached = raised(() => new Uint16Array(buffer, 0, wide)) instanceof TypeError;
+            setterConverted && unsafeOffset && attachedBounds && getterDetached && viewDetached &&
+                typedLengthConverted && typedMisaligned && typedOffsetDetached && typedLengthDetached &&
+                conversions === 2;
+            """));
+    }
+
     [Fact]
     public void ViewsTrackResizingAndTransfers()
     {
@@ -65,5 +95,54 @@ public class StandardsBinaryDataTests
         runtime.Execute("Atomics.notify(words, 0);");
         EventLoop.RunPendingJobs();
         Assert.Equal(new StringValue("first:ok,second:ok"), runtime.Execute("history;"));
+    }
+
+    [Fact]
+    public async Task AtomicsOnOverlappingViewsPreserveUpdatesAcrossAgentsAndGrowth()
+    {
+        EcmaScriptRuntime owner = new();
+        ArrayBufferValue buffer = Assert.IsType<ArrayBufferValue>(
+            owner.Execute("const shared = new SharedArrayBuffer(8, { maxByteLength: 8192 }); shared;"));
+        const int iterations = 2_000;
+        int lowWord = BitConverter.IsLittleEndian ? 0 : 1;
+        using Barrier ready = new(3);
+        NativeFunction arrive = new("arrive", (_, _) =>
+        {
+            Assert.True(ready.SignalAndWait(TimeSpan.FromSeconds(20)));
+            return UndefinedValue.Instance;
+        });
+        EcmaScriptRuntime wide = Agent();
+        EcmaScriptRuntime narrow = Agent();
+        owner.GlobalObject.DefineOwn(new StringValue("arrive"), arrive);
+
+        await Task.WhenAll(
+            RunAgent(wide, $$"""
+                const view = new BigUint64Array(receiveBuffer());
+                arrive();
+                for (let n = 0; n < {{iterations}}; n++) Atomics.add(view, 0, 1n << 32n);
+                """),
+            RunAgent(narrow, $$"""
+                const view = new Uint32Array(receiveBuffer());
+                arrive();
+                for (let n = 0; n < {{iterations}}; n++) Atomics.add(view, {{lowWord}}, 1);
+                """),
+            RunAgent(owner, "arrive(); shared.grow(4096); shared.grow(8192);"));
+
+        Assert.Equal(BooleanValue.True, owner.Execute($$"""
+            const observed = new BigUint64Array(shared);
+            Atomics.load(observed, 0) === ({{iterations}}n << 32n) + {{iterations}}n &&
+                observed.length === 1024 && Atomics.load(observed, 1023) === 0n;
+            """));
+
+        EcmaScriptRuntime Agent()
+        {
+            EcmaScriptRuntime agent = new();
+            agent.GlobalObject.DefineOwn(new StringValue("arrive"), arrive);
+            agent.GlobalObject.DefineOwn(new StringValue("receiveBuffer"), new NativeFunction("receiveBuffer", (_, _) => buffer.Share()));
+            return agent;
+        }
+
+        static Task RunAgent(EcmaScriptRuntime agent, string source) => Task.Factory.StartNew(
+            () => agent.Execute(source), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 }

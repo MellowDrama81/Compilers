@@ -1,5 +1,7 @@
 ﻿using Mellow.EcmaScript.Coroutines;
 
+using Mellow.EcmaScript.Runtime;
+
 namespace Mellow.EcmaScript.Values
 {
     using Mellow.EcmaScript.Operators;
@@ -23,7 +25,8 @@ namespace Mellow.EcmaScript.Values
 
         private State state = State.Pending;
         private IValue result = UndefinedValue.Instance;
-        private sealed record Reaction(Action<IValue> Fulfilled, Action<IValue> Rejected, Realm? Realm);
+        private sealed record Reaction(Action<IValue> Fulfilled, Action<IValue> Rejected, Realm? Realm,
+            IFunction? FulfilledHandler = null, IFunction? RejectedHandler = null);
         private List<Reaction>? reactions = new();
         private readonly Realm? realm;
 
@@ -62,8 +65,9 @@ namespace Mellow.EcmaScript.Values
         private IValue ThenStandard(IFunction fallback, IValue fulfilled, IValue rejected)
         {
             PromiseCapability derived = PromiseCapability.Create(CallOperations.SpeciesConstructor(this, fallback));
-            Subscribe(value => RunReaction(fulfilled, value, derived.Fulfill, derived.Fail),
-                reason => RunReaction(rejected, reason, derived.Fail, derived.Fail, derived.Fulfill));
+            Subscribe(new Reaction(value => RunReaction(fulfilled, value, derived.Fulfill, derived.Fail),
+                reason => RunReaction(rejected, reason, derived.Fail, derived.Fail, derived.Fulfill),
+                null, fulfilled as IFunction, rejected as IFunction));
             return derived.Promise;
         }
 
@@ -73,14 +77,18 @@ namespace Mellow.EcmaScript.Values
                 throw new ScriptException(new ErrorValue("TypeError", "Promise.prototype.finally requires an object"));
             IValue constructor = CallOperations.SpeciesConstructor(receiver, fallback);
             if (callback is not IFunction function) return PromiseCapability.InvokeThen(receiver, callback, callback);
-            NativeFunction fulfilled = new("", (_, args) => After(Arguments.Get(args, 0), false)) { Arity = 1 };
-            NativeFunction rejected = new("", (_, args) => After(Arguments.Get(args, 0), true)) { Arity = 1 };
+            Realm methodRealm = Realm.Current;
+            NativeFunction fulfilled = new NativeFunction("", (_, args) => After(Arguments.Get(args, 0), false))
+                { Arity = 1 }.InRealm(methodRealm);
+            NativeFunction rejected = new NativeFunction("", (_, args) => After(Arguments.Get(args, 0), true))
+                { Arity = 1 }.InRealm(methodRealm);
             return PromiseCapability.InvokeThen(receiver, fulfilled, rejected);
 
             IValue After(IValue value, bool throwing)
             {
                 IValue next = PromiseCapability.ResolveWith(constructor, function.Call(UndefinedValue.Instance, []));
-                NativeFunction restore = new("", (_, _) => throwing ? throw new ScriptException(value) : value);
+                NativeFunction restore = new NativeFunction("", (_, _) => throwing ? throw new ScriptException(value) : value)
+                    .InRealm(methodRealm);
                 return PromiseCapability.InvokeThen(next, restore);
             }
         }
@@ -163,7 +171,7 @@ namespace Mellow.EcmaScript.Values
                         {
                             reject.Call(UndefinedValue.Instance, new[] { ScriptException.ToValue(exception) });
                         }
-                    }, realm);
+                    }, realm is null ? null : GetJobRealm(thenFunction));
                     return;
                 }
             }
@@ -178,6 +186,18 @@ namespace Mellow.EcmaScript.Values
             Settle(State.Rejected, reason);
         }
 
+        internal void ResolveInOwnRealm(IValue value)
+        {
+            using IDisposable? scope = realm?.Enter();
+            Resolve(value);
+        }
+
+        internal void RejectInOwnRealm(IValue reason)
+        {
+            using IDisposable? scope = realm?.Enter();
+            Reject(reason);
+        }
+
         /// <summary>
         /// The <c>resolve</c> and <c>reject</c> functions given to <c>new Promise((resolve, reject) => ...)</c>. Only the
         /// first call of either counts.
@@ -185,36 +205,37 @@ namespace Mellow.EcmaScript.Values
         internal (NativeFunction Resolve, NativeFunction Reject) ResolvingFunctions() =>
             (new NativeFunction(realm is null ? "resolve" : "", (thisValue, args) =>
              {
-                 using IDisposable? scope = realm?.Enter();
-                 Resolve(Arguments.Get(args, 0));
+                 ResolveInOwnRealm(Arguments.Get(args, 0));
                  return UndefinedValue.Instance;
              }) { Arity = 1, FunctionRealm = realm },
              new NativeFunction(realm is null ? "reject" : "", (thisValue, args) =>
              {
-                 using IDisposable? scope = realm?.Enter();
-                 Reject(Arguments.Get(args, 0));
+                 RejectInOwnRealm(Arguments.Get(args, 0));
                  return UndefinedValue.Instance;
              }) { Arity = 1, FunctionRealm = realm });
 
         /// <summary>Functions that settle this promise directly, for a thenable it's following to call.</summary>
         private (NativeFunction Resolve, NativeFunction Reject) Follower()
         {
+            Realm? jobRealm = realm is null ? null : Realm.Current;
             bool called = false;
             return (new NativeFunction(realm is null ? "resolve" : "", (thisValue, args) =>
                     {
                         if (called) return UndefinedValue.Instance;
                         called = true;
+                        using IDisposable? scope = jobRealm?.Enter();
                         resolved = false;
                         Resolve(Arguments.Get(args, 0));
                         return UndefinedValue.Instance;
-                    }) { Arity = 1, FunctionRealm = realm },
+                    }) { Arity = 1, FunctionRealm = jobRealm },
                     new NativeFunction(realm is null ? "reject" : "", (thisValue, args) =>
                     {
                         if (called) return UndefinedValue.Instance;
                         called = true;
+                        using IDisposable? scope = jobRealm?.Enter();
                         Settle(State.Rejected, Arguments.Get(args, 0));
                         return UndefinedValue.Instance;
-                    }) { Arity = 1, FunctionRealm = realm });
+                    }) { Arity = 1, FunctionRealm = jobRealm });
         }
 
         private void Settle(State outcome, IValue value)
@@ -232,10 +253,12 @@ namespace Mellow.EcmaScript.Values
         /// Registers callbacks for the outcome, which run as jobs once the promise settles (or soon, if it already has).
         /// This is what <c>then</c> and <c>await</c> use.
         /// </summary>
-        internal void Subscribe(Action<IValue> fulfilled, Action<IValue> rejected)
+        internal void Subscribe(Action<IValue> fulfilled, Action<IValue> rejected) =>
+            Subscribe(new Reaction(fulfilled, rejected, Realm.Current.IsStandards ? Realm.Current : null));
+
+        private void Subscribe(Reaction reaction)
         {
             MarkHandled();
-            Reaction reaction = new(fulfilled, rejected, Realm.Current.IsStandards ? Realm.Current : null);
             if (state == State.Pending) reactions!.Add(reaction);
             else Schedule(reaction);
         }
@@ -250,15 +273,28 @@ namespace Mellow.EcmaScript.Values
         private void Schedule(Reaction reaction)
         {
             IValue value = result;
-            Action<IValue> callback = state == State.Fulfilled ? reaction.Fulfilled : reaction.Rejected;
-            Enqueue(() => callback(value), reaction.Realm);
+            bool fulfilled = state == State.Fulfilled;
+            Action<IValue> callback = fulfilled ? reaction.Fulfilled : reaction.Rejected;
+            IFunction? handler = fulfilled ? reaction.FulfilledHandler : reaction.RejectedHandler;
+            Enqueue(() => callback(value), handler is null ? reaction.Realm : GetJobRealm(handler));
         }
 
-        private static void Enqueue(Action callback, Realm? realm) => EventLoop.Current.Enqueue(() =>
+        private static Realm GetJobRealm(IFunction handler)
         {
-            using IDisposable? scope = realm?.Enter();
-            callback();
-        });
+            try { return CallOperations.RealmOf(handler); }
+            catch (ScriptException) { return Realm.Current; }
+        }
+
+        private static void Enqueue(Action callback, Realm? realm)
+        {
+            ScriptOrModule? origin = realm is null ? null : ScriptOrModule.Current;
+            EventLoop.Current.Enqueue(() =>
+            {
+                using IDisposable? scope = realm?.Enter();
+                using var sourceScope = ScriptOrModule.Enter(origin);
+                callback();
+            });
+        }
 
         /// <summary><c>promise.then(onFulfilled, onRejected)</c>: a new promise for what the callback returns or throws.</summary>
         public PromiseValue Then(IValue onFulfilled, IValue onRejected)

@@ -32,17 +32,17 @@ namespace Mellow.EcmaScript.Builtins
         public IValue Construct(IReadOnlyList<IValue> arguments, IFunction newTarget)
         {
             using IDisposable? scope = FunctionRealm?.Enter();
-            ErrorValue error = Create(Name, arguments);
-            if (!ReferenceEquals(newTarget, this))
+            // OrdinaryCreateFromConstructor reads newTarget.prototype before the message is converted.
+            IValue? standardsPrototype = null;
+            if (!ReferenceEquals(newTarget, this) && Realm.Current.IsStandards)
             {
-                if (Realm.Current.IsStandards)
-                {
-                    IValue prototype = newTarget[new StringValue("prototype")];
-                    error.OwnPropertyStore.Prototype = PropertyAccess.IsObject(prototype)
-                        ? prototype : CallOperations.RealmOf(newTarget).ErrorPrototype(Name);
-                }
-                else error.Prototype = FunctionValue.PrototypeFor(newTarget);
+                IValue prototype = newTarget[new StringValue("prototype")];
+                standardsPrototype = PropertyAccess.IsObject(prototype)
+                    ? prototype : CallOperations.RealmOf(newTarget).ErrorPrototype(Name);
             }
+            ErrorValue error = Create(Name, arguments);
+            if (standardsPrototype is not null) error.OwnPropertyStore.Prototype = standardsPrototype;
+            else if (!ReferenceEquals(newTarget, this)) error.Prototype = FunctionValue.PrototypeFor(newTarget);
             return error;
         }
 

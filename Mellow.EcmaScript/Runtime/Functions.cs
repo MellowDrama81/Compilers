@@ -94,6 +94,7 @@ public sealed partial class EcmaScriptRuntime
         {
             StackGuard.Check();
             using IDisposable scope = realm.Enter();
+            using var sourceScope = ScriptOrModule.EnterIfPresent(closure.Origin);
             if (!arrow && !closure.Strict) receiver = Operations.IsNullish(receiver) ? GlobalObject : Conversions.ToObject(receiver);
             bool parameterExpressions = parameters.Items.Any(item => item.DefaultValue is not null || HasParameterExpressions(item.Binding.Pattern));
             EnvironmentRecord functionEnvironment = new(closure.Lexical);
@@ -101,7 +102,7 @@ public sealed partial class EcmaScriptRuntime
             Frame frame = arrow
                 ? closure with { Lexical = bindings, Variable = functionEnvironment, Source = parameterSource }
                 : new(bindings, functionEnvironment, parameterSource, closure.Strict, receiver, newTarget, homeObject, true, construction,
-                    Modules: closure.Modules, Referrer: closure.Referrer, ImportMeta: closure.ImportMeta);
+                    Origin: closure.Origin, ImportMeta: closure.ImportMeta);
             string[] names = parameters.Items.SelectMany(item => item.Binding.Identifiers)
                 .Select(token => token.Value!).Distinct(StringComparer.Ordinal).ToArray();
             foreach (string parameter in names) bindings.CreateLexical(parameter, mutable: true);
@@ -144,7 +145,8 @@ public sealed partial class EcmaScriptRuntime
                 Variable = variable,
                 Lexical = closure.Strict ? variable : new EnvironmentRecord(variable),
             };
-            frame = InstantiateBody(body, frame, parameterNames: argumentsNeeded ? [.. names, "arguments"] : names);
+            // Legacy block functions exclude only the formals; one named "arguments" still replaces the arguments object.
+            frame = InstantiateBody(body, frame, parameterNames: names);
             if (flavor != FunctionFlavor.Ordinary)
                 return new(CompletionKind.Return, StartResumable(flavor, self, body, expression, frame));
             return ExecuteList(body, frame);
@@ -173,7 +175,7 @@ public sealed partial class EcmaScriptRuntime
         MappedArguments? mappedArguments = mapped ? new MappedArguments(bindings) : null;
         ObjectValue result = mappedArguments ?? new ArgumentsObject();
         result.DefineOwn(new StringValue("length"), new IntegerValue(arguments.Count), enumerable: false);
-        result.DefineOwn(SymbolValue.Iterator, ArrayMethods.Get("values"), enumerable: false);
+        result.DefineOwn(SymbolValue.Iterator, Realm.Current.ArrayValuesMethod, enumerable: false);
         StringValue callee = new("callee");
         if (mapped) result.DefineOwn(callee, function, enumerable: false);
         else
@@ -242,7 +244,7 @@ public sealed partial class EcmaScriptRuntime
         catch (EcmaSyntaxException error) { throw EnvironmentRecord.Error("SyntaxError", error.Message); }
 
         bool strict = syntax.Strict || SyntaxDirectives.UseStrict(parsed) is not null;
-        Frame outer = caller ?? GlobalFrame(text.Value, strict);
+        Frame outer = (caller ?? GlobalFrame(text.Value, strict)) with { Origin = ScriptOrModule.Current };
         EnvironmentRecord lexical = new(outer.Lexical);
         Frame frame = outer with { Lexical = lexical, Variable = strict ? lexical : outer.Variable, Strict = strict, Source = text.Value };
         object[] statements = parsed.ToArray();
@@ -261,14 +263,14 @@ public sealed partial class EcmaScriptRuntime
 
     private IFunction CreateDynamicFunction(IReadOnlyList<IValue> arguments, FunctionFlavor flavor, IFunction? newTarget = null)
     {
-        Evaluation.Check("Function()");
         string parameters = string.Join(",", arguments.Take(Math.Max(0, arguments.Count - 1)).Select(argument => argument.AsString()));
         string body = arguments.Count == 0 ? "" : arguments[^1].AsString();
+        Evaluation.Check("Function()");
         using IDisposable scope = realm.Enter();
         DynamicFunctionSyntax parsed;
         try { parsed = ParseGoals.DynamicFunction(parameters, body, flavor); }
         catch (EcmaSyntaxException error) { throw EnvironmentRecord.Error("SyntaxError", error.Message); }
-        Frame frame = GlobalFrame(body, SyntaxDirectives.UseStrict(parsed.Body) is not null);
+        Frame frame = GlobalFrame(body, SyntaxDirectives.UseStrict(parsed.Body) is not null) with { Origin = ScriptOrModule.Current };
         string prefix = flavor switch
         {
             FunctionFlavor.Async => "async function",
