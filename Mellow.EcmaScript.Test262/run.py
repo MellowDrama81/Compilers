@@ -46,6 +46,13 @@ STAGING_IN_EDITION = (
     "test/staging/top-level-await/",
     "test/staging/Uint8Array/",
 )
+# Staging groups for proposals outside the target editions, by the feature tag their non-staging tests use.
+STAGING_POST_EDITION = {
+    "test/staging/decorators/": "decorators",
+    "test/staging/explicit-resource-management/": "explicit-resource-management",
+    "test/staging/source-phase-imports/": "source-phase-imports",
+    "test/staging/Temporal/": "Temporal",
+}
 CALLER_EXTENSION = ("scope-optional-caller", "Asserts the optional legacy caller or arguments property of sloppy functions")
 # Reviewed files that stay excluded: (issue, reason, applies only to the standards runtime gate).
 REVIEWED_EXCEPTIONS = {
@@ -122,6 +129,9 @@ def exclusions(suite, file, source, flags, features, includes, negative, standar
         if standards_runtime or not runtime_only:
             return issue, reason
     elif file.startswith("test/staging/") and not PROBE_STAGING and not file.startswith(STAGING_IN_EDITION):
+        for folder, proposal in STAGING_POST_EDITION.items():
+            if file.startswith(folder):
+                return "scope-post-edition", f"{proposal} staging tests"
         return "scope-staging", "Upstream staging tests"
     proposals = sorted(AFTER_EDITION.intersection(features))
     if proposals:
