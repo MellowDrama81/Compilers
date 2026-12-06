@@ -2,6 +2,27 @@
 
 This inventory tracks verification against ECMA-262, 17th edition, and ECMA-402, 13th edition, for the standalone host. The pinned Test262 inventory supplies coverage hints. Each verified requirement needs evidence for its observable behavior, including when an operation throws, its ordering, and the applicable host or implementation constraints. [ECMA-262](https://262.ecma-international.org/17.0/) · [ECMA-402](https://402.ecma-international.org/13.0/) · [Test262 pin and runner](README.md)
 
+## Clause map
+
+[clause-map.md](clause-map.md) and [clause-map.json](clause-map.json) account for all 2,645 published clauses: 2,263 in ECMA-262 and 382 in ECMA-402. Each entry gives the clause's implementation files, its evidence and a status. [map_clauses.py](map_clauses.py) builds the map from the specification snapshots, the Test262 checkout and the two gate reports. No clause is failing, and none is left without evidence.
+
+| Status | ECMA-262 | ECMA-402 | Evidence |
+| --- | ---: | ---: | --- |
+| Test262 | 1,076 | 138 | In-scope tests name the clause and every variant passes. A test names a clause through its esid, an older esid listed in the script, or a path such as `built-ins/Map/prototype/set/`. 1,398 in-scope files still name no clause, mostly SpiderMonkey regressions and tests with only an `es5id`; they run in the gates. |
+| Checked | 136 | 34 | [clause_checks.js](clause_checks.js) has a check for the clause, run in the standards runtime: property descriptors, instance shapes, early errors, ASI cases, evaluation order and Intl internal slots. |
+| Exercised | 802 | 166 | No test names the clause, but an algorithm step in a tested or checked clause calls or links to it. This is the weakest evidence: it shows the operation runs, not that every branch is covered. |
+| Subclauses | 108 | 28 | A container whose subclauses all have evidence. |
+| Reviewed | 26 | 0 | Not observable from script: methods the specification never uses, the memory model, forward progress, the weak reference processing model, and guidelines. Each entry gives the reason and the Test262 folder that supports it. |
+| Host profile | 8 | 1 | The conformance clauses and the web-browser-only host hook behaviour, answered by the [host profile](#standalone-host-profile). |
+| Audited | 1 | 0 | Linked from this audit with its evidence. |
+| Informative | 106 | 15 | Scope, references, overview, conventions, informative annexes and guidelines. |
+
+The checks found one deviation. AggregateError instances had an own `name` property, so `Object.hasOwn(new AggregateError([]), "name")` was true. V8 and SpiderMonkey inherit it from the prototype, like the other error types. Fixed in [ErrorValue](../Mellow.EcmaScript/Values/ErrorValue.cs), with [repository regressions](../Mellow.EcmaScript.Tests/StandardsRuntimeTests.cs); the focused run over AggregateError, Error, NativeErrors and Promise.any passed 548 variants with 70 out-of-scope exclusions. [Focused Test262](../artifacts/test262-conformance-error-instances/summary.json)
+
+```powershell
+python Mellow.EcmaScript.Test262/map_clauses.py --suite artifacts/test262 --specifications artifacts/conformance-specifications --runtime artifacts/test262-conformance-parser-runtime --syntax artifacts/test262-conformance-parser-syntax --worker Mellow.EcmaScript.Test262/bin/Release/net10.0/Mellow.EcmaScript.Test262.dll --output Mellow.EcmaScript.Test262
+```
+
 ## Published clause index
 
 The [clause index](../artifacts/conformance-specifications/clause-index.json) lists the published clauses and annex entries with their parent sections and official links. It lists 2,263 ECMA-262 entries and 382 ECMA-402 entries. Direct Test262 annotations match 870 and 105 entries respectively. The index also records 334 unmatched annotation keys and the test groups that have unannotated files. An annotation points to candidate evidence. Use the applicable algorithm and tested behavior to verify the requirement.
@@ -99,6 +120,7 @@ python Mellow.EcmaScript.Test262/host_profile.py --suite artifacts/test262 --wor
 | [[IsHTMLDDA]] | Not provided. | [B.3.6](https://tc39.es/ecma262/2026/multipage/additional-ecmascript-features-for-web-browsers.html#sec-IsHTMLDDA-internal-slot) lets only a host define such objects. The 84 dependent variants are excluded as listed above. |
 | Sloppy function `caller` and `arguments` | Not provided. Sloppy functions inherit the restricted accessors. | [Forbidden extensions](https://tc39.es/ecma262/2026/multipage/error-handling-and-language-extensions.html#sec-forbidden-extensions) allow the own property but never for strict functions. The negative Test262 cases run in the gate. |
 | Global object | ECMA-262 and ECMA-402 properties, plus `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` and `structuredClone`. The Test262 host also adds `print` and `$262`. | [D.3 and D.6](https://tc39.es/ecma262/2026/#sec-host-layering-points) let a host add built-ins that [17.1](https://tc39.es/ecma262/2026/multipage/error-handling-and-language-extensions.html#sec-forbidden-extensions) does not forbid. The checker lists every own global property and fails on any other. |
+| Error `stack` | Every error instance has an own, non-enumerable `stack` string, as in V8. | [Conformance](https://tc39.es/ecma262/2026/#sec-conformance) permits additional properties, and [17.1](https://tc39.es/ecma262/2026/multipage/error-handling-and-language-extensions.html#sec-forbidden-extensions) does not forbid this one. The clause checks allow it and nothing else. |
 | Exotic objects | None beyond the specification's own. | [D.5](https://tc39.es/ecma262/2026/#sec-host-layering-points). |
 | Agents | The main agent can block, so `Atomics.wait` works on it. The Test262 host applies `CanBlockIsFalse` per test. | [Agents](https://tc39.es/ecma262/2026/multipage/executable-code-and-execution-contexts.html#sec-agents) leave [[CanBlock]] to the host. The checker waits 20 ms on the main agent. |
 
@@ -121,6 +143,9 @@ python Mellow.EcmaScript.Test262/host_profile.py --suite artifacts/test262 --wor
 | [DoWait](https://tc39.es/ecma262/2026/#sec-dowait) additionalTimeout | Zero. | A 20 ms wait times out promptly. |
 | [HostResizeArrayBuffer](https://tc39.es/ecma262/2026/#sec-hostresizearraybuffer) and [HostGrowSharedArrayBuffer](https://tc39.es/ecma262/2026/#sec-hostgrowsharedarraybuffer) | Return unhandled, so the default steps apply. | Resizing to 1 MiB and growing to `maxByteLength` succeed. |
 | [HostGetSupportedImportAttributes](https://tc39.es/ecma262/2026/multipage/ecmascript-language-scripts-and-modules.html#sec-hostgetsupportedimportattributes) | `type`, with the value `json`. | An unsupported key rejects the import with a TypeError. |
+| [HostMakeJobCallback](https://tc39.es/ecma262/2026/#sec-hostmakejobcallback) and [HostCallJobCallback](https://tc39.es/ecma262/2026/#sec-hostcalljobcallback) | The default steps: no host data, and a plain call. | The web-browser behaviour in [B.3.7](https://tc39.es/ecma262/2026/#sec-web-compat-host-make-job-callback) does not apply to this profile. |
+| [HostEnqueueGenericJob](https://tc39.es/ecma262/2026/#sec-hostenqueuegenericjob) and [HostEnqueueTimeoutJob](https://tc39.es/ecma262/2026/#sec-hostenqueuetimeoutjob) | Jobs join the event loop's queue; timeout jobs run once their time has passed. | The Atomics.waitAsync tests pass in the runtime gate. |
+| [HostFinalizeImportMeta](https://tc39.es/ecma262/2026/#sec-hostfinalizeimportmeta) and [InitializeHostDefinedRealm](https://tc39.es/ecma262/2026/#sec-initializehostdefinedrealm) | import.meta keeps no extra properties. The realm's global object is ordinary, with the properties in the table above. | The checker lists the global object's own properties. |
 | HostEnsureCanAddPrivateElement | Always permits. | No object in the profile needs the web's restriction. Test262's return-override cases pass. |
 
 ### Reference data

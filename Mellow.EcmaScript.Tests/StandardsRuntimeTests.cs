@@ -205,6 +205,27 @@ public class StandardsRuntimeTests
             """));
     }
 
+    [Theory]
+    [InlineData("new AggregateError([1], 'm')", "message,errors")]
+    [InlineData("new TypeError('m')", "message")]
+    [InlineData("new Error()", "")]
+    public void ErrorInstancesInheritTheirName(string construction, string expected)
+    {
+        // Instances have only message, cause and errors of their own besides the profile's stack property; name comes
+        // from the prototype. AggregateError instances used to carry an own name.
+        Assert.Equal(new StringValue(expected), new EcmaScriptRuntime().Execute(
+            $"Reflect.ownKeys({construction}).filter(k => k !== 'stack').join()"));
+    }
+
+    [Fact]
+    public void PromiseAnyRejectsWithAnAggregateErrorThatInheritsItsName()
+    {
+        EcmaScriptRuntime runtime = new();
+        runtime.Execute("var keys; Promise.any([Promise.reject(1)]).catch(e => keys = Object.hasOwn(e, 'name') + ' ' + e.name);");
+        runtime.RunPendingJobs();
+        Assert.Equal(new StringValue("false AggregateError"), runtime.Execute("keys"));
+    }
+
     [Fact]
     public void DeclarationConflictsLeaveTheGlobalEnvironmentIntact()
     {

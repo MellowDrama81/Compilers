@@ -39,7 +39,8 @@ namespace Mellow.EcmaScript.Values
                 if (standardProperties is not null) return standardProperties;
                 IValue prototype = Prototype is UndefinedValue ? Realm.Current.ErrorPrototype(Type) : Prototype;
                 standardProperties = new ObjectValue(prototype);
-                if (Builtins.Globals.Get(Type) is not Builtins.ErrorConstructor)
+                // Standard error types inherit name from their prototype; AggregateError is not in the shared globals.
+                if (Type != "AggregateError" && Builtins.Globals.Get(Type) is not Builtins.ErrorConstructor)
                     standardProperties.DefineOwn(new StringValue("name"), new StringValue(Name), enumerable: false);
                 if (Message is not null) standardProperties.DefineOwn(new StringValue("message"), new StringValue(Message), enumerable: false);
                 if (Cause is not null) standardProperties.DefineOwn(new StringValue("cause"), Cause, enumerable: false);
