@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using Mellow.EcmaScript.Operators;
 using Mellow.EcmaScript.Runtime;
@@ -16,44 +17,70 @@ public sealed partial class EcmaScriptRuntime
         public Completion WithPreviousValue(IValue? previous) => Value is null && Tail is null ? this with { Value = previous } : this;
     }
 
-    private Completion ExecuteList(IEnumerable<object> statements, Frame frame)
+    // ExecuteList, ExecuteStatement and Control are on the stack for every nested statement, so they return their
+    // callees' completions directly. Switch expressions and Completion copies would give each case its own stack slots.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private Completion ExecuteList(object[] statements, Frame frame)
     {
         Completion result = default;
-        foreach (object statement in statements)
+        for (int index = 0; index < statements.Length; index++)
         {
-            result = ExecuteStatement(statement, frame).WithPreviousValue(result.Value);
+            IValue? previous = result.Value;
+            result = ExecuteStatement(statements[index], frame);
+            if (result.Value is null && result.Tail is null) result = result with { Value = previous };
             if (result.Kind != CompletionKind.Normal) break;
         }
         return result;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private Completion ExecuteStatement(object statement, Frame frame)
     {
         StackGuard.Check();
-        return EmbeddedStatement.Unwrap(statement) switch
+        switch (EmbeddedStatement.Unwrap(statement))
         {
-            EmptyStatementSyntax or DebuggerStatementSyntax or SpecialFunctionSyntax => default,
-            FunctionDeclarationSyntax declaration => ExecuteFunctionDeclaration(declaration, frame),
-            ExpressionStatementSyntax expression => new(CompletionKind.Normal, Evaluate(expression.Expression, frame)),
-            ClassDeclarationSyntax declaration => ExecuteClassDeclaration(declaration, frame),
-            VariableDeclarationSyntax declaration => ExecuteDeclaration(declaration.Keyword, declaration.Declarations, frame),
-            ReturnStatementSyntax result => Return(result.Expression, frame),
-            ThrowStatementSyntax abrupt => throw new ScriptException(Evaluate(abrupt.Expression, frame)),
-            JumpStatementSyntax jump => new(jump.Keyword.Value == "break" ? CompletionKind.Break : CompletionKind.Continue,
-                Label: jump.Label?.Value),
-            LabelledSyntax labelled => ExecuteLabelled(labelled, frame),
-            IControlSyntax control => ExecuteControl(control, frame),
-            _ => throw Unsupported(statement),
-        };
+            case EmptyStatementSyntax or DebuggerStatementSyntax or SpecialFunctionSyntax:
+                return default;
+            case ExpressionStatementSyntax expression:
+                return new(CompletionKind.Normal, Evaluate(expression.Expression, frame));
+            case ReturnStatementSyntax result:
+                return Return(result.Expression, frame);
+            case FunctionDeclarationSyntax declaration:
+                return ExecuteFunctionDeclaration(declaration, frame);
+            case ClassDeclarationSyntax declaration:
+                return ExecuteClassDeclaration(declaration, frame);
+            case VariableDeclarationSyntax declaration:
+                return ExecuteDeclaration(declaration.Keyword, declaration.Declarations, frame);
+            case ThrowStatementSyntax abrupt:
+                throw ThrowStatement(abrupt, frame);
+            case JumpStatementSyntax jump:
+                return Jump(jump);
+            case LabelledSyntax labelled:
+                return ExecuteLabelled(labelled, frame);
+            case IControlSyntax control:
+                return Control<IScriptStatementSyntax>(control, frame, null);
+            default:
+                throw Unsupported(statement);
+        }
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Completion Jump(JumpStatementSyntax jump) =>
+        new(jump.Keyword.Value == "break" ? CompletionKind.Break : CompletionKind.Continue, Label: jump.Label?.Value);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ScriptException ThrowStatement(ThrowStatementSyntax abrupt, Frame frame) => new(Evaluate(abrupt.Expression, frame));
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private Completion Return(IExpressionSyntax? expression, Frame frame)
     {
-        if (expression is null) return new(CompletionKind.Return, UndefinedValue.Instance);
-        object result = frame.CanTailCall ? EvaluateTailPosition(expression, frame) : Evaluate(expression, frame);
-        return result is FunctionInvocation tail ? new(CompletionKind.Return, Tail: tail) : new(CompletionKind.Return, GetValue(result));
+        object result = expression is null ? UndefinedValue.Instance
+            : frame.CanTailCall ? EvaluateTailPosition(expression, frame) : Evaluate(expression, frame);
+        FunctionInvocation? tail = result as FunctionInvocation;
+        return new(CompletionKind.Return, tail is null ? GetValue(result) : null, null, tail);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private object EvaluateTailPosition(IExpressionSyntax expression, Frame frame)
     {
         switch (expression)
@@ -84,27 +111,24 @@ public sealed partial class EcmaScriptRuntime
     private Completion ExecuteControl(IControlSyntax control, Frame frame, IReadOnlySet<string>? labels = null)
     {
         // The two statement goals share the evaluation rules for the same control syntax.
-        return Control<IScriptStatementSyntax>(control, frame, labels) ??
-            Control<IStatementSyntax>(control, frame, labels) ?? throw Unsupported(control);
+        return Control<IScriptStatementSyntax>(control, frame, labels);
     }
 
-    private Completion? Control<T>(IControlSyntax control, Frame frame, IReadOnlySet<string>? labels) where T : class
+    // Control is on the stack for every nested statement, so each case returns its callee's completion directly.
+    // A Completion? result or a WithPreviousValue here gives every case its own stack temporaries.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private Completion Control<T>(IControlSyntax control, Frame frame, IReadOnlySet<string>? labels) where T : class
     {
         switch (control)
         {
             case BlockSyntax<T> block:
                 return ExecuteBlock(block.Statements.ToArray(), frame);
             case IfSyntax<T> branch:
-                object? selected = Evaluate(branch.Test, frame).AsBool() ? branch.Consequent : branch.Alternate;
-                Completion completion = selected is FunctionDeclarationSyntax function ? ExecuteBlock([function], frame)
-                    : selected is null ? default : ExecuteStatement(selected, frame);
-                return completion.WithPreviousValue(UndefinedValue.Instance);
+                return ExecuteIf(Evaluate(branch.Test, frame).AsBool() ? branch.Consequent : branch.Alternate, frame);
             case TrySyntax<T> attempt:
-                return ExecuteTry(attempt, frame).WithPreviousValue(UndefinedValue.Instance);
+                return ExecuteTryStatement(attempt, frame);
             case WithSyntax<T> with:
-                IValue target = Conversions.ToObject(Evaluate(with.Target, frame));
-                return ExecuteStatement(with.Body, frame with { Lexical = new ObjectEnvironment(frame.Lexical, target, true) })
-                    .WithPreviousValue(UndefinedValue.Instance);
+                return ExecuteWith(with.Target, with.Body, frame);
             case WhileSyntax<T> loop:
                 return ExecuteWhile(loop, frame, labels);
             case ForSyntax<T> loop:
@@ -114,10 +138,34 @@ public sealed partial class EcmaScriptRuntime
             case SwitchSyntax<T> branch:
                 return ExecuteSwitch(branch, frame);
             default:
-                return null;
+                if (typeof(T) == typeof(IScriptStatementSyntax)) return Control<IStatementSyntax>(control, frame, labels);
+                throw Unsupported(control);
         }
     }
 
+    // These keep their locals out of Control's frame.
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    private Completion ExecuteIf(object? selected, Frame frame)
+    {
+        if (selected is null) return new(CompletionKind.Normal, UndefinedValue.Instance);
+        Completion completion = selected is FunctionDeclarationSyntax function ? ExecuteBlock([function], frame)
+            : ExecuteStatement(selected, frame);
+        return completion.WithPreviousValue(UndefinedValue.Instance);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Completion ExecuteTryStatement<T>(TrySyntax<T> attempt, Frame frame) where T : class =>
+        ExecuteTry(attempt, frame).WithPreviousValue(UndefinedValue.Instance);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Completion ExecuteWith(IExpressionSyntax targetExpression, object body, Frame frame)
+    {
+        IValue target = Conversions.ToObject(Evaluate(targetExpression, frame));
+        return ExecuteStatement(body, frame with { Lexical = new ObjectEnvironment(frame.Lexical, target, true) })
+            .WithPreviousValue(UndefinedValue.Instance);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private Completion ExecuteBlock(object[] statements, Frame frame)
     {
         Frame nested = frame with { Lexical = new EnvironmentRecord(frame.Lexical) };
@@ -343,7 +391,7 @@ public sealed partial class EcmaScriptRuntime
         }
         if (first < 0) first = fallback;
         if (first < 0) return new(CompletionKind.Normal, UndefinedValue.Instance);
-        return ConsumeBreak(ExecuteList(branch.Clauses.Skip(first).SelectMany(clause => clause.Statements.ToArray()), frame)
+        return ConsumeBreak(ExecuteList(branch.Clauses.Skip(first).SelectMany(clause => clause.Statements.ToArray()).ToArray(), frame)
             .WithPreviousValue(UndefinedValue.Instance));
     }
 

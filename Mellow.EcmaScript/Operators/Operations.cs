@@ -12,13 +12,44 @@ namespace Mellow.EcmaScript.Operators
 {
     public static class Operations
     {
-        /// <summary>The longest string the runtime creates; longer results throw a RangeError, as engines do.</summary>
-        internal const int MaxStringLength = int.MaxValue / sizeof(char);
+        /// <summary>
+        /// The longest string the runtime creates, which is the longest string .NET can allocate. Longer results throw a
+        /// RangeError, as engines do, instead of an OutOfMemoryException that would escape to the host.
+        /// </summary>
+        internal const int MaxStringLength = 0x3FFFFFDF;
 
         /// <summary>Throws a RangeError if a string of <paramref name="length"/> code units would exceed <see cref="MaxStringLength"/>.</summary>
         internal static void RequireStringLength(long length)
         {
             if (length > MaxStringLength) throw new ScriptException(new ErrorValue("RangeError", "Invalid string length"));
+        }
+
+        /// <summary>Concatenates two strings, throwing a RangeError if the result would be too long.</summary>
+        internal static string Concat(string left, string right)
+        {
+            RequireStringLength((long)left.Length + right.Length);
+            return string.Concat(left, right);
+        }
+
+        /// <summary>Appends <paramref name="text"/>, throwing a RangeError if the result would be too long.</summary>
+        internal static System.Text.StringBuilder AppendChecked(System.Text.StringBuilder builder, string text)
+        {
+            RequireStringLength((long)builder.Length + text.Length);
+            return builder.Append(text);
+        }
+
+        /// <summary>Joins strings with a separator, throwing a RangeError if the result would be too long.</summary>
+        internal static string Join(string separator, IEnumerable<string> parts)
+        {
+            System.Text.StringBuilder result = new();
+            bool first = true;
+            foreach (string part in parts)
+            {
+                if (!first) AppendChecked(result, separator);
+                AppendChecked(result, part);
+                first = false;
+            }
+            return result.ToString();
         }
 
         public static IValue Negative(IValue value)
@@ -52,7 +83,7 @@ namespace Mellow.EcmaScript.Operators
             right = Conversions.ToPrimitive(right, PrimitiveHint.Default);
 
             if (left is StringValue || right is StringValue || left is CharacterValue || right is CharacterValue)
-                return new StringValue(left.AsString() + right.AsString());
+                return new StringValue(Concat(left.AsString(), right.AsString()));
 
             return BigIntOperations.Binary(left, right, (a, b) => a + b)
                 ?? Arithmetic(left, right, (a, b) => checked(a + b), (a, b) => a + b);

@@ -141,8 +141,8 @@ namespace Mellow.EcmaScript.Builtins
                 for (long index = 0; index < lengthOfRaw; index++)
                 {
                     StringValue key = new(index.ToString(CultureInfo.InvariantCulture));
-                    result.Append(PropertyAccess.Get(rawStrings, key, rawStrings).AsString());
-                    if (index + 1 < lengthOfRaw && index + 1 < args.Count) result.Append(args[(int)index + 1].AsString());
+                    Operations.AppendChecked(result, PropertyAccess.Get(rawStrings, key, rawStrings).AsString());
+                    if (index + 1 < lengthOfRaw && index + 1 < args.Count) Operations.AppendChecked(result, args[(int)index + 1].AsString());
                 }
                 return new StringValue(result.ToString());
             }
@@ -159,8 +159,8 @@ namespace Mellow.EcmaScript.Builtins
             var builder = new System.Text.StringBuilder();
             for (int index = 0; index < count; index++)
             {
-                builder.Append(raw[new IntegerValue(index)].AsString());
-                if (index + 1 < count && index + 1 < args.Count) builder.Append(args[index + 1].AsString());
+                Operations.AppendChecked(builder, raw[new IntegerValue(index)].AsString());
+                if (index + 1 < count && index + 1 < args.Count) Operations.AppendChecked(builder, args[index + 1].AsString());
             }
             return new StringValue(builder.ToString());
         }

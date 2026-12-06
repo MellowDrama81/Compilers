@@ -46,9 +46,7 @@ STAGING_IN_EDITION = (
     "test/staging/top-level-await/",
     "test/staging/Uint8Array/",
 )
-# SpiderMonkey extension tests need a file-by-file review before they count toward the profile.
-STAGING_UNREVIEWED = ("test/staging/sm/extensions/",)
-CALLER_EXTENSION = ("scope-optional-caller", "Asserts the optional legacy caller property of sloppy functions")
+CALLER_EXTENSION = ("scope-optional-caller", "Asserts the optional legacy caller or arguments property of sloppy functions")
 # Reviewed files that stay excluded: (issue, reason, applies only to the standards runtime gate).
 REVIEWED_EXCEPTIONS = {
     "test/staging/sm/Array/toLocaleString-nointl.js":
@@ -61,6 +59,10 @@ REVIEWED_EXCEPTIONS = {
         "test/staging/sm/regress/regress-577648-2.js",
         "test/staging/sm/regress/regress-584355.js",
         *(f"test/staging/sm/regress/regress-586482-{index}.js" for index in range(1, 6)),
+        "test/staging/sm/extensions/arguments-property-access-in-function.js",
+        "test/staging/sm/extensions/censor-strict-caller.js",
+        "test/staging/sm/extensions/function-caller-skips-eval-frames.js",
+        "test/staging/sm/extensions/function-properties.js",
     )},
     "test/staging/sm/Date/non-iso.js":
         ("scope-implementation-defined", "Date.parse fallback formats are implementation-specific", True),
@@ -74,18 +76,15 @@ REVIEWED_EXCEPTIONS = {
         ("scope-engine-behavior", "Expects duplicate block functions to be copied to the var scope, which "
          "FunctionDeclarationInstantiation step 32.a.i.2 forbids", True),
     "test/staging/sm/regress/regress-610026.js":
-        ("T262-09", "Parsing 2**21 blocks exceeds the timeout", True),
-    "test/staging/sm/String/string-upper-lower-mapping.js":
-        ("T262-09", "Parsing the 3 MB mapping table exceeds the timeout", False),
+        ("T262-09", "Evaluates sources of 2**21 to 2**22 empty blocks, about 20 million tokens in all, beyond "
+         "the chart parser's throughput within the timeout", True),
     "test/annexB/language/function-code/block-decl-func-skip-arguments.js":
         ("scope-superseded", "Asserts the pre-2026 FunctionDeclarationInstantiation text, where \"arguments\" "
          "was in parameterNames; ECMA-262 17th edition step 32 copies the block function, as staging/sm "
          "lexical-environment/block-scoped-functions-annex-b-arguments.js expects", True),
-    "test/staging/sm/regress/regress-1507322-deep-weakmap.js":
-        ("T262-10", "Collecting a 99,999-entry WeakMap chain is quadratic in .NET dependent handles", True),
 }
-# Open issues that also block parse-only measurement. Other T262 issues concern runtime host hooks.
-SYNTAX_ISSUES = frozenset({"T262-09"})
+# Open issues that also block parse-only measurement. None does now: T262-09 parses its blocks at runtime.
+SYNTAX_ISSUES = frozenset()
 # Set by --probe-staging to run unreviewed staging groups for diagnosis. Never use it for a gate.
 PROBE_STAGING = False
 KNOWN_FLAGS = frozenset("""
@@ -125,8 +124,7 @@ def exclusions(suite, file, source, flags, features, includes, negative, standar
         issue, reason, runtime_only = REVIEWED_EXCEPTIONS[file]
         if standards_runtime or not runtime_only:
             return issue, reason
-    elif file.startswith("test/staging/") and not PROBE_STAGING and (
-            not file.startswith(STAGING_IN_EDITION) or file.startswith(STAGING_UNREVIEWED)):
+    elif file.startswith("test/staging/") and not PROBE_STAGING and not file.startswith(STAGING_IN_EDITION):
         return "scope-staging", "Upstream staging tests"
     proposals = sorted(AFTER_EDITION.intersection(features))
     if proposals:

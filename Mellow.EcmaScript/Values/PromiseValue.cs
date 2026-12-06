@@ -163,14 +163,14 @@ namespace Mellow.EcmaScript.Values
                     Enqueue(() =>
                     {
                         (NativeFunction resolve, NativeFunction reject) = Follower();
+                        Exception? failure = null;
                         try
                         {
                             thenFunction.Call(value, new IValue[] { resolve, reject });
                         }
-                        catch (Exception exception)
-                        {
-                            reject.Call(UndefinedValue.Instance, new[] { ScriptException.ToValue(exception) });
-                        }
+                        catch (Exception exception) { failure = exception; }
+                        // Rejected after the .NET catch block, which runs at the depth of the throw.
+                        if (failure is not null) reject.Call(UndefinedValue.Instance, new[] { ScriptException.ToValue(failure) });
                     }, realm is null ? null : GetJobRealm(thenFunction));
                     return;
                 }
@@ -319,17 +319,17 @@ namespace Mellow.EcmaScript.Values
                 return;
             }
 
-            IValue returned;
+            IValue returned = UndefinedValue.Instance;
+            Exception? failure = null;
             try
             {
                 returned = function.Call(UndefinedValue.Instance, new[] { value });
             }
-            catch (Exception exception)
-            {
-                reject(ScriptException.ToValue(exception));
-                return;
-            }
-            (resolve ?? passOn)(returned);
+            catch (Exception exception) { failure = exception; }
+            // A derived promise's reject function may be script code, so it runs after the .NET catch block, which runs
+            // at the depth of the throw.
+            if (failure is not null) reject(ScriptException.ToValue(failure));
+            else (resolve ?? passOn)(returned);
         }
 
         /// <summary>

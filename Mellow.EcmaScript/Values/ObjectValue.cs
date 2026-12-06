@@ -16,6 +16,9 @@ namespace Mellow.EcmaScript.Values
         /// <summary>Keys that are skipped when listing properties, such as class methods and a prototype's <c>constructor</c>.</summary>
         private HashSet<IValue>? hidden;
 
+        /// <summary>This object's entries in WeakMaps and WeakSets (see <see cref="WeakEntries"/>).</summary>
+        internal WeakEntries? WeakCollectionEntries;
+
         /// <summary>Data properties that can't be written: frozen, or defined with <c>writable: false</c>.</summary>
         private HashSet<IValue>? readOnly;
 

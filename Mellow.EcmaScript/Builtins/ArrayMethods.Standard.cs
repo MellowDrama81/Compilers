@@ -81,8 +81,8 @@ public static partial class ArrayMethods
             System.Text.StringBuilder result = new();
             for (long index = 0; index < length; index++)
             {
-                if (index > 0) result.Append(separator);
-                result.Append(JoinText(Read(array, ElementKey(index))));
+                if (index > 0) Operations.AppendChecked(result, separator);
+                Operations.AppendChecked(result, JoinText(Read(array, ElementKey(index))));
             }
             return new StringValue(result.ToString());
         }

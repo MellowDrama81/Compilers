@@ -267,8 +267,8 @@ namespace Mellow.EcmaScript.Builtins
         internal static string Wrap(string open, string close, List<string> parts, string indent, string inner, string gap)
         {
             if (parts.Count == 0) return open + close;
-            if (gap.Length == 0) return open + string.Join(",", parts) + close;
-            return open + "\n" + inner + string.Join(",\n" + inner, parts) + "\n" + indent + close;
+            if (gap.Length == 0) return Operations.Concat(Operations.Concat(open, Operations.Join(",", parts)), close);
+            return Operations.Concat(Operations.Concat(open + "\n" + inner, Operations.Join(",\n" + inner, parts)), "\n" + indent + close);
         }
 
         #endregion
@@ -308,7 +308,10 @@ namespace Mellow.EcmaScript.Builtins
                             result.Append(character);
                         break;
                 }
+                // Escapes can make the result up to six times longer than the text.
+                if (result.Length >= Operations.MaxStringLength) Operations.RequireStringLength(result.Length + 1L);
             }
+            Operations.RequireStringLength(result.Length + 1L);
             result.Append('"');
             return result.ToString();
         }

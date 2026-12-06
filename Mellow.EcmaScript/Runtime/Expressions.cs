@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Globalization;
 using System.Numerics;
 using Mellow.EcmaScript.Operators;
@@ -11,6 +12,7 @@ public sealed partial class EcmaScriptRuntime
 {
     private static readonly object shortCircuit = new();
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private IValue Evaluate(IExpressionSyntax expression, Frame frame) => GetValue(EvaluateReference(expression, frame));
 
     private IValue EvaluateNamed(IExpressionSyntax expression, Frame frame, string? name)
@@ -32,6 +34,7 @@ public sealed partial class EcmaScriptRuntime
         _ => UndefinedValue.Instance,
     };
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private object EvaluateReference(IExpressionSyntax expression, Frame frame)
     {
         StackGuard.Check();
@@ -47,19 +50,13 @@ public sealed partial class EcmaScriptRuntime
             case LiteralSyntax literal:
                 return ReadLiteral(literal.Token, frame);
             case RegexLiteralSyntax regex:
-                string literalText = frame.Source[regex.Start..regex.End];
-                int delimiter = literalText.LastIndexOf('/');
-                return new RegexValue(literalText[1..delimiter], literalText[(delimiter + 1)..]);
+                return RegexLiteral(regex, frame);
             case NewTargetSyntax:
                 return frame.NewTarget;
             case SuperPropertySyntax super:
-                IValue receiver = frame.GetThis();
-                IValue superKey = MemberKey(super.Name, super.Key, frame);
-                return Reference.SuperProperty(PropertyAccess.PrototypeOf(frame.HomeObject!), superKey, receiver, frame.Strict);
+                return SuperProperty(super, frame);
             case SuperInvocationSyntax super:
-                ClassConstruction construction = frame.Construction!;
-                IValue superConstructor = construction.SuperConstructor;
-                return construction.Super(superConstructor, EvaluateArguments(super.Arguments, frame));
+                return SuperInvocation(super, frame);
             case PrivateInSyntax brand:
                 return CheckPrivateBrand(brand, Evaluate(brand.Target, frame), frame);
             case MemberSyntax member:
@@ -75,22 +72,9 @@ public sealed partial class EcmaScriptRuntime
             case ImportMetaSyntax:
                 return frame.ImportMeta!;
             case NewSyntax construct:
-                IValue constructor = Evaluate(construct.Callee, frame);
-                IReadOnlyList<IValue> arguments = EvaluateArguments(construct.Arguments, frame);
-                IFunction target = CallOperations.RequireConstructor(constructor);
-                return CallOperations.Construct(target, arguments, target);
-            case FunctionExpressionSyntax function:
-                return CreateFunctionExpression(function.Name, function.Parameters, function.FunctionBody,
-                    frame.Source[function.Start..function.End], FunctionFlavor.Ordinary, frame);
-            case SpecialFunctionSyntax special:
-                return CreateFunctionExpression(special.Name, special.Parameters, special.FunctionBody,
-                    frame.Source[special.Start..special.End], special.Flavor, frame);
-            case ClassExpressionSyntax @class:
-                return DefineClass(@class.Definition, @class.Name?.Value, @class.Name?.Value ?? "", frame, @class.Start);
-            case ArrowSyntax arrow:
-                return CreateFunction(arrow.Parameters.Parameters, arrow.Body, frame, "", arrow: true, expression: arrow.Expression,
-                    sourceText: frame.Source[arrow.Start..arrow.End],
-                    flavor: arrow.AsyncKeyword is null ? FunctionFlavor.Ordinary : FunctionFlavor.Async);
+                return Construct(construct, frame);
+            case FunctionExpressionSyntax or SpecialFunctionSyntax or ClassExpressionSyntax or ArrowSyntax:
+                return CreateClosure(expression, frame);
             case AssignmentSyntax assignment:
                 return Assign(assignment, frame);
             case BinarySyntax binary:
@@ -113,6 +97,54 @@ public sealed partial class EcmaScriptRuntime
                 throw Unsupported(expression);
         }
     }
+
+    // EvaluateReference is on the stack for every nested expression. These cases keep their locals in their own frames.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static RegexValue RegexLiteral(RegexLiteralSyntax regex, Frame frame)
+    {
+        string literalText = frame.Source[regex.Start..regex.End];
+        int delimiter = literalText.LastIndexOf('/');
+        return new RegexValue(literalText[1..delimiter], literalText[(delimiter + 1)..]);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Reference SuperProperty(SuperPropertySyntax super, Frame frame)
+    {
+        IValue receiver = frame.GetThis();
+        IValue superKey = MemberKey(super.Name, super.Key, frame);
+        return Reference.SuperProperty(PropertyAccess.PrototypeOf(frame.HomeObject!), superKey, receiver, frame.Strict);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private IValue SuperInvocation(SuperInvocationSyntax super, Frame frame)
+    {
+        ClassConstruction construction = frame.Construction!;
+        IValue superConstructor = construction.SuperConstructor;
+        return construction.Super(superConstructor, EvaluateArguments(super.Arguments, frame));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private IValue Construct(NewSyntax construct, Frame frame)
+    {
+        IValue constructor = Evaluate(construct.Callee, frame);
+        IReadOnlyList<IValue> arguments = EvaluateArguments(construct.Arguments, frame);
+        IFunction target = CallOperations.RequireConstructor(constructor);
+        return CallOperations.Construct(target, arguments, target);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private IValue CreateClosure(IExpressionSyntax expression, Frame frame) => expression switch
+    {
+        FunctionExpressionSyntax function => CreateFunctionExpression(function.Name, function.Parameters, function.FunctionBody,
+            frame.Source[function.Start..function.End], FunctionFlavor.Ordinary, frame),
+        SpecialFunctionSyntax special => CreateFunctionExpression(special.Name, special.Parameters, special.FunctionBody,
+            frame.Source[special.Start..special.End], special.Flavor, frame),
+        ClassExpressionSyntax @class => DefineClass(@class.Definition, @class.Name?.Value, @class.Name?.Value ?? "", frame, @class.Start),
+        ArrowSyntax arrow => CreateFunction(arrow.Parameters.Parameters, arrow.Body, frame, "", arrow: true, expression: arrow.Expression,
+            sourceText: frame.Source[arrow.Start..arrow.End],
+            flavor: arrow.AsyncKeyword is null ? FunctionFlavor.Ordinary : FunctionFlavor.Async),
+        _ => throw Unsupported(expression),
+    };
 
     private Reference Resolve(string name, Frame frame) => EnvironmentRecord.Resolve(frame.Lexical, name, GlobalObject, frame.Strict);
 
@@ -193,6 +225,7 @@ public sealed partial class EcmaScriptRuntime
         assignment.Operator.Value is "=" or "&&=" or "||=" or "??=" && assignment.Left is IdentifierSyntax identifier
             ? identifier.Token.Value : null;
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private IValue EvaluateBinary(BinarySyntax binary, Frame frame)
     {
         IValue left = Evaluate(binary.Left, frame);
@@ -344,11 +377,11 @@ public sealed partial class EcmaScriptRuntime
     private IValue ReadTemplate(TemplatePartsSyntax parts, Frame frame)
     {
         System.Text.StringBuilder text = new(parts.Head.Value);
-        if (parts.Substitution is not null) text.Append(Evaluate(parts.Substitution, frame).AsString());
+        if (parts.Substitution is not null) Operations.AppendChecked(text, Evaluate(parts.Substitution, frame).AsString());
         for (TemplateRest? rest = parts.Rest; rest is not null; rest = rest.Rest)
         {
-            text.Append(rest.Part.Value);
-            if (rest.Substitution is not null) text.Append(Evaluate(rest.Substitution, frame).AsString());
+            Operations.AppendChecked(text, rest.Part.Value!);
+            if (rest.Substitution is not null) Operations.AppendChecked(text, Evaluate(rest.Substitution, frame).AsString());
         }
         return new StringValue(text.ToString());
     }

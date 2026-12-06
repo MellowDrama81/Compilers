@@ -337,7 +337,7 @@ internal static class StandardsJson
                         .Cast<StringValue>().ToArray();
                     foreach (StringValue key in keys)
                         if (WriteProperty(value, key, inner) is string property)
-                            parts.Add(Json.Quote(key.Value) + (gap.Length == 0 ? ":" : ": ") + property);
+                            parts.Add(Operations.Concat(Json.Quote(key.Value) + (gap.Length == 0 ? ":" : ": "), property));
                 }
                 return Json.Wrap(array ? "[" : "{", array ? "]" : "}", parts, indent, inner, gap);
             }

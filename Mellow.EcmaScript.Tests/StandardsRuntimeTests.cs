@@ -38,6 +38,117 @@ public class StandardsRuntimeTests
     }
 
     [Theory]
+    [InlineData(1, "Array.from(it, deep)")]
+    [InlineData("[1, 2]", "new (class extends Map { set() { deep(); } })(it)")]
+    [InlineData(1, "new (class extends Set { add() { deep(); } })(it)")]
+    [InlineData("[deepKey, 1]", "Object.fromEntries(it)")]
+    [InlineData(1, "Map.groupBy(it, deep)")]
+    [InlineData(1, "Iterator.from(it[Symbol.iterator]()).map(deep).next()")]
+    [InlineData(1, "Iterator.from(it[Symbol.iterator]()).flatMap(deep).next()")]
+    [InlineData(1, "Iterator.from(it[Symbol.iterator]()).reduce(deep, 0)")]
+    [InlineData(1, "Iterator.from(it[Symbol.iterator]()).some(deep)")]
+    [InlineData(1, "Promise.all.call(Object.assign(function (exec) { return new Promise(exec); }, { resolve: deep }), it).catch(() => {})")]
+    public void BuiltinsCloseIteratorsAfterStackExhaustion(object value, string use)
+    {
+        // A .NET catch block runs before the frames above it unwind, so closing there had no stack left and the
+        // iterator's return method never ran. V8 and SpiderMonkey close each iterator.
+        Assert.Equal(new StringValue("true"), new EcmaScriptRuntime().Execute($$"""
+            function deep() { return deep(); }
+            const deepKey = { toString: deep };
+            let closed = false;
+            const it = { [Symbol.iterator]() { return { next: () => ({ done: false, value: {{value}} }), return() { closed = true; return {}; } }; } };
+            try { {{use}}; } catch (error) { if (!(error instanceof RangeError)) throw error; }
+            String(closed);
+            """));
+    }
+
+    [Fact]
+    public void PromisesAndAsyncFunctionsRejectAfterStackExhaustion()
+    {
+        // Rejections and resumptions that can run script code wait until the .NET catch block has unwound.
+        EcmaScriptRuntime runtime = new();
+        runtime.Execute("""
+            var log = [];
+            function deep() { return deep(); }
+            function Recording(exec) { return new Promise((resolve, reject) => exec(resolve, reason => { log.push("try " + reason.name); reject(reason); })); }
+            Promise.try.call(Recording, deep).catch(() => {});
+            class Q extends Promise { constructor(exec) { super((res, rej) => exec(res, r => { log.push("reaction " + r.name); rej(r); })); } }
+            Q.resolve(1).then(deep).catch(() => {});
+            Promise.resolve({ then() { deep(); } }).catch(e => log.push("thenable " + e.name));
+            (async function () { await { get then() { return deep(); } }; })().catch(e => log.push("await " + e.name));
+            (async function* () { await { get then() { return deep(); } }; })().next().catch(e => log.push("agen " + e.name));
+            """);
+        runtime.RunPendingJobs();
+        Assert.Equal(new StringValue("agen RangeError, await RangeError, reaction RangeError, thenable RangeError, try RangeError"),
+            runtime.Execute("log.sort().join(', ')"));
+    }
+
+    [Fact]
+    public void WeakCollectionEntriesNeitherKeepKeysAliveNorMakeCollectionQuadratic()
+    {
+        // Keys hold their entries, so a value that refers to its key doesn't keep it alive, and a chain of entries is
+        // marked in one pass. With a ConditionalWeakTable each entry was a dependent handle, and collecting a chain of
+        // 20,000 took about 100 seconds.
+        EcmaScriptRuntime runtime = new();
+        runtime.Execute("""
+            var map = new WeakMap(), set = new WeakSet(), keptKey = {}, kept = new WeakMap();
+            kept.set(keptKey, { value: 1 });
+            var refs = (() => {
+                const key = {};
+                map.set(key, { owner: key });
+                set.add(key);
+                const head = {};
+                let link = head;
+                for (let i = 0; i < 50000; i++) { const next = {}; map.set(link, next); link = next; }
+                return [new WeakRef(key), new WeakRef(head)];
+            })();
+            """);
+        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"Collection took {watch.Elapsed}");
+        Assert.Equal(new StringValue("true true 1"),
+            runtime.Execute("refs.map(ref => ref.deref() === undefined).join(' ') + ' ' + kept.get(keptKey).value"));
+    }
+
+    [Fact]
+    public void RecursionReachesAUsefulDepthOnAOneMegabyteStack()
+    {
+        // Debug builds keep every local on the stack, so only optimized builds measure the interpreter's frame sizes.
+        if (BuildIsDebug) return;
+        // The first recursion runs before tiered compilation optimizes anything. The hot interpreter methods are compiled
+        // optimized from the start, and Completion stays small, so cold recursion reaches over 1,100 calls and over 550
+        // through an if block. Before, it reached 188 and 89.
+        string result = "";
+        Exception? failure = null;
+        Thread thread = new(() =>
+        {
+            try { result = Run(); }
+            catch (Exception error) { failure = error; }
+        }, maxStackSize: 1 << 20);
+        thread.Start();
+        thread.Join();
+        if (failure is not null) throw failure;
+        Assert.StartsWith("true true ", result);
+
+        static string Run() => new EcmaScriptRuntime().Execute("""
+            let plain = 0, nested = 0;
+            function f() { plain++; f(); }
+            function g(n) { nested++; if (n > 0) { return g(n + 1) + 1; } return 0; }
+            try { f(); } catch (error) { if (!(error instanceof RangeError)) throw error; }
+            try { g(1); } catch (error) { if (!(error instanceof RangeError)) throw error; }
+            (plain >= 800) + " " + (nested >= 400) + " " + plain + " " + nested;
+            """).ToString()!;
+    }
+
+#if DEBUG
+    private const bool BuildIsDebug = true;
+#else
+    private const bool BuildIsDebug = false;
+#endif
+
+    [Theory]
     [InlineData("if (true) function g() {}")]
     [InlineData("if (true) ; else function g() {}")]
     [InlineData("l: function g() {}")]

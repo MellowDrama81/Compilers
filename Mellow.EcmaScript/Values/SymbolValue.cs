@@ -12,6 +12,9 @@
     /// </remarks>
     public sealed class SymbolValue : IValue
     {
+        /// <summary>This symbol's entries in WeakMaps and WeakSets (see <see cref="WeakEntries"/>).</summary>
+        internal WeakEntries? WeakCollectionEntries;
+
         private static readonly NativeFunction toStringMethod = new NativeFunction("toString", (thisValue, args) =>
             new StringValue(RequireSymbol(thisValue).ToString()));
 

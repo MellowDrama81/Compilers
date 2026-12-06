@@ -393,7 +393,7 @@ namespace Mellow.EcmaScript.Builtins
             Operations.SameValueZero(a, b) && !(a is NumberValue { Value: double.NaN });
 
         private static string Join(TypedArrayValue array, string separator, int? length = null) =>
-            string.Join(separator, Enumerable.Range(0, length ?? array.Length).Select(index =>
+            Operations.Join(separator, Enumerable.Range(0, length ?? array.Length).Select(index =>
                 array.GetElement(index) is IValue value && value is not UndefinedValue ? value.AsString() : ""));
     }
 }

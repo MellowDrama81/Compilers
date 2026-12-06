@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Mellow.EcmaScript.Coroutines;
 using Mellow.EcmaScript.Operators;
 using Mellow.EcmaScript.Values;
@@ -105,6 +106,7 @@ internal sealed class IteratorRecord
         if (!asyncFromSync) return InvokeMethod(kind, arguments);
         PromiseValue promise = new();
         bool closeOnRejection = false;
+        ScriptException? thrown = null;
         try
         {
             IValue? result = InvokeMethod(kind, arguments);
@@ -130,10 +132,12 @@ internal sealed class IteratorRecord
                     promise.Reject(reason);
                 });
         }
-        catch (ScriptException error)
+        catch (ScriptException error) { thrown = error; }
+        // Closed after the .NET catch block, which runs at the depth of the throw.
+        if (thrown is not null)
         {
             if (closeOnRejection) CloseUnderlyingAfterThrow();
-            promise.Reject(error.Value);
+            promise.Reject(thrown.Value);
         }
         return promise;
     }
@@ -185,6 +189,19 @@ internal sealed class IteratorRecord
     {
         try { Close(); }
         catch (ScriptException) { /* The thrown completion takes precedence over closing errors. */ }
+    }
+
+    /// <summary>
+    /// Closes the iterator after a throw completion, then rethrows it with its original stack trace. Call it after the
+    /// .NET catch block that captured <paramref name="thrown"/>: a catch block runs before the frames above it unwind,
+    /// so after stack exhaustion the iterator's return method could not run there. The result is never returned; it
+    /// lets a caller write <c>throw iterator.CloseAndRethrow(thrown)</c>.
+    /// </summary>
+    public Exception CloseAndRethrow(ScriptException thrown)
+    {
+        CloseAfterThrow();
+        ExceptionDispatchInfo.Throw(thrown);
+        return thrown;
     }
 
     public static void RequireObject(IValue value)

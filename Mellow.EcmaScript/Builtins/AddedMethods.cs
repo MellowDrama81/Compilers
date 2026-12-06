@@ -622,8 +622,9 @@ namespace Mellow.EcmaScript.Builtins
                 IteratorRecord iterator = IteratorRecord.Open(items);
                 for (long position = 0; ; position++)
                 {
-                    IValue key;
-                    IValue item;
+                    IValue key = UndefinedValue.Instance;
+                    IValue item = UndefinedValue.Instance;
+                    ScriptException? thrown = null;
                     try
                     {
                         if (position == 9_007_199_254_740_991L)
@@ -632,11 +633,8 @@ namespace Mellow.EcmaScript.Builtins
                         key = groupBy.Call(UndefinedValue.Instance, [item, new IntegerValue(position)]);
                         if (propertyKey) key = ObjectOperations.ToPropertyKey(key);
                     }
-                    catch (ScriptException)
-                    {
-                        iterator.CloseAfterThrow();
-                        throw;
-                    }
+                    catch (ScriptException error) { thrown = error; }
+                    if (thrown is not null) throw iterator.CloseAndRethrow(thrown);
                     yield return (key, item);
                 }
             }

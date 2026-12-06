@@ -47,12 +47,10 @@ public static partial class ArrayMethods
                 WriteLength(output, next);
                 return output;
             }
+            ScriptException? thrown = null;
             try { DefineElement(output, next, Mapped(map, thisArg, value, next)); }
-            catch (ScriptException)
-            {
-                iterator.CloseAfterThrow();
-                throw;
-            }
+            catch (ScriptException error) { thrown = error; }
+            if (thrown is not null) throw iterator.CloseAndRethrow(thrown);
             next++;
         }
     }

@@ -136,7 +136,7 @@ namespace Mellow.EcmaScript.Builtins
                         throw EnvironmentRecord.Error("RangeError", "Invalid repeat count");
                     if (text.Length == 0 || repetitions == 0) return new StringValue("");
                     double outputLength = repetitions * text.Length;
-                    if (outputLength > int.MaxValue / sizeof(char))
+                    if (outputLength > Operations.MaxStringLength)
                         throw EnvironmentRecord.Error("RangeError", "Repeated string exceeds the maximum length");
                     return new StringValue(string.Create((int)outputLength, text, (destination, word) =>
                     {
@@ -170,7 +170,12 @@ namespace Mellow.EcmaScript.Builtins
                 }
                 return new StringValue(ReplaceText(text, Search(args), replacement, all: true));
             }),
-            Method("concat", (text, args) => new StringValue(text + string.Concat(args.Select(argument => argument.AsString())))),
+            Method("concat", (text, args) =>
+            {
+                System.Text.StringBuilder result = new(text);
+                foreach (IValue argument in args) Operations.AppendChecked(result, argument.AsString());
+                return new StringValue(result.ToString());
+            }),
         }.Concat(AddedMethods()).ToDictionary(method => method.Name);
 
         /// <summary>The built-in method called <paramref name="name"/>, or <c>undefined</c>.</summary>
@@ -397,6 +402,7 @@ namespace Mellow.EcmaScript.Builtins
 
         private static string Pad(string text, IReadOnlyList<IValue> args, bool atStart)
         {
+            if (Realm.Current.IsStandards) return StandardPad(text, args, atStart);
             int length = Arguments.Integer(args, 0, 0);
             string fill = Arguments.Text(args, 1, " ");
             if (length <= text.Length || fill.Length == 0) return text;
@@ -404,6 +410,25 @@ namespace Mellow.EcmaScript.Builtins
             int needed = length - text.Length;
             string padding = string.Concat(Enumerable.Repeat(fill, needed / fill.Length + 1))[..needed];
             return atStart ? padding + text : text + padding;
+        }
+
+        // StringPaddingBuiltinsImpl and StringPad: the fill string is converted only when padding is needed.
+        private static string StandardPad(string text, IReadOnlyList<IValue> args, bool atStart)
+        {
+            double maxLength = Math.Min(Math.Max(Operations.ToIntegerOrInfinity(Arguments.Get(args, 0)), 0), 9007199254740991);
+            if (maxLength <= text.Length) return text;
+            string fill = Arguments.Text(args, 1, " ");
+            if (fill.Length == 0) return text;
+            Operations.RequireStringLength((long)maxLength);
+            int needed = (int)maxLength - text.Length;
+            return string.Create((int)maxLength, (text, fill, needed, atStart), static (span, state) =>
+            {
+                (string source, string filler, int count, bool start) = state;
+                Span<char> padding = start ? span[..count] : span[source.Length..];
+                for (int index = 0; index < count; index += filler.Length)
+                    filler.AsSpan(0, Math.Min(filler.Length, count - index)).CopyTo(padding[index..]);
+                source.AsSpan().CopyTo(start ? span[count..] : span);
+            });
         }
     }
 }

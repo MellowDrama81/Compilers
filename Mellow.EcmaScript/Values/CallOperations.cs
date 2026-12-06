@@ -8,7 +8,8 @@ internal interface IRealmFunction
     Realm Realm { get; }
 }
 
-internal readonly record struct FunctionInvocation(IFunction Function, IValue Receiver, IReadOnlyList<IValue> Arguments)
+// A class, so the interpreter's Completion stays small: completions are on the stack for every nested statement.
+internal sealed record FunctionInvocation(IFunction Function, IValue Receiver, IReadOnlyList<IValue> Arguments)
 {
     public IValue Call() => Function.Call(Receiver, Arguments);
 }

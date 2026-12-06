@@ -28,14 +28,14 @@ The current runtime embeds Unicode 17, CLDR 48, and IANA tzdb 2026b data. Existi
 - [ ] Review the runtime and syntax exclusions against the pinned editions. Restore any required cases, and link each retained exclusion to the applicable clause and reason. Track post-edition work separately from the 2026 release gate.
 - [ ] Record the supported host profile, applicable optional features, host hooks, implementation-defined choices, and reference data versions. Verify the constraints that apply to each choice.
 
-The staging review now restores `test/staging/sm/`, except the 118 variants in `extensions/`, which still need a file-by-file review. The staging runtime gate passes 2,500 variants with 281 exclusions, and the syntax gate passes 2,537 with 244 exclusions, up from 802 and 810. A diagnostic run with the new `--probe-staging` option found 39 failing SpiderMonkey variants. Seven deviations were fixed, as described under item 3. The remaining reviewed exclusions are listed in `run.py` with their reasons:
+The staging review now restores all of `test/staging/sm/`, including the 118 variants in `extensions/`. The staging runtime gate passes 2,618 variants with 163 exclusions, and the syntax gate passes 2,657 with 124 exclusions, up from 802 and 810. A diagnostic run with the new `--probe-staging` option found 39 failing SpiderMonkey variants. Seven deviations were fixed, as described under item 3. The remaining reviewed exclusions are listed in `run.py` with their reasons:
 
-- Optional sloppy `caller` access: 10 variants
+- Optional sloppy `caller` and `arguments` access: 14 variants
 - Implementation-defined results (Date.parse fallbacks, Math.expm1 precision, slash escaping): 8 variants
 - A V8 and SpiderMonkey hoisting behavior that the published algorithm forbids: 1 variant
-- Two new performance issues: T262-09 for parser throughput (4 variants) and T262-10 for quadratic WeakMap chain collection (2 variants)
+- One performance issue: T262-09 for parser throughput on 2**21 empty blocks (2 variants). T262-10, quadratic WeakMap chain collection, is fixed.
 
-[Staging runtime](artifacts/test262-conformance-restored-sm-runtime/summary.json) · [Staging syntax](artifacts/test262-conformance-restored-sm-syntax/summary.json) · [Exclusion review](Mellow.EcmaScript.Test262/conformance.md#exclusions)
+[Staging runtime](artifacts/test262-conformance-followups-runtime/summary.json) · [Staging syntax](artifacts/test262-conformance-followups-syntax/summary.json) · [Exclusion review](Mellow.EcmaScript.Test262/conformance.md#exclusions)
 
 ### 2. Fix Unicode case-insensitive RegExp backreferences
 
@@ -100,11 +100,17 @@ The SpiderMonkey staging review fixed seven deviations, and V8 and SpiderMonkey 
 
 Twenty new regression cases cover these fixes. [Language requirement evidence](Mellow.EcmaScript.Test262/conformance.md#language-semantics-and-early-errors)
 
-Open follow-ups from this review:
+The follow-ups from this review are done:
 
-- **Recursion depth:** the standards runtime reaches about 290 ordinary frames on a 1 MB stack, compared with 10,457 in V8 and 5,915 in SpiderMonkey.
-- **Catch blocks that call script:** about 20 other .NET catch blocks still run script code at the exhausted depth, including iterator helpers, Promise rejection and Array.from.
-- **String length checks:** concatenation, join and padding do not apply the string length limit yet.
+- **Catch blocks that call script** now capture the error and close the iterator or reject the Promise after the .NET handler. This covers Array.from, the groupBy methods, collection constructors, iterator helpers, async-from-sync iterators, `await`, Promise.try, the Promise combinators, and thenable and reaction jobs. After stack exhaustion each behaves as V8 does in every probed case. [Regressions](Mellow.EcmaScript.Tests/StandardsRuntimeTests.cs)
+- **String length checks** now cover `+`, concat, padding, template literals, String.raw, join and JSON.stringify. They throw a RangeError above 2**30 - 33 code units, the longest .NET string, instead of letting an OutOfMemoryException reach the host. [Regressions](Mellow.EcmaScript.Tests/StandardsLibraryTests.cs)
+- **T262-10:** WeakMap and WeakSet entries now live on their keys instead of in .NET dependent handles, whose collection was quadratic in a chain's length. The deep WeakMap test passes. [WeakEntries](Mellow.EcmaScript/Values/WeakEntries.cs)
+- **T262-09, in part:** the chart parser now skips items that cannot match the next token, predicts each symbol once per offset and compacts finished offsets. The 3 MB case-mapping table parses in 27.5 seconds instead of 143, with a 2.6 GB working set instead of 23.6 GB, and is back in both gates. `regress-610026.js` stays excluded: its 20 million tokens of empty blocks still need about 33 microseconds per statement boundary. [Chart parser](Mellow.Compilers/TokenGrammarParser.cs) · [Parser regressions](Mellow.Compilers.Tests/TokenGrammarParserTests.cs)
+- **`extensions/`:** the 118 SpiderMonkey extension variants are reviewed and in both gates. Four files that read the optional `caller` or `arguments` property of sloppy functions are excluded from the runtime gate with the other caller tests.
+
+After these follow-ups both full gates classified all 102,578 variants with no failures. Runtime passed 86,462 with 16,116 exclusions, 118 more than before: 114 extension variants, the case-mapping table and the deep WeakMap chain. Syntax passed 86,595 with 15,983 exclusions, 120 more: the 118 extension variants and the case-mapping table. Release checks passed all 3,344 repository tests: 3,178 ECMAScript tests and 166 compiler tests. [Runtime gate](artifacts/test262-conformance-followups-runtime/summary.json) · [Syntax gate](artifacts/test262-conformance-followups-syntax/summary.json)
+
+Recursion depth for the documented probe rose from about 290 to 1,822 frames on the 1.5 MB main thread stack of the `dotnet` host. The earlier notes called this a 1 MB stack. V8 reaches 10,436 and SpiderMonkey 5,918. A deep recursion runs before tiered compilation optimizes anything, and unoptimized frames used about 4.8 KB per script call. The interpreter methods every call passes through are now compiled optimized from the start. Completion records no longer carry a tail call by value, which had made each one about 64 bytes. Rare cases moved out of the statement and expression dispatchers, and function setup returns before the body runs. On a 1 MB thread, cold recursion went from 188 to 1,161 calls, and from 89 to 585 through an `if` block. Benchmark speed did not change. A regression checks the depth on a 1 MB thread in Release builds. The full runtime gate classified all 102,578 variants with no failures: 86,344 passed and 16,234 were excluded, unchanged from the staging review. The parser did not change, so the syntax gate was not rerun. [Stack exhaustion evidence](Mellow.EcmaScript.Test262/conformance.md#language-semantics-and-early-errors) · [Runtime gate](artifacts/test262-conformance-recursion-runtime/summary.json)
 
 Array-like lengths, splice delete counts, and custom comparator results now use the standard numeric conversion. The regression verifies Date overrides and propagation of a throwing length conversion. V8 and SpiderMonkey agree. [Requirement evidence](Mellow.EcmaScript.Test262/conformance.md#numbers-and-shared-memory)
 
@@ -129,7 +135,7 @@ The newer Intl checkpoint passed 2,472 Test262 variants covering ECMA-402 and th
 
 After the staging review, both full gates classified all 102,578 variants with no failures. Runtime passed 86,344 with 16,234 exclusions. Syntax passed 86,475 with 16,103 exclusions. The first runtime run failed one case. `annexB/language/function-code/block-decl-func-skip-arguments.js` asserts the pre-2026 text for block functions named `arguments`, which contradicts the 17th edition and a staging test. It is now excluded as `scope-superseded`. A rerun of both cases confirmed the exclusion. The full runtime report predates it and still shows the one failure. [Staging runtime](artifacts/test262-conformance-sm-staging-runtime/summary.json) · [Staging syntax](artifacts/test262-conformance-sm-staging-syntax/summary.json)
 
-The latest Release checks passed all 3,322 repository tests on .NET 10, with 3,163 ECMAScript tests and 159 compiler tests. The compiler project and tests were rebuilt with output and intermediate files under `artifacts/` because the local sandbox denied writes to the default compiler test directories. The ECMAScript expression test helper now uses the host entry point, which clears script call frames after exceptions and prevents order-dependent stack trace failures in the test suite. The finalization regression now roots its targets until the checkpoint where it explicitly triggers collection.
+Before the follow-ups, the Release checks passed all 3,323 repository tests on .NET 10, with 3,164 ECMAScript tests and 159 compiler tests. The compiler project and tests were rebuilt with output and intermediate files under `artifacts/` because the local sandbox denied writes to the default compiler test directories. The ECMAScript expression test helper now uses the host entry point, which clears script call frames after exceptions and prevents order-dependent stack trace failures in the test suite. The finalization regression now roots its targets until the checkpoint where it explicitly triggers collection.
 
 ## Reproduce verification
 

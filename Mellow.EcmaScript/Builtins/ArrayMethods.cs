@@ -108,7 +108,7 @@ namespace Mellow.EcmaScript.Builtins
                 if (!joining.Add(list)) return new StringValue("");
                 try
                 {
-                    return new StringValue(string.Join(separator, list.Iterate().ToArray().Select(JoinText)));
+                    return new StringValue(Operations.Join(separator, list.Iterate().ToArray().Select(JoinText)));
                 }
                 finally
                 {

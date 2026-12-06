@@ -6,6 +6,34 @@ namespace Mellow.EcmaScript.Tests;
 public class StandardsLibraryTests
 {
     [Fact]
+    public void PaddingFollowsStringPadAndRejectsOversizedResults()
+    {
+        // Lengths are ToLength conversions, so 2 ** 31 no longer wraps to a negative int and returns the text unchanged.
+        // The fill string is converted only when padding is needed. V8 and SpiderMonkey agree.
+        Assert.Equal(new StringValue("1212121abc abcxyxyx   a|a   |ab|x len RangeError RangeError RangeError RangeError"),
+            new EcmaScriptRuntime().Execute("""
+            const seen = [];
+            "abc".padStart({ valueOf() { seen.push("len"); return 2; } }, { toString() { seen.push("fill"); return "-"; } });
+            const errors = [() => "x".padStart(2 ** 30), () => "x".padEnd(2 ** 31), () => "x".padStart(2 ** 53),
+                () => "ab".repeat(2 ** 29)].map(f => { try { f(); return "none"; } catch (error) { return error.name; } });
+            ["abc".padStart(10, "12"), "abc".padEnd(8, "xy"), "a".padStart(3) + "|" + "a".padEnd(4, undefined) + "|" +
+                "ab".padStart(-1, "x") + "|" + "x".padStart(5, ""), seen.join(), ...errors].join(" ");
+            """));
+    }
+
+    [Fact]
+    public void StringBuildersStopAtTheLongestDotNetString()
+    {
+        // Concatenation, templates, join, JSON.stringify and String.raw check their results against this limit. A longer
+        // result throws a RangeError instead of an OutOfMemoryException that would escape to the host.
+        Assert.Equal(0x3FFFFFDF, Mellow.EcmaScript.Operators.Operations.MaxStringLength);
+        Mellow.EcmaScript.Operators.Operations.RequireStringLength(Mellow.EcmaScript.Operators.Operations.MaxStringLength);
+        ScriptException error = Assert.Throws<ScriptException>(() =>
+            Mellow.EcmaScript.Operators.Operations.RequireStringLength(Mellow.EcmaScript.Operators.Operations.MaxStringLength + 1L));
+        Assert.Equal("RangeError", ((ErrorValue)error.Value).Name);
+    }
+
+    [Fact]
     public void ArrayNumericCoercionUsesObservableDateConversions()
     {
         Assert.Equal(BooleanValue.True, new EcmaScriptRuntime().Execute("""

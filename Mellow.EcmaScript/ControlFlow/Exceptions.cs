@@ -57,16 +57,24 @@ namespace Mellow.EcmaScript.ControlFlow
 
             // Calls the exception unwound are still on the call stack, so it's trimmed back to here (see CallStack).
             int depth = CallStack.Depth;
+            Exception? caught = null;
             try
             {
                 Body.Run(context);
             }
-            catch (Exception exception) when (Catch is not null)
+            catch (Exception exception)
             {
                 CallStack.TrimTo(depth);
+                caught = exception;
+            }
+
+            // The catch clause runs after the .NET catch block, which runs before the frames above it unwind: after stack
+            // exhaustion the clause would have no stack left.
+            if (caught is not null && Catch is not null)
+            {
                 try
                 {
-                    Catch.Run(context, exception);
+                    Catch.Run(context, caught);
                 }
                 catch (Exception fromCatch)
                 {
@@ -74,11 +82,7 @@ namespace Mellow.EcmaScript.ControlFlow
                     pending = fromCatch;
                 }
             }
-            catch (Exception exception)
-            {
-                CallStack.TrimTo(depth);
-                pending = exception;
-            }
+            else pending = caught;
 
             // Not a C# finally: as in JavaScript, a return, break or continue in the finally block discards a pending
             // exception, which C# can't do once an exception is unwinding.

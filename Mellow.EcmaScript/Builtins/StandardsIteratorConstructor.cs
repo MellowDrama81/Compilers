@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Mellow.EcmaScript.Coroutines;
 using Mellow.EcmaScript.Operators;
 using Mellow.EcmaScript.Runtime;
@@ -129,6 +130,7 @@ internal sealed class StandardsIteratorConstructor : NativeFunction, IConstructo
         if (!PropertyAccess.IsObject(receiver)) throw EnvironmentRecord.Error("TypeError", "The iterator receiver must be an object");
         IFunction? callback = null;
         double limit = 0;
+        ScriptException? invalid = null;
         try
         {
             if (mode is Operation.Take or Operation.Drop)
@@ -141,10 +143,12 @@ internal sealed class StandardsIteratorConstructor : NativeFunction, IConstructo
                 callback = Arguments.Get(args, 0) as IFunction ??
                     throw EnvironmentRecord.Error("TypeError", "Expected an iterator callback");
         }
-        catch (ScriptException)
+        catch (ScriptException error) { invalid = error; }
+        if (invalid is not null)
         {
+            // Closed after the .NET catch block, which runs at the depth of the throw (see IteratorRecord.CloseAndRethrow).
             IteratorRecord.CloseAfterValidationError(receiver);
-            throw;
+            ExceptionDispatchInfo.Throw(invalid);
         }
 
         IteratorRecord iterator = IteratorRecord.Direct(receiver);
@@ -205,12 +209,10 @@ internal sealed class StandardsIteratorConstructor : NativeFunction, IConstructo
 
         void Close()
         {
+            ScriptException? thrown = null;
             try { inner?.Close(); }
-            catch (ScriptException)
-            {
-                outer.CloseAfterThrow();
-                throw;
-            }
+            catch (ScriptException error) { thrown = error; }
+            if (thrown is not null) throw outer.CloseAndRethrow(thrown);
             outer.Close();
         }
     }
@@ -226,6 +228,7 @@ internal sealed class StandardsIteratorConstructor : NativeFunction, IConstructo
                 throw EnvironmentRecord.Error("TypeError", "Cannot reduce an empty iterator without an initial value");
             index++;
         }
+        ScriptException? thrown = null;
         try
         {
             while (iterator.TryStep(out IValue item))
@@ -249,11 +252,8 @@ internal sealed class StandardsIteratorConstructor : NativeFunction, IConstructo
                 return mode == Operation.Find ? item : BooleanValue.From(matches);
             }
         }
-        catch (ScriptException)
-        {
-            iterator.CloseAfterThrow();
-            throw;
-        }
+        catch (ScriptException error) { thrown = error; }
+        if (thrown is not null) throw iterator.CloseAndRethrow(thrown);
         return mode switch
         {
             Operation.ToArray => new ListValue(items!),
@@ -284,16 +284,22 @@ internal sealed class StandardsIteratorConstructor : NativeFunction, IConstructo
                 using IDisposable scope = owner.Enter();
                 try
                 {
-                    if (step() is IValue value)
+                    // The helper is still executing while it closes, after the .NET catch block has unwound.
+                    ScriptException? thrown = null;
+                    try
                     {
-                        state = State.SuspendedYield;
-                        return GeneratorValue.Result(value, false);
+                        if (step() is IValue value)
+                        {
+                            state = State.SuspendedYield;
+                            return GeneratorValue.Result(value, false);
+                        }
                     }
-                }
-                catch (ScriptException)
-                {
-                    closeAfterThrow();
-                    throw;
+                    catch (ScriptException error) { thrown = error; }
+                    if (thrown is not null)
+                    {
+                        closeAfterThrow();
+                        ExceptionDispatchInfo.Throw(thrown);
+                    }
                 }
                 finally
                 {

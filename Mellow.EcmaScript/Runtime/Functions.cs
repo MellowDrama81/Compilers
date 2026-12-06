@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Mellow.EcmaScript.Builtins;
 using Mellow.EcmaScript.Coroutines;
 using Mellow.EcmaScript.Operators;
@@ -9,6 +10,7 @@ namespace Mellow.EcmaScript;
 
 public sealed partial class EcmaScriptRuntime
 {
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private object Invoke(InvocationSyntax invocation, Frame frame, bool tail = false)
     {
         object callee = EvaluateReference(invocation.Callee, frame);
@@ -22,6 +24,7 @@ public sealed partial class EcmaScriptRuntime
         return InvokeResolved(invocation, callee, value, thisValue, arguments, frame);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private IValue InvokeResolved(InvocationSyntax invocation, object callee, IValue value, IValue thisValue,
         IReadOnlyList<IValue> arguments, Frame frame)
     {
@@ -33,11 +36,11 @@ public sealed partial class EcmaScriptRuntime
     private bool IsDirectEval(InvocationSyntax invocation, object callee, IValue value) =>
         !invocation.Optional && callee is Reference { Name: "eval" } && ReferenceEquals(value, eval);
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static object InvokeCallable(IValue value, IValue receiver, IReadOnlyList<IValue> arguments, bool tail = false)
     {
         if (value is not IFunction function) throw EnvironmentRecord.Error("TypeError", "The value is not callable");
-        FunctionInvocation invocation = new(function, receiver, arguments);
-        return tail ? invocation : invocation.Call();
+        return tail ? new FunctionInvocation(function, receiver, arguments) : function.Call(receiver, arguments);
     }
 
     private IReadOnlyList<IValue> EvaluateArguments(CallArgumentsSyntax? syntax, Frame frame)
@@ -89,12 +92,25 @@ public sealed partial class EcmaScriptRuntime
         string? sourceText = null, FunctionFlavor flavor = FunctionFlavor.Ordinary)
     {
         int length = parameters.Items.TakeWhile(item => item.DefaultValue is null && item.Rest is null).Count();
+        // The body runs from this small frame. EnterCall's larger frame, with the parameter binding state, returns first.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         Completion ExecuteCall(IFunction self, IValue receiver, IReadOnlyList<IValue> arguments, IValue newTarget,
             ClassConstruction? construction)
         {
             StackGuard.Check();
             using IDisposable scope = realm.Enter();
             using var sourceScope = ScriptOrModule.EnterIfPresent(closure.Origin);
+            Frame frame = EnterCall(self, receiver, arguments, newTarget, construction);
+            if (expression is not null && flavor == FunctionFlavor.Ordinary) return Return(expression, frame);
+            if (flavor != FunctionFlavor.Ordinary)
+                return new(CompletionKind.Return, StartResumable(flavor, self, body, expression, frame));
+            return ExecuteList(body, frame);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        Frame EnterCall(IFunction self, IValue receiver, IReadOnlyList<IValue> arguments, IValue newTarget,
+            ClassConstruction? construction)
+        {
             if (!arrow && !closure.Strict) receiver = Operations.IsNullish(receiver) ? GlobalObject : Conversions.ToObject(receiver);
             bool parameterExpressions = parameters.Items.Any(item => item.DefaultValue is not null || HasParameterExpressions(item.Binding.Pattern));
             EnvironmentRecord functionEnvironment = new(closure.Lexical);
@@ -131,7 +147,7 @@ public sealed partial class EcmaScriptRuntime
             }
 
             frame = frame with { CanTailCall = closure.Strict && flavor == FunctionFlavor.Ordinary };
-            if (expression is not null && flavor == FunctionFlavor.Ordinary) return Return(expression, frame);
+            if (expression is not null && flavor == FunctionFlavor.Ordinary) return frame;
             EnvironmentRecord variable = parameterExpressions ? new EnvironmentRecord(bindings) : bindings;
             if (parameterExpressions)
             {
@@ -146,10 +162,7 @@ public sealed partial class EcmaScriptRuntime
                 Lexical = closure.Strict ? variable : new EnvironmentRecord(variable),
             };
             // Legacy block functions exclude only the formals; one named "arguments" still replaces the arguments object.
-            frame = InstantiateBody(body, frame, parameterNames: names);
-            if (flavor != FunctionFlavor.Ordinary)
-                return new(CompletionKind.Return, StartResumable(flavor, self, body, expression, frame));
-            return ExecuteList(body, frame);
+            return InstantiateBody(body, frame, parameterNames: names);
         }
 
         if (flavor != FunctionFlavor.Ordinary)
@@ -308,6 +321,7 @@ public sealed partial class EcmaScriptRuntime
 
         public override string ToString() => sourceText ?? base.ToString();
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public virtual IValue Call(IValue thisValue, IEnumerable<IValue> arguments) =>
             Run(thisValue, arguments as IReadOnlyList<IValue> ?? arguments.ToArray(), UndefinedValue.Instance);
 
@@ -315,6 +329,7 @@ public sealed partial class EcmaScriptRuntime
             ClassConstruction construction) =>
             FinishCall(execute(function, construction.Receiver, arguments, newTarget, construction));
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         protected IValue Run(IValue receiver, IReadOnlyList<IValue> arguments, IValue newTarget) =>
             FinishCall(execute(this, receiver, arguments, newTarget, null));
 

@@ -10,24 +10,28 @@ namespace Mellow.EcmaScript.Values
     /// </summary>
     public sealed class WeakMapValue : IValue
     {
-        private readonly ConditionalWeakTable<IValue, IValue> entries = new ConditionalWeakTable<IValue, IValue>();
+        // The entries are held by the keys (see WeakEntries).
+        private readonly WeakCollectionToken token = new();
 
         public WeakMapValue() { }
+
+        ~WeakMapValue() => token.MarkDead();
 
         internal WeakMapValue(IValue prototype) => OwnPropertyStore = new ObjectValue(prototype);
 
         internal ObjectValue? OwnPropertyStore { get; }
 
-        internal IValue Get(IValue key) => WeakCollections.CanBeKey(key) && entries.TryGetValue(key, out IValue? value) ? value : UndefinedValue.Instance;
-        internal bool Has(IValue key) => WeakCollections.CanBeKey(key) && entries.TryGetValue(key, out _);
-        internal void Set(IValue key, IValue value) => entries.AddOrUpdate(WeakCollections.CheckKey(key, "weak map"), value);
-        internal bool Delete(IValue key) => WeakCollections.CanBeKey(key) && entries.Remove(key);
+        internal IValue Get(IValue key) =>
+            WeakCollections.CanBeKey(key) && WeakEntries.Find(key) is { } entries && entries.TryGet(token, out IValue value) ? value : UndefinedValue.Instance;
+        internal bool Has(IValue key) => WeakCollections.CanBeKey(key) && WeakEntries.Find(key) is { } entries && entries.TryGet(token, out _);
+        internal void Set(IValue key, IValue value) => WeakEntries.For(WeakCollections.CheckKey(key, "weak map")).Set(token, value);
+        internal bool Delete(IValue key) => WeakCollections.CanBeKey(key) && WeakEntries.Find(key) is { } entries && entries.Remove(token);
 
         internal IValue GetOrInsert(IValue key, IValue value, IFunction? compute)
         {
-            if (entries.TryGetValue(key, out IValue? existing)) return existing;
+            if (WeakEntries.Find(key) is { } entries && entries.TryGet(token, out IValue existing)) return existing;
             if (compute is not null) value = compute.Call(UndefinedValue.Instance, [key]);
-            entries.AddOrUpdate(key, value);
+            WeakEntries.For(key).Set(token, value);
             return value;
         }
 
@@ -51,18 +55,20 @@ namespace Mellow.EcmaScript.Values
     /// <summary>A WeakSet: a set of objects that doesn't keep them alive (see <see cref="WeakMapValue"/>).</summary>
     public sealed class WeakSetValue : IValue
     {
-        private static readonly object present = new object();
-        private readonly ConditionalWeakTable<IValue, object> items = new ConditionalWeakTable<IValue, object>();
+        // The entries are held by the values (see WeakEntries).
+        private readonly WeakCollectionToken token = new();
 
         public WeakSetValue() { }
+
+        ~WeakSetValue() => token.MarkDead();
 
         internal WeakSetValue(IValue prototype) => OwnPropertyStore = new ObjectValue(prototype);
 
         internal ObjectValue? OwnPropertyStore { get; }
 
-        internal bool Has(IValue value) => WeakCollections.CanBeKey(value) && items.TryGetValue(value, out _);
-        internal void Add(IValue value) => items.AddOrUpdate(WeakCollections.CheckKey(value, "weak set"), present);
-        internal bool Delete(IValue value) => WeakCollections.CanBeKey(value) && items.Remove(value);
+        internal bool Has(IValue value) => WeakCollections.CanBeKey(value) && WeakEntries.Find(value) is { } entries && entries.TryGet(token, out _);
+        internal void Add(IValue value) => WeakEntries.For(WeakCollections.CheckKey(value, "weak set")).Set(token, BooleanValue.True);
+        internal bool Delete(IValue value) => WeakCollections.CanBeKey(value) && WeakEntries.Find(value) is { } entries && entries.Remove(token);
 
         public IValue this[IValue key]
         {

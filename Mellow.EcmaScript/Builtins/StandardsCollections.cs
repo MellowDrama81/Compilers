@@ -139,6 +139,7 @@ internal sealed class StandardsCollections
         IteratorRecord iterator = IteratorRecord.Open(iterable);
         while (iterator.TryStep(out IValue item))
         {
+            ScriptException? thrown = null;
             try
             {
                 if (pairs)
@@ -150,11 +151,8 @@ internal sealed class StandardsCollections
                 }
                 else add.Call(collection, [item]);
             }
-            catch (ScriptException)
-            {
-                iterator.CloseAfterThrow();
-                throw;
-            }
+            catch (ScriptException error) { thrown = error; }
+            if (thrown is not null) throw iterator.CloseAndRethrow(thrown);
         }
     }
 

@@ -92,19 +92,19 @@ namespace Mellow.EcmaScript.Builtins
             yield return Make("try", 1, (receiver, args) =>
             {
                 PromiseCapability capability = PromiseCapability.Create(receiver);
-                IValue value;
+                IValue value = UndefinedValue.Instance;
+                ScriptException? thrown = null;
                 try
                 {
                     if (Arguments.Get(args, 0) is not IFunction callback)
                         throw EnvironmentRecord.Error("TypeError", "Promise.try requires a callable");
                     value = callback.Call(UndefinedValue.Instance, args.Skip(1).ToArray());
                 }
-                catch (ScriptException error)
-                {
-                    capability.Fail(error.Value);
-                    return capability.Promise;
-                }
-                capability.Fulfill(value);
+                catch (ScriptException error) { thrown = error; }
+                // Rejected after the .NET catch block, which runs at the depth of the throw: the capability's reject
+                // function may be script code.
+                if (thrown is not null) capability.Fail(thrown.Value);
+                else capability.Fulfill(value);
                 return capability.Promise;
             });
 
@@ -122,6 +122,7 @@ namespace Mellow.EcmaScript.Builtins
             IteratorRecord? iterator = null;
             List<IValue> values = [];
             int remaining = 1;
+            ScriptException? thrown = null;
             try
             {
                 if (PropertyAccess.Get(constructor, new StringValue("resolve"), constructor) is not IFunction resolve)
@@ -155,10 +156,12 @@ namespace Mellow.EcmaScript.Builtins
                 }
                 if (mode != Combinator.Race) FinishElement();
             }
-            catch (ScriptException error)
+            catch (ScriptException error) { thrown = error; }
+            // Closed and rejected after the .NET catch block, which runs at the depth of the throw.
+            if (thrown is not null)
             {
                 iterator?.CloseAfterThrow();
-                capability.Fail(error.Value);
+                capability.Fail(thrown.Value);
             }
             return capability.Promise;
 

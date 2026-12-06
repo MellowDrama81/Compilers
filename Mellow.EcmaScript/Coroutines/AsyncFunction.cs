@@ -82,15 +82,18 @@ namespace Mellow.EcmaScript.Coroutines
                 return;
             }
 
-            PromiseValue awaited;
+            PromiseValue? awaited = null;
+            ScriptException? thrown = null;
             try { awaited = PromiseValue.From(suspension.Value); }
-            catch (ScriptException error)
+            catch (ScriptException error) { thrown = error; }
+            // The function resumes after the .NET catch block, which runs at the depth of the throw.
+            if (thrown is not null)
             {
-                suspension.Resume(ResumeKind.Throw, error.Value);
+                suspension.Resume(ResumeKind.Throw, thrown.Value);
                 Step();
                 return;
             }
-            awaited.Subscribe(
+            awaited!.Subscribe(
                 value => { suspension.Resume(ResumeKind.Next, value); Step(); },
                 reason => { suspension.Resume(ResumeKind.Throw, reason); Step(); });
         }

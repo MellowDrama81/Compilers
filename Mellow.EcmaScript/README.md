@@ -632,7 +632,7 @@ try {
   ```
 
   The first line inside a function points at the call that made the error (`RangeError(...)`). An error the interpreter raises itself, such as reading a property of `null`, is only known to be in its function, so that line has no position. Calls made by built-ins (a `map` callback, say) aren't listed. `stack` can be replaced, as in JavaScript, and a host reads it from `ScriptException.ScriptStackTrace`.
-- **Runaway recursion** throws a catchable `RangeError: Maximum call stack size exceeded` before the .NET stack overflows. (A .NET stack overflow can't be caught, and would end the host process.) The check measures the stack actually left, so it also protects hosts that run scripts on threads with small stacks.
+- **Runaway recursion** throws a catchable `RangeError: Maximum call stack size exceeded` before the .NET stack overflows. (A .NET stack overflow can't be caught, and would end the host process.) The check measures the stack actually left, so it also protects hosts that run scripts on threads with small stacks. A simple recursive function reaches about 1,150 calls on a 1 MB thread stack and about 1,800 on the 1.5 MB main thread of the `dotnet` host; a host that needs deeper recursion can run scripts on a thread with a larger stack.
 
 ### Prototypes and conversions
 

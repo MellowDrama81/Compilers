@@ -119,15 +119,18 @@ namespace Mellow.EcmaScript.Values
                         default:
                             // return(value) awaits the value, as in JavaScript.
                             busy = true;
-                            PromiseValue awaitedReturn;
+                            PromiseValue? awaitedReturn = null;
+                            ScriptException? thrown = null;
                             try { awaitedReturn = PromiseValue.From(request.Value); }
-                            catch (ScriptException error)
+                            catch (ScriptException error) { thrown = error; }
+                            // Settled after the .NET catch block, which runs at the depth of the throw.
+                            if (thrown is not null)
                             {
                                 busy = false;
-                                SettleRejected(error.Value);
+                                SettleRejected(thrown.Value);
                                 break;
                             }
-                            awaitedReturn.Subscribe(
+                            awaitedReturn!.Subscribe(
                                 value => { busy = false; Settle(GeneratorValue.Result(value, true)); Serve(); },
                                 reason => { busy = false; SettleRejected(reason); Serve(); });
                             return;
@@ -148,22 +151,28 @@ namespace Mellow.EcmaScript.Values
             ScriptOrModule? resumerOrigin = ScriptOrModule.Current;
             using IDisposable? realmScope = realm?.Enter();
             using var sourceScope = ScriptOrModule.EnterIfPresent(origin);
-            bool more;
+            bool more = false;
+            GeneratorReturn? returned = null;
+            Exception? failure = null;
             try
             {
                 StackGuard.Check();
                 more = steps.MoveNext();
             }
-            catch (GeneratorReturn returned)
+            catch (GeneratorReturn completed) { returned = completed; }
+            catch (Exception exception) { failure = exception; }
+            // Completion and rejection run after the .NET catch block, which runs at the depth of the throw. Serving the
+            // next request can resume the generator.
+            if (returned is not null)
             {
                 Finish();
                 using var source = ScriptOrModule.Enter(resumerOrigin);
                 Complete(returned.Value, resumer);
                 return;
             }
-            catch (Exception exception)
+            if (failure is not null)
             {
-                IValue reason = ScriptException.ToValue(exception);
+                IValue reason = ScriptException.ToValue(failure);
                 Finish();
                 busy = false;
                 using IDisposable scope = resumer.Enter();
@@ -198,25 +207,27 @@ namespace Mellow.EcmaScript.Values
                 return;
             }
 
-            PromiseValue awaited;
+            PromiseValue? awaited = null;
+            ScriptException? awaitError = null;
             try { awaited = PromiseValue.From(suspension.Value); }
-            catch (ScriptException error)
+            catch (ScriptException error) { awaitError = error; }
+            if (awaitError is not null)
             {
-                suspension.Resume(ResumeKind.Throw, error.Value);
+                suspension.Resume(ResumeKind.Throw, awaitError.Value);
                 using var source = ScriptOrModule.Enter(resumerOrigin);
                 Step(resumer);
                 return;
             }
             if (suspension.Kind == SuspensionKind.Await)
             {
-                awaited.Subscribe(
+                awaited!.Subscribe(
                     value => { suspension.Resume(ResumeKind.Next, value); Step(Realm.Current); },
                     reason => { suspension.Resume(ResumeKind.Throw, reason); Step(Realm.Current); });
                 return;
             }
 
             // A yielded value is awaited first; a rejection is thrown at the yield.
-            awaited.Subscribe(
+            awaited!.Subscribe(
                 value => { Yield(suspension, value); Serve(); },
                 reason => { suspension.Resume(ResumeKind.Throw, reason); Step(Realm.Current); });
         }
