@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "Mellow.EcmaScript.Cli": {
+      "commandName": "Project",
+      "commandLineArgs": "HelloWorld.js"
+    }
+  }
+}

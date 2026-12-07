@@ -21,10 +21,11 @@ IExpression expression = Parser.Parse<IExpression>("1 + 2 * 3");
 | [Mellow.Compilers](Mellow.Compilers/README.md) | The parser library: attributes, tokens, patterns and the parsing engine. **Start here.** |
 | [Mellow.EcmaScript](Mellow.EcmaScript/README.md) | A JavaScript-like scripting language (expressions, functions, `if`/`while`/`for`) whose grammar and interpreter are written with Mellow.Compilers. Scripts can call .NET objects. |
 | [Mellow.Compilers.Cli](Mellow.Compilers.Cli/README.md) | A console scratchpad for trying and debugging grammars |
+| [Mellow.EcmaScript.Cli](Mellow.EcmaScript.Cli/README.md) | A console app that runs one or more `.js` files with Mellow.EcmaScript, as scripts or as modules |
 | [Mellow.Compilers.Tests](Mellow.Compilers.Tests/README.md) | Tests for the parser engine, using a small calculator grammar |
 | [Mellow.EcmaScript.Tests](Mellow.EcmaScript.Tests/README.md) | Tests for the scripting language and .NET interop |
 
-Dependencies run one way: `Cli → Mellow.EcmaScript → Mellow.Compilers`.
+Dependencies run one way: `Mellow.Compilers.Cli` / `Mellow.EcmaScript.Cli` → `Mellow.EcmaScript` → `Mellow.Compilers`.
 
 ## Getting started
 

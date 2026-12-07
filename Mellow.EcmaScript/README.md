@@ -10,7 +10,7 @@ The embedded locale and text data use CLDR 48 and Unicode 17. See the [Unicode d
 
 ### Standards execution
 
-Create one `EcmaScriptRuntime` per realm. Script executions on that instance share the global environment, intrinsics, and job queue. Pass source text or a `ScriptRoot` to `Execute`. Its result is the ECMAScript Script completion value. The runtime drains queued jobs after each execution.
+Create one `EcmaScriptRuntime` per realm. Script executions on that instance share the global environment, intrinsics, and job queue. Pass source text or a `ScriptRoot` to `Execute`. Its result is the ECMAScript Script completion value. The runtime drains queued jobs after each execution. The [Mellow.EcmaScript.Cli](../Mellow.EcmaScript.Cli/README.md) console app runs `.js` files through this API.
 
 ```csharp
 using Mellow.EcmaScript;
